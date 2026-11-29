@@ -49,12 +49,26 @@ function ensureAtLeastOneActiveSuperAdmin(db, excludeUserId) {
   return (rows && rows[0] && rows[0].count > 0) || false;
 }
 
+/**
+ * 未登录跳转登录页：HTML 页面请求携带原始地址，登录成功后回到当前页面。
+ * 例如从 AI 域名 /characters 点登录，登录后不会掉回主站首页。
+ * AJAX/接口请求保持原行为（只跳登录页），避免调用方拿到登录页 HTML。
+ */
+function redirectToLogin(req, res) {
+  const accept = String(req.headers.accept || '');
+  const target = req.originalUrl || '/';
+  if (!req.xhr && accept.includes('text/html') && !target.includes('/api/') && target.length <= 500) {
+    return res.redirect('/auth/frontend/login?returnTo=' + encodeURIComponent(target));
+  }
+  return res.redirect('/auth/frontend/login');
+}
+
 // 检查用户是否已登录
 function isAuthenticated(req, res, next) {
   if (req.session && req.session.user) {
     return next();
   }
-  res.redirect('/auth/frontend/login');
+  return redirectToLogin(req, res);
 }
 
 // 检查用户是否是超级管理员
@@ -305,7 +319,7 @@ function hasFrontendPermission(permKey) {
       if (permKey === 'homepage.access') {
         return next();
       }
-      return res.redirect('/auth/frontend/login');
+      return redirectToLogin(req, res);
     }
 
     const db = getDb();

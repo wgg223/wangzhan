@@ -53,6 +53,19 @@ function createTables(db) {
   )`);
   db.run('CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires)');
 
+  // AI 微服务单点登录票据表（主站签发 → AI 站核销；只存 SHA-256 摘要，60 秒过期、单次使用）
+  // 独立 IP / 独立域名部署时 Cookie 不互通，用它把主站登录态一次性交换给 AI 站。
+  db.run(`CREATE TABLE IF NOT EXISTS ai_sso_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_sso_tokens_expires ON ai_sso_tokens(expires_at)');
+
   // 创建页面表
   db.run(`CREATE TABLE IF NOT EXISTS pages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

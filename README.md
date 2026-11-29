@@ -2,7 +2,7 @@
 
 一个基于 Node.js + Express + EJS 的网站管理系统，集成前台展示、管理后台、AI 能力（生图/聊天/提示词）与客户端 API 接口层，SQLite 单文件数据库，部署简单、开箱即用。
 
-> 当前版本：v8.35.0 ｜ 许可证：[GPL v3](./LICENSE)
+> 当前版本：v8.36.0 ｜ 许可证：[GPL v3](./LICENSE)
 
 ## 功能特性
 
@@ -309,6 +309,17 @@ npm run health              # 健康检查（默认 localhost:3000/health）
 本项目采用 [GPL v3](./LICENSE)。
 
 ## 版本历史
+
+### v8.36.0 (2026-11-29)
+
+**新增：AI 功能微服务化 ｜ 独立域名与跨域 SSO ｜ 域名隔离**
+
+- **AI 微服务**：`/ai-chat`、`/ai-image`、`/ai-canvas`、`/characters` 拆分到独立进程 `server/ai-service.js`（PM2 `website-ai`，默认端口 3100），拥有独立监听地址/端口与可选独立域名；共用主站 `database.sqlite`、`users` 表、`SESSION_SECRET` 和 SQLite 会话，账号、权限、配额体系不变。主站保留同路径兼容，AI 服务故障时可单独重启，不影响主站页面与管理后台
+- **独立站点配置**：部署脚本支持为 AI 站单独配置域名或纯 IP 与 HTTPS（生成 `.env.ai`、独立 Nginx server 块、申请/续期证书，写入 `AI_SERVICE_URL`、`MAIN_SITE_URL`、`SESSION_COOKIE_DOMAIN`、`TRUST_PROXY`），部署与在线更新时自动同步；AI 域名根路径直接进入 `/ai-chat`
+- **跨域登录**：新增 60 秒单次 SSO 票据表 `ai_sso_tokens`（只存 SHA-256 摘要，核销即作废）。主站 `/auth/ai-handoff` 签发、AI 站 `/auth/ai-login` 核销并重建会话；子域部署共享父域 Cookie，修复历史 `connect.sid` 同名覆盖导致的「登录后一直提示登录」，登录成功回到原页面
+- **域名隔离**：AI 独立域名只承载 AI 功能、登录/OAuth、静态资源与前台布局轮询接口；`/home`、`/articles`、`/community`、`/admin`、`/messages`、`/account` 等主站页面 302 回主站。主站域名访问 AI 页面自动跳转 AI 域名；`/login` 旧链接兼容并在登录后回到对应站点
+- **更新与回滚**：系统更新备份/回滚包含 `ecosystem.config.js`，重启改为 `pm2 restart ecosystem.config.js`，同时拉起或重启 `website-admin` 与 `website-ai`
+- **验证**：主站、`ai-service`、`ai-chat`、`ai-sso`、`frontend`、鉴权与系统更新模块 `node --check` 通过；域名隔离放行/拦截样例逻辑检查通过；未进行线上部署实测
 
 ### v8.35.0 (2026-11-27)
 

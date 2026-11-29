@@ -115,7 +115,11 @@ function performSave() {
  *       建表 → 安装状态检查 → 默认数据 → 索引/唯一约束 → 首次保存
  * @returns {Promise<Object>} 数据库实例
  */
-async function initDatabase() {
+async function initDatabase(options = {}) {
+  // AI 微服务与主站共用同一个 SQLite 文件：只建表/索引，不执行默认数据播种，
+  // 避免两个进程首次启动时并发写入种子数据（官方角色卡去重存在竞态）。
+  const skipSeed = options.skipSeed === true;
+
   // 数据库文件不存在时先创建空文件（better-sqlite3 需要文件存在）
   if (!fs.existsSync(dbPath)) {
     fs.writeFileSync(dbPath, '');
@@ -218,8 +222,8 @@ async function initDatabase() {
   // 检查安装状态（app_setup 表与 .setup_completed 文件标记对齐）
   ensureSetupStatus();
 
-  // 如果已经完成安装，创建默认数据
-  if (isSetupCompleted()) {
+  // 如果已经完成安装，创建默认数据（AI 微服务跳过，由主站负责播种）
+  if (!skipSeed && isSetupCompleted()) {
     insertDefaultDataIfNeeded(db);
   }
 

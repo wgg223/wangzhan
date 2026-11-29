@@ -84,5 +84,43 @@ module.exports = {
     // 表现为 uptime 0 / mem 0b / exit_code 1 的无限重启
     listen_timeout: 30000,
     time: true,
+  }, {
+    // ============ AI 微服务 ============
+    // 独立进程/端口，承载 /ai-chat、/ai-image、/ai-canvas、/characters。
+    // 与主站共享 database.sqlite、SESSION_SECRET、sessions 表，账号仍是主站账号。
+    // 端口/监听地址/对外 URL 由服务器 .env.ai 提供（deploy.py 自动生成）。
+    name: 'website-ai',
+    script: 'server/ai-service.js',
+    cwd: __dirname,
+    instances: 1,
+    exec_mode: 'fork',
+    max_memory_restart: '600M',
+    node_args: ['--max-old-space-size=512', '--expose-gc'],
+    cron_restart: '0 4 * * *',
+    env: {
+      NODE_ENV: 'production',
+      SESSION_SECRET: sessionSecret
+    },
+    env_development: {
+      NODE_ENV: 'development',
+      SESSION_SECRET: 'dev-secret-not-for-production',
+      AI_SERVICE_PORT: 3100,
+      AI_SERVICE_BIND: '127.0.0.1',
+      MAIN_SITE_URL: 'http://localhost:3000',
+      AI_SERVICE_URL: 'http://localhost:3100'
+    },
+    log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+    error_file: path.join(__dirname, 'logs', 'ai-error.log'),
+    out_file: path.join(__dirname, 'logs', 'ai-out.log'),
+    merge_logs: true,
+    watch: false,
+    autorestart: true,
+    max_restarts: 10,
+    restart_delay: 5000,
+    kill_timeout: 30000,
+    min_uptime: '60s',
+    wait_ready: true,
+    listen_timeout: 30000,
+    time: true,
   }]
 };

@@ -15,6 +15,9 @@
 
 // 加载 .env 环境变量到 process.env（SESSION_SECRET / SITE_URL / PORT 等）
 require('dotenv').config();
+// 加载 AI 微服务共享配置（AI_SERVICE_URL 供 /auth/ai-handoff 票据跳转；
+// SESSION_COOKIE_DOMAIN / TRUST_PROXY 需主站与 AI 站保持一致）
+require('dotenv').config({ path: require('path').join(__dirname, '../.env.ai') });
 const express = require('express');               // Web 框架
 const path = require('path');                     // 路径处理
 const crypto = require('crypto');                 // 加密（CSP nonce、会话密钥等）
@@ -111,6 +114,13 @@ try {
   sessionStore = undefined;
 }
 
+// 会话 Cookie 名：配置共享父域（SESSION_COOKIE_DOMAIN）时换用新名字。
+// 历史主站 Cookie 是 host-only 的 connect.sid；启用 Domain 级 Cookie 后浏览器会同时保留
+// 两个同名 Cookie（host-only + Domain），且通常先发送创建更早的旧 Cookie；
+// express-session 只解析第一个，旧游客会话会压住新登录会话，表现为“登录后一直提示登录”。
+// 换名后旧 Cookie 不再被读取，用户重新登录一次即可恢复；未配置共享域时保持原名兼容。
+const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_DOMAIN ? 'connect.sid.v2' : 'connect.sid';
+
 app.use(session({
   // 会话签名密钥：优先环境变量；未设置时生成随机密钥（重启后所有会话失效，仅限开发）
   secret: process.env.SESSION_SECRET || (() => {
@@ -121,7 +131,7 @@ app.use(session({
   resave: false,          // 会话未修改时不强制重存
   saveUninitialized: false, // 未初始化的会话不写 Cookie（减少无状态请求的存储）
   rolling: true,          // 每次响应刷新会话有效期（活跃用户不掉线）
-  name: 'connect.sid',    // 会话 Cookie 名
+  name: SESSION_COOKIE_NAME, // 会话 Cookie 名（共享父域时使用 v2，避开历史 host-only Cookie）
   cookie: {
     // 'auto'：express-session 按"连接是否加密"决定 Secure 标记（并非恒为 true）。
     // 反代 TLS 终结部署必须设置 TRUST_PROXY=1，否则 req.secure 恒 false，
@@ -130,9 +140,23 @@ app.use(session({
     httpOnly: true,       // 禁止 JS 读取（防 XSS 窃取会话）
     sameSite: 'lax',      // CSRF 基础防护（同站请求携带，跨站 POST 不带）
     path: '/',
+    // 主站与 AI 微服务部署在不同子域名时，用 SESSION_COOKIE_DOMAIN=.example.com
+    // 让登录 Cookie 同时下发给 ai.example.com（未配置时保持 host-only）
+    domain: process.env.SESSION_COOKIE_DOMAIN || undefined,
     maxAge: 24 * 60 * 60 * 1000 // 24 小时有效
   }
 }));
+
+// 一次性清理旧版会话 Cookie（connect.sid → connect.sid.v2 迁移）：
+// 浏览器里历史 host-only 与父域 Cookie 可能同时存在，删除后只保留新名字，避免再次同名覆盖。
+app.use((req, res, next) => {
+  if (!process.env.SESSION_COOKIE_DOMAIN) return next();
+  const raw = String(req.headers.cookie || '');
+  if (!/(?:^|;\s*)connect\.sid=/.test(raw)) return next();
+  res.clearCookie('connect.sid', { path: '/' });
+  res.clearCookie('connect.sid', { path: '/', domain: process.env.SESSION_COOKIE_DOMAIN });
+  next();
+});
 
 // ============ CSP Nonce 中间件 ============
 // 每个请求生成随机 nonce，供模板内联脚本/样式使用
@@ -371,6 +395,134 @@ app.use((req, res, next) => {
 const { activityLogger } = require('./middlewares/activity-logger');
 app.use(activityLogger);
 
+// ============ AI 独立站点入口 / 域名隔离 ============
+// 配置了 AI 子站地址（AI_SERVICE_URL）后：
+//   1. 访问 AI 域名根路径 → 直接进入 AI 聊天（此前 Nginx 把 / 交给主站，用户看到主站首页，
+//      误以为“没有跳到 AI 域名”）；
+//   2. /login 旧链接（角色卡广场的登录按钮）→ 统一跳登录页，AI 域名登录后回到 AI 聊天；
+//   3. 主站 /login 不再 404；
+//   4. 域名隔离：AI 域名只承载 AI 功能与登录/OAuth/静态资源/必要接口，
+//      文章、社区、后台、私信等主站页面 302 回主站；主站域名不再承载 AI 页面。
+const AI_PUBLIC_ORIGIN = (() => {
+  try {
+    const raw = String(process.env.AI_SERVICE_URL || '').trim();
+    return raw ? new URL(raw).origin : '';
+  } catch (e) {
+    return '';
+  }
+})();
+const AI_PUBLIC_HOST = (() => {
+  try {
+    return AI_PUBLIC_ORIGIN ? new URL(AI_PUBLIC_ORIGIN).host : '';
+  } catch (e) {
+    return '';
+  }
+})();
+
+// 主站 Origin：用于区分“AI 独立子域”和“AI 与主站同域（按路径分流）”两种部署，
+// 同时作为 AI 域名下非 AI 页面的回跳目标。同域部署时绝不做域名隔离跳转。
+function getMainPublicOrigin(req, res) {
+  let raw = process.env.MAIN_SITE_URL || process.env.SITE_URL || '';
+  // 兜底读取后台「站点地址」设置，避免未配置 MAIN_SITE_URL 的旧部署无法隔离域名
+  if (!raw && res && res.locals && res.locals.settings) {
+    raw = res.locals.settings.site_url || '';
+  }
+  try {
+    if (raw) return new URL(raw).origin;
+  } catch (e) { /* 配置无效时回退请求地址 */ }
+  try {
+    return new URL(req.siteBaseUrl || '').origin;
+  } catch (e) {
+    return '';
+  }
+}
+
+function getMainPublicHost(req, res) {
+  const origin = getMainPublicOrigin(req, res);
+  try {
+    return origin ? new URL(origin).host : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// 域名隔离：AI 独立域名只承载 AI 功能与登录/静态资源，
+// 文章、社区、后台、私信等主站页面一律 302 回主站。
+const AI_HOST_ALLOWED_PREFIXES = [
+  '/ai-chat', '/ai-image', '/ai-canvas', '/characters',
+  '/auth', '/oauth', '/api/',
+  '/css/', '/js/', '/fonts/', '/uploads/', '/vendor/', '/assets/', '/pwa/'
+];
+const AI_HOST_ALLOWED_EXACT = [
+  '/favicon.ico', '/favicon.png', '/robots.txt', '/manifest.json', '/sw.js', '/health',
+  // 前台布局（/ai-image 使用）里的站内信弹窗/未读数轮询，保留接口但不暴露 /messages 页面
+  '/messages/check-popup', '/messages/unread-count'
+];
+
+function isAiHostAllowedPath(pathname) {
+  if (AI_HOST_ALLOWED_EXACT.indexOf(pathname) !== -1) return true;
+  for (const prefix of AI_HOST_ALLOWED_PREFIXES) {
+    if (prefix.endsWith('/')) {
+      if (pathname.startsWith(prefix)) return true;
+    } else if (pathname === prefix || pathname.startsWith(prefix + '/')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+app.use((req, res, next) => {
+  const host = req.get('host') || '';
+  const mainOrigin = getMainPublicOrigin(req, res);
+  const mainHost = getMainPublicHost(req, res);
+  const isAiOnlyHost = Boolean(AI_PUBLIC_HOST) && host === AI_PUBLIC_HOST && mainHost !== AI_PUBLIC_HOST;
+
+  // 旧 /login 链接：AI 域名登录后回到 AI 聊天，主站登录后回首页
+  if (req.method === 'GET' && req.path === '/login') {
+    const returnTo = isAiOnlyHost ? '/ai-chat' : '/';
+    return res.redirect('/auth/frontend/login?returnTo=' + encodeURIComponent(returnTo));
+  }
+
+  if (isAiOnlyHost) {
+    if (req.method === 'GET') {
+      // AI 域名根路径进入 AI 聊天，而不是主站首页
+      if (req.path === '/') return res.redirect(AI_PUBLIC_ORIGIN + '/ai-chat');
+
+      // 主站页面不出现在 AI 域名：跳回主站对应地址（保留路径与查询串）
+      if (!isAiHostAllowedPath(req.path) && mainOrigin && mainOrigin !== AI_PUBLIC_ORIGIN) {
+        return res.redirect(302, mainOrigin + (req.originalUrl || req.path));
+      }
+      return next();
+    }
+
+    // 非 GET 请求不能重定向（会丢失请求体）：AI 域名只接受允许路径，其余直接 404
+    if (!isAiHostAllowedPath(req.path)) {
+      if (req.path.includes('/api/') || String(req.headers.accept || '').includes('json')) {
+        return res.status(404).json({ error: '页面不存在' });
+      }
+      return res.status(404).type('text/plain; charset=utf-8').send('404 - 页面不存在');
+    }
+    return next();
+  }
+
+  // 主站域名不再承载 AI 页面：配置了独立 AI 域名时，页面访问一律跳到 AI 域名。
+  // 仅处理 HTML 页面导航，接口 / XHR / 静态资源保持原样，避免跨域请求与登录回跳被破坏。
+  // 用 Host 而不是 Origin 判断：同域按路径分流部署时（仅协议/端口不同）不能跳转，否则会循环。
+  if (req.method === 'GET' && AI_PUBLIC_ORIGIN && mainOrigin && mainHost && AI_PUBLIC_HOST && mainHost !== AI_PUBLIC_HOST) {
+    const p = req.path;
+    const isAiPage = (p === '/ai-chat' || p.startsWith('/ai-chat/')
+      || p === '/ai-image' || p.startsWith('/ai-image/')
+      || p === '/ai-canvas' || p.startsWith('/ai-canvas/')
+      || p === '/characters' || p.startsWith('/characters/'))
+      && !p.includes('/api/');
+    if (isAiPage && String(req.headers.accept || '').includes('text/html')) {
+      return res.redirect(302, AI_PUBLIC_ORIGIN + (req.originalUrl || p));
+    }
+  }
+
+  next();
+});
+
 // ============ 路由挂载 ============
 // 按域拆分：认证 / OAuth / 账户 / 后台 / 权限申请 / API / 图片分享 / 分享 / 前台 / 社区 / 私信 / 内容
 const authRoutes = require('./routes/auth');
@@ -390,10 +542,17 @@ const musicRoutes = require('./routes/music');
 const apiRoutes = require('./routes/api/index');
 const charactersRoutes = require('./routes/characters');
 const aiCanvasRoutes = require('./routes/ai-canvas');
+const aiSso = require('./routes/ai-sso');
+const aiSsoRoutes = aiSso.router;
+const aiLoginRoutes = aiSso.aiLoginRouter;
 const { apiAccessLogger } = require('./middlewares/api-access-logger');
 
 app.use('/setup', setupRoutes);                                            // 安装向导
+app.use('/auth', globalLimiter, aiSsoRoutes);                              // AI 微服务票据签发（/auth/ai-handoff）
 app.use('/auth', globalLimiter, authRoutes);                               // 注册/登录/2FA（全局限流）
+// AI 票据核销兜底：未生成 .env.ai / 未经 Nginx 分流时，主站也能核销 /auth/ai-login
+// （仅挂载这一条路由，不会与主站既有的登录/注册/注销路由冲突）
+app.use('/auth', globalLimiter, aiLoginRoutes);
 app.use('/oauth', globalLimiter, oauthRoutes);                             // 第三方登录
 app.use('/', globalLimiter, accountRoutes);                                // 个人中心
 app.use('/admin', globalLimiter, adminRoutes);                             // 后台管理

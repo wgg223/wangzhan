@@ -283,7 +283,8 @@
       }
     } else if (isGuest) {
       foot += '<span class="ac-modal-hint">登录后可导入此角色卡</span><span style="flex:1"></span>';
-      foot += '<a class="ch-btn ch-btn-primary" href="/login">登录 / 注册</a>';
+      foot += '<a class="ch-btn ch-btn-primary" href="/auth/frontend/login?returnTo=' +
+        encodeURIComponent(location.pathname + location.search) + '">登录 / 注册</a>';
     } else if (canImport) {
       foot += '<span class="ac-modal-hint">导入后仅站内可用，不支持导出</span><span style="flex:1"></span>';
       foot += '<button type="button" class="ch-btn ch-btn-primary" id="chImportBtn">⬇ 导入到我的角色卡</button>';

@@ -299,7 +299,7 @@ function pruneOldBackups(projectRoot, keep) {
 
 // 从备份恢复项目文件（回滚）
 async function rollbackFromBackup(projectRoot, backupDir) {
-  const items = ['package.json', 'server', 'views', 'public'];
+  const items = ['package.json', 'ecosystem.config.js', 'server', 'views', 'public'];
   for (const item of items) {
     const srcPath = path.join(backupDir, item);
     const destPath = path.join(projectRoot, item);
@@ -378,10 +378,12 @@ function doRestart(projectRoot, delayMs) {
 
     if (process.env.PM2_HOME || process.env.pm_id) {
       // PM2 环境：依次尝试多种重启命令（pm2 可能不在子进程 PATH 中），全部失败才退回直接拉起
+      // ecosystem.config.js 已在第 6 步随更新包写入，restart ecosystem 会重启主站
+      // 并顺带拉起更新包新增的 website-ai（AI 微服务）应用
       const attempts = [
-        'pm2 restart website-admin',
+        'pm2 restart ecosystem.config.js',
         'pm2 restart all',
-        'npx --no-install pm2 restart website-admin'
+        'npx --no-install pm2 restart ecosystem.config.js'
       ];
       const tryNext = (i) => {
         if (i >= attempts.length) {
@@ -390,7 +392,7 @@ function doRestart(projectRoot, delayMs) {
           // 而孤儿进程跑的是旧内存代码，表现为「版本号更新了，功能没变化」。
           // PM2 自身有 autorestart，这里只保留现场并明确报错，交由人工/守护脚本处理。
           console.error('[system-update] PM2 重启全部失败；为避免产生脱离 PM2 的孤儿进程，不再做裸进程兜底');
-          failTask('自动重启失败：PM2 重启命令全部失败，请手动执行 pm2 restart website-admin（更新文件已写入完成）');
+          failTask('自动重启失败：PM2 重启命令全部失败，请手动执行 pm2 restart ecosystem.config.js（更新文件已写入完成，将同时重启 website-admin 与 website-ai）');
           return;
         }
         exec(attempts[i], (error, stdout, stderr) => {
@@ -524,7 +526,7 @@ async function runUpdateTask(projectRoot, db, actor) {
     backupDir = path.join(projectRoot, 'backup_' + Date.now());
     fs.mkdirSync(backupDir, { recursive: true });
 
-    const backupFiles = ['package.json', 'server', 'public', 'views'];
+    const backupFiles = ['package.json', 'ecosystem.config.js', 'server', 'public', 'views'];
     for (const item of backupFiles) {
       const sourcePath = path.join(projectRoot, item);
       const destPath = path.join(backupDir, item);
