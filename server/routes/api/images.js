@@ -88,21 +88,40 @@ function buildVisibilityFilter(user) {
 }
 
 /**
- * 校验图片存在且当前用户可见（IDOR 防护），供评论列表/发表等子资源接口复用，
- * 口径与图片详情 GET /images/:id 的二次鉴权一致，防止绕过详情直接读取/操作受限图片的评论。
+ * 统一图片访问校验（IDOR + 发布状态收口），供详情、评论、收藏、点赞等接口复用，
+ * 口径与 Web 端图片详情一致：
+ *  - 不存在：404；
+ *  - 待审核/未通过（status !== 1）：仅上传者本人或拥有图片审核权限（image-share.review，
+ *    上位 image-share.manage 由 hasPermKey 覆盖）的用户可见；requirePublished=true 的
+ *    互动接口（收藏/点赞）按 404 拒绝；
+ *  - 已发布（status === 1）：再按公开/本人/指定用户授权列表（buildVisibilityFilter）判断。
  * @param {object} db 数据库实例
  * @param {number} imageId 图片 id
  * @param {Object|null} user 当前登录用户（游客传 null）
- * @returns {{ok: boolean, status?: number, error?: string}}
+ * @param {{requirePublished?: boolean}} [opts] requirePublished=true 时仅已发布图片可访问
+ * @returns {{ok: boolean, status?: number, error?: string, image?: object}}
  */
-function ensureImageVisible(db, imageId, user) {
-  const image = queryOne(db, 'SELECT id, status FROM images WHERE id = ?', [imageId]);
+function ensureImageAccessible(db, imageId, user, opts) {
+  const requirePublished = !!(opts && opts.requirePublished);
+  const image = queryOne(db,
+    'SELECT id, status, user_id, visibility, allowed_user_ids FROM images WHERE id = ?',
+    [imageId]);
   if (!image) return { ok: false, status: 404, error: '图片不存在' };
+
+  const isOwner = !!(user && image.user_id === user.id);
+  const canReview = !!(user && (user.role === 'super_admin' ||
+    hasPermKey(getUserPermKeys(db, user.id), 'image-share.review')));
+
+  if (image.status !== 1) {
+    if (requirePublished) return { ok: false, status: 404, error: '图片不存在' };
+    if (!isOwner && !canReview) return { ok: false, status: 403, error: '图片未通过审核或不存在' };
+    return { ok: true, image };
+  }
+
   const visFilter = buildVisibilityFilter(user);
   const allowed = queryOne(db,
     `SELECT i.id FROM images i WHERE i.id = ? AND ${visFilter.clause}`,
-    [imageId, ...visFilter.params]
-  );
+    [imageId, ...visFilter.params]);
   if (!allowed) return { ok: false, status: 403, error: '无权查看该图片' };
   return { ok: true, image };
 }
@@ -219,7 +238,7 @@ router.get('/images', (req, res) => {
 });
 
 // ============ 图片详情 ============
-// 查详情后再用可见性过滤校验一次，无权查看返回 403（防止绕过列表直接拿图）
+// 统一访问校验：发布状态（待审核仅本人/审核者）+ 可见性（公开/本人/指定用户），防止绕过列表直接拿图
 router.get('/images/:id', (req, res) => {
   const db = getDb();
   const id = parseInt(req.params.id);
@@ -234,27 +253,22 @@ router.get('/images/:id', (req, res) => {
   `, [id]);
   if (!row) return res.status(404).json({ error: '图片不存在' });
 
-  // 可见性二次鉴权
-  const visFilter = buildVisibilityFilter(user);
-  const isAllowed = queryOne(db,
-    `SELECT id FROM images WHERE id = ? AND ${visFilter.clause}`,
-    [id, ...visFilter.params]
-  );
-  if (!isAllowed) return res.status(403).json({ error: '无权查看该图片' });
+  const access = ensureImageAccessible(db, id, user);
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
 
   res.json({ image: imageWithMeta(row, user ? user.id : null) });
 });
 
 // ============ 收藏/取消收藏 ============
-// 切换式收藏：仅允许对已发布图片操作
+// 切换式收藏：仅允许对当前用户可见的已发布图片操作
 router.post('/images/:id/favorite', apiAuth, (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
   const userId = req.apiUser.id;
 
-  // 安全：校验图片存在且已发布（status=1），防止对隐藏/不存在图片操作
-  const image = queryOne(db, 'SELECT id FROM images WHERE id = ? AND status = 1', [imageId]);
-  if (!image) return res.status(404).json({ error: '图片不存在' });
+  // 安全：统一校验图片存在、已发布且当前用户可见（防止对受限/待审核图片操作）
+  const access = ensureImageAccessible(db, imageId, req.apiUser, { requirePublished: true });
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
 
   const existing = queryOne(db, 'SELECT id FROM image_favorites WHERE user_id = ? AND image_id = ?', [userId, imageId]);
   if (existing) {
@@ -272,9 +286,9 @@ router.post('/images/:id/like', apiAuth, (req, res) => {
   const imageId = parseInt(req.params.id);
   const userId = req.apiUser.id;
 
-  // 安全：校验图片存在且已发布（status=1）
-  const image = queryOne(db, 'SELECT id FROM images WHERE id = ? AND status = 1', [imageId]);
-  if (!image) return res.status(404).json({ error: '图片不存在' });
+  // 安全：统一校验图片存在、已发布且当前用户可见
+  const access = ensureImageAccessible(db, imageId, req.apiUser, { requirePublished: true });
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
 
   const existing = queryOne(db,
     "SELECT id FROM content_likes WHERE user_id = ? AND target_type = 'image' AND target_id = ?", [userId, imageId]);
@@ -289,13 +303,13 @@ router.post('/images/:id/like', apiAuth, (req, res) => {
 });
 
 // ============ 评论 ============
-// 列表：只返回已审核评论，最多 100 条；先校验图片可见性，防止越权读取受限图片评论
+// 列表：只返回已审核评论，最多 100 条；先校验图片发布状态与可见性，防止越权读取受限图片评论
 router.get('/images/:id/comments', (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
   const user = req.apiUser || null;
-  const visibility = ensureImageVisible(db, imageId, user);
-  if (!visibility.ok) return res.status(visibility.status).json({ error: visibility.error });
+  const access = ensureImageAccessible(db, imageId, user);
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
 
   const rows = queryAll(db, `
     SELECT ic.*, u.username, u.nickname, u.avatar AS user_avatar
@@ -314,9 +328,9 @@ router.post('/images/:id/comments', apiAuth, (req, res) => {
   if (!content) return res.status(400).json({ error: '评论内容不能为空' });
   if (content.length > 500) return res.status(400).json({ error: '评论内容过长' });
 
-  // 先校验图片存在且当前用户可见（IDOR 防护）
-  const visibility = ensureImageVisible(db, imageId, req.apiUser);
-  if (!visibility.ok) return res.status(visibility.status).json({ error: visibility.error });
+  // 先校验图片发布状态与当前用户可见（IDOR 防护）
+  const access = ensureImageAccessible(db, imageId, req.apiUser);
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
 
   // 评论免审放行走细粒度权限（image-share.comments.manage，上位 image-share.manage 覆盖），
   // 不再按 admin 角色直接放行
