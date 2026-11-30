@@ -259,6 +259,15 @@ router.patch('/api/messages/conversations/:id/read', isAuthenticated, (req, res)
   const userId = req.session.user.id;
   const convId = parseInt(req.params.id);
 
+  // 成员校验（IDOR 防护）：必须是会话双方之一，与详情/发送接口口径一致
+  const conv = queryOne(db,
+    'SELECT * FROM conversations WHERE id = ? AND (user1_id = ? OR user2_id = ?)',
+    [convId, userId, userId]
+  );
+  if (!conv) {
+    return res.status(404).json({ success: false, error: '对话不存在' });
+  }
+
   db.run(
     'UPDATE private_messages SET is_read = 1 WHERE conversation_id = ? AND sender_id != ? AND is_read = 0',
     [convId, userId]

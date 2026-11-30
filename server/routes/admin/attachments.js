@@ -20,7 +20,7 @@ const router = express.Router();
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { isAuthenticated, hasPermission } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, getUserPermKeys, hasPermKey } = require('../../middlewares/auth');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { formatBytes } = require('../../utils/format');
@@ -438,17 +438,18 @@ router.get('/download/:id', isAuthenticated, (req, res) => {
     return res.status(404).json({ error: '附件不存在' });
   }
 
-  // IDOR 防护：仅上传者本人、关联文章作者、或有 articles.manage 权限的用户可下载
+  // IDOR 防护：上传者本人、关联文章作者、super_admin、或拥有有效 articles.manage 权限的用户可下载。
+  // 不再以 role === 'admin' 直接放行；权限查询走 getUserPermKeys（自动过滤已过期权限）+ hasPermKey 统一匹配。
   const userId = req.session.user.id;
-  const userRole = req.session.user.role;
-  let canDownload = att.uploaded_by === userId || userRole === 'admin' || userRole === 'super_admin';
+  const me = req.session.user;
+  let canDownload = me.role === 'super_admin' || att.uploaded_by === userId;
   if (!canDownload && att.article_id) {
     const article = queryOne(db, 'SELECT author_id FROM articles WHERE id = ?', [att.article_id]);
     if (article && article.author_id === userId) canDownload = true;
   }
   if (!canDownload) {
-    const perm = queryOne(db, 'SELECT 1 FROM user_permissions WHERE user_id = ? AND perm_key = ?', [userId, 'articles.manage']);
-    if (perm) canDownload = true;
+    const keys = getUserPermKeys(db, userId);
+    canDownload = hasPermKey(keys, 'articles.manage');
   }
   if (!canDownload) {
     return res.status(403).json({ error: '无权下载此附件' });

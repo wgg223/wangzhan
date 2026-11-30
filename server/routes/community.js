@@ -12,7 +12,7 @@
 const express = require('express');
 const router = express.Router();
 const { queryOne, queryAll, getDb } = require('../config/database');
-const { isAuthenticated, hasPermission } = require('../middlewares/auth');
+const { isAuthenticated, hasPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
 const multer = require('multer');
 const path = require('path');
@@ -647,8 +647,20 @@ router.delete('/api/community/posts/:id', isAuthenticated, (req, res) => {
       return res.status(404).json({ success: false, error: '动态不存在' });
     }
 
-    const isAdmin = req.session.user.role === 'super_admin' || req.session.user.role === 'admin';
-    if (post.user_id !== userId && !isAdmin) {
+    // 归属校验：本人可删；跨用户删除需 super_admin 或拥有有效社区内容治理权限 comments.manage。
+    // 不再以 role === 'admin' 直接放行（避免旧式角色判断绕过细粒度 RBAC；权限已自动过滤过期）。
+    const isOwner = post.user_id === userId;
+    let canDelete = isOwner;
+    if (!canDelete) {
+      const me = req.session.user;
+      if (me.role === 'super_admin') {
+        canDelete = true;
+      } else {
+        const keys = getUserPermKeys(db, userId);
+        canDelete = hasPermKey(keys, 'comments.manage');
+      }
+    }
+    if (!canDelete) {
       return res.status(403).json({ success: false, error: '无权删除此动态' });
     }
 

@@ -20,6 +20,7 @@ const path = require('path');
 const fs = require('fs');
 const { queryOne, queryAll, getDb, saveDatabase } = require('../../config/database');
 const { apiAuth } = require('../../middlewares/api-auth');
+const { getUserPermKeys, hasPermKey } = require('../../middlewares/auth');
 const { publicDir } = require('../../config/app-root');
 const { notifyAdmins } = require('../../services/notify');
 
@@ -84,6 +85,42 @@ function buildVisibilityFilter(user) {
     clause: '(i.visibility IS NULL OR i.visibility = \'\' OR i.visibility = \'public\')',
     params: []
   };
+}
+
+/**
+ * 校验图片存在且当前用户可见（IDOR 防护），供评论列表/发表等子资源接口复用，
+ * 口径与图片详情 GET /images/:id 的二次鉴权一致，防止绕过详情直接读取/操作受限图片的评论。
+ * @param {object} db 数据库实例
+ * @param {number} imageId 图片 id
+ * @param {Object|null} user 当前登录用户（游客传 null）
+ * @returns {{ok: boolean, status?: number, error?: string}}
+ */
+function ensureImageVisible(db, imageId, user) {
+  const image = queryOne(db, 'SELECT id, status FROM images WHERE id = ?', [imageId]);
+  if (!image) return { ok: false, status: 404, error: '图片不存在' };
+  const visFilter = buildVisibilityFilter(user);
+  const allowed = queryOne(db,
+    `SELECT i.id FROM images i WHERE i.id = ? AND ${visFilter.clause}`,
+    [imageId, ...visFilter.params]
+  );
+  if (!allowed) return { ok: false, status: 403, error: '无权查看该图片' };
+  return { ok: true, image };
+}
+
+/**
+ * 判断当前用户是否拥有"图片评论直接免审通过"的治理权限。
+ * 规则：super_admin 全权；其余用户需被授予有效（未过期）的 image-share.comments.manage，
+ * 上位 image-share.manage 由 hasPermKey 的模块全权规则覆盖。
+ * 不再以 role === 'admin' 作为放行依据（避免旧式角色判断绕过细粒度 RBAC）。
+ * @param {object} db 数据库实例
+ * @param {object} user 当前用户
+ * @returns {boolean}
+ */
+function canModerateImageComments(db, user) {
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  const keys = getUserPermKeys(db, user.id);
+  return hasPermKey(keys, 'image-share.comments.manage');
 }
 
 /**
@@ -252,10 +289,14 @@ router.post('/images/:id/like', apiAuth, (req, res) => {
 });
 
 // ============ 评论 ============
-// 列表：只返回已审核评论，最多 100 条
+// 列表：只返回已审核评论，最多 100 条；先校验图片可见性，防止越权读取受限图片评论
 router.get('/images/:id/comments', (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
+  const user = req.apiUser || null;
+  const visibility = ensureImageVisible(db, imageId, user);
+  if (!visibility.ok) return res.status(visibility.status).json({ error: visibility.error });
+
   const rows = queryAll(db, `
     SELECT ic.*, u.username, u.nickname, u.avatar AS user_avatar
     FROM image_comments ic LEFT JOIN users u ON ic.user_id = u.id
@@ -265,7 +306,7 @@ router.get('/images/:id/comments', (req, res) => {
   res.json({ comments: rows || [] });
 });
 
-// 发表评论：管理员直接通过，普通用户待审核（与网页端一致）
+// 发表评论：有评论管理权限者直接通过，普通用户待审核（与网页端一致）
 router.post('/images/:id/comments', apiAuth, (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
@@ -273,16 +314,21 @@ router.post('/images/:id/comments', apiAuth, (req, res) => {
   if (!content) return res.status(400).json({ error: '评论内容不能为空' });
   if (content.length > 500) return res.status(400).json({ error: '评论内容过长' });
 
-  // 管理员直接通过，普通用户待审核（与网页端一致）
-  const isAdmin = req.apiUser.role === 'admin' || req.apiUser.role === 'super_admin';
+  // 先校验图片存在且当前用户可见（IDOR 防护）
+  const visibility = ensureImageVisible(db, imageId, req.apiUser);
+  if (!visibility.ok) return res.status(visibility.status).json({ error: visibility.error });
+
+  // 评论免审放行走细粒度权限（image-share.comments.manage，上位 image-share.manage 覆盖），
+  // 不再按 admin 角色直接放行
+  const canModerate = canModerateImageComments(db, req.apiUser);
   db.run(
     "INSERT INTO image_comments (image_id, user_id, content, status) VALUES (?, ?, ?, ?)",
-    [imageId, req.apiUser.id, content, isAdmin ? 'approved' : 'pending']
+    [imageId, req.apiUser.id, content, canModerate ? 'approved' : 'pending']
   );
   saveDatabase();
 
   // 待审核评论：通知管理员（站内 + 绑定邮箱，邮件 5 分钟内合并一次）
-  if (!isAdmin) {
+  if (!canModerate) {
     try {
       const imageMeta = queryOne(db, 'SELECT title FROM images WHERE id = ?', [imageId]);
       const imageTitle = (imageMeta && imageMeta.title) || ('#' + imageId);
@@ -306,7 +352,7 @@ router.post('/images/:id/comments', apiAuth, (req, res) => {
     }
   }
 
-  res.json({ success: true, message: isAdmin ? '评论已发表' : '评论已提交，等待审核' });
+  res.json({ success: true, message: canModerate ? '评论已发表' : '评论已提交，等待审核' });
 });
 
 // ============ 上传图片 ============

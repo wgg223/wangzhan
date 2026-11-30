@@ -18,6 +18,7 @@ const bcrypt = require('bcryptjs');
 const { queryOne, queryAll, getDb, saveDatabase, getDbPath, generateUid } = require('../../config/database');
 const { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit } = require('../../middlewares/api-auth');
 const { ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin, validatePassword } = require('../../middlewares/auth');
+const { getVisibleUserIds } = require('../../utils/permission-flow');
 const { grantDefaultPermissions } = require('../../config/db-helpers');
 const { logActivity } = require('../../config/activity');
 const { cleanupUserDependencies } = require('../../utils/user-deps');
@@ -47,6 +48,23 @@ function getPagination(query) {
   const page = Math.max(1, toInt(query.page, 1));
   const limit = Math.min(100, Math.max(1, toInt(query.limit, 10)));
   return { page, limit, offset: (page - 1) * limit };
+}
+
+/**
+ * 行级数据范围校验（IDOR 防护）：与 Web 端 /admin/users 口径一致。
+ * super_admin 全量；其余操作者仅能看到/操作自己及沿 superior_id 递归的下级子树，
+ * 不可触达同级管理员、上级或其他分支用户。canOperateUser 只做角色等级判断，
+ * 不含组织层级检查，故此处必须再做一次下级树校验。
+ * @param {object} db 数据库实例
+ * @param {object} operator 当前操作者（req.apiUser）
+ * @param {number} targetId 目标用户 id
+ * @returns {boolean}
+ */
+function isWithinVisibleScope(db, operator, targetId) {
+  if (!operator) return false;
+  if (operator.role === 'super_admin') return true;
+  const visible = getVisibleUserIds(db, operator);
+  return visible ? visible.has(targetId) : false;
 }
 
 // ============ 仪表盘 ============
@@ -122,6 +140,17 @@ router.get('/users', apiRequirePermission('users.manage'), (req, res) => {
     params.push(role);
   }
 
+  // 行级数据范围：非超管仅可见自己及下级子树，对齐 Web 端 /admin/users 的 getVisibleUserIds 过滤
+  const visibleIds = getVisibleUserIds(db, req.apiUser);
+  if (visibleIds) {
+    const idList = Array.from(visibleIds);
+    if (idList.length === 0) {
+      return res.json({ users: [], total: 0, page });
+    }
+    where += ` AND id IN (${idList.map(() => '?').join(',')})`;
+    params.push(...idList);
+  }
+
   const total = queryOne(db, `SELECT COUNT(*) AS count FROM users ${where}`, params)?.count || 0;
   const rows = queryAll(db, `
     SELECT id, uid, username, nickname, avatar, role, status, email, bio, created_at,
@@ -146,6 +175,19 @@ router.put('/users/:id', apiRequirePermission('users.manage'), (req, res) => {
   const check = canOperateUser(req.apiUser, user);
   if (!check.ok) {
     return res.status(403).json({ error: check.reason });
+  }
+
+  // 行级数据范围：非超管不能越级操作下级树之外的用户（IDOR 防护）
+  if (!isWithinVisibleScope(db, req.apiUser, user.id)) {
+    try {
+      logActivity(db, {
+        user_id: req.apiUser.id, username: req.apiUser.username,
+        action: 'deny', target_type: 'user', target_id: user.id,
+        target_title: user.username, detail: 'API 越权拦截：不在下级管理范围，拒绝修改用户',
+        ip: req.ip, route: req.path, method: req.method
+      });
+    } catch (e) { /* 审计失败不影响响应 */ }
+    return res.status(403).json({ error: '无权操作该用户：不在您的下级管理范围' });
   }
 
   const role = (req.body.role || '').trim();
@@ -328,6 +370,18 @@ router.delete('/users/:id', apiRequirePermission('users.manage'), (req, res) => 
   const check = canOperateUser(req.apiUser, user);
   if (!check.ok) {
     return res.status(403).json({ error: check.reason });
+  }
+  // 行级数据范围：非超管不能越级删除下级树之外的用户（IDOR 防护）
+  if (!isWithinVisibleScope(db, req.apiUser, user.id)) {
+    try {
+      logActivity(db, {
+        user_id: req.apiUser.id, username: req.apiUser.username,
+        action: 'deny', target_type: 'user', target_id: user.id,
+        target_title: user.username, detail: 'API 越权拦截：不在下级管理范围，拒绝删除用户',
+        ip: req.ip, route: req.path, method: req.method
+      });
+    } catch (e) { /* 审计失败不影响响应 */ }
+    return res.status(403).json({ error: '无权操作该用户：不在您的下级管理范围' });
   }
   // 删除超管前防管理端锁死
   if (user.role === 'super_admin' && !ensureAtLeastOneActiveSuperAdmin(db, user.id)) {
