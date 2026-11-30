@@ -159,6 +159,37 @@
   --z-popover: 600;
   --z-tooltip: 700;
   --z-toast: 800;
+
+  /* 表面层级（卡片 / 面板 / 弹层抬升，层级靠表面差 + 细线边框） */
+  --surface-1: #ffffff;
+  --surface-2: var(--gray-100);
+  --surface-3: var(--gray-200);
+  --hairline: var(--gray-200);
+  --hairline-strong: var(--gray-300);
+
+  /* 焦点环（聚焦输入 / 按钮的可见轮廓） */
+  --focus-ring: rgba(236, 72, 153, 0.5);
+
+  /* 触控目标最小高度 */
+  --tap-target-sm: 36px;
+  --tap-target-md: 44px;
+
+  /* 区块节距 */
+  --space-section: 96px;
+
+  /* 补充字号角色 */
+  --text-caption: 12px;
+  --text-button: 14px;
+
+  /* 字距（标题收紧） */
+  --tracking-tight: -0.02em;
+  --tracking-display: -0.03em;
+
+  /* 控件内边距规范 */
+  --btn-pad-y: 8px;
+  --btn-pad-x: 14px;
+  --input-pad-y: 8px;
+  --input-pad-x: 12px;
 }
 
 /* 暗色模式（紫夜银河） */
@@ -251,6 +282,16 @@
   --shadow-lg: 0 12px 24px -6px rgba(0, 0, 0, 0.45), 0 6px 12px -6px rgba(139, 92, 246, 0.2);
   --shadow-xl: 0 20px 40px -8px rgba(0, 0, 0, 0.55), 0 10px 20px -8px rgba(139, 92, 246, 0.2);
   --shadow-2xl: 0 25px 60px -12px rgba(0, 0, 0, 0.65);
+
+  /* 表面层级（暗色） */
+  --surface-1: #211833;
+  --surface-2: #2e2347;
+  --surface-3: #44365c;
+  --hairline: #2e2347;
+  --hairline-strong: #44365c;
+
+  /* 焦点环（暗色） */
+  --focus-ring: rgba(244, 114, 182, 0.5);
 }
 
 /* 响应式断点变量（仅供参考，实际使用媒体查询） */

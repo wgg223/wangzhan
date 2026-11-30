@@ -20,7 +20,7 @@ function initNavDropdown() {
 // ============ 移动端菜单 ============
 function initMobileMenu() {
   const menuBtn = document.getElementById('mobileMenuBtn');
-  const navLinks = document.getElementById('navLinks');
+  const navLinks = document.getElementById('navMain');
   if (!menuBtn || !navLinks) return;
 
   menuBtn.addEventListener('click', function() {

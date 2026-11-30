@@ -4,7 +4,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title><%= settings.site_name || '我的网站' %></title>
   <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
   <meta name="theme-color" content="#ec4899">
@@ -32,7 +32,7 @@
       background: var(--bg-primary, #fff); color: var(--text-primary, #1e293b);
       cursor: pointer; max-width: 150px; outline: none;
     }
-    .nav-font-switch select:hover { border-color: #ec4899; }
+    .nav-font-switch select:hover { border-color: var(--primary); }
     @media (max-width: 900px) { .nav-font-switch { display: none; } }
     
     @media (max-width: 480px) {
@@ -192,7 +192,7 @@
   <% if (typeof user !== 'undefined' && user && settings.message_popup_enabled === '1') { %>
   <div id="message-popup" style="display:none;position:fixed;z-index:99999;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
     <div style="position:relative;background:var(--bg-card);margin:10% auto;padding:0;width:500px;max-width:90%;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.3);overflow:hidden;">
-      <div style="background:linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;">
+      <div style="background:linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;">
         <h3 style="margin:0;font-size:18px;" id="popup-title" data-i18n="popup.messageTitle">站内信</h3>
         <button type="button" onclick="closeMessagePopup()" style="background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
       </div>
@@ -208,7 +208,7 @@
   <% if (typeof showBindEmailPrompt !== 'undefined' && showBindEmailPrompt) { %>
   <div id="bind-email-prompt" style="position:fixed;z-index:99998;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
     <div role="dialog" aria-modal="true" aria-labelledby="bind-email-title" style="position:relative;background:var(--bg-card);margin:12% auto;padding:0;width:460px;max-width:90%;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,0.3);overflow:hidden;">
-      <div style="background:linear-gradient(135deg,#8b5cf6 0%,#ec4899 100%);color:#fff;padding:16px 22px;">
+      <div style="background:linear-gradient(135deg, var(--accent) 0%, var(--primary) 100%);color:#fff;padding:16px 22px;">
         <h3 id="bind-email-title" style="margin:0;font-size:17px;">绑定邮箱提醒</h3>
       </div>
       <div style="padding:22px;color:var(--text-secondary);line-height:1.8;font-size:14px;">
@@ -230,7 +230,7 @@
   <% if (settings.welcome_popup_enabled === '1') { %>
   <div id="welcome-popup" style="display:none;position:fixed;z-index:99990;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
     <div style="position:relative;background:var(--bg-card);margin:8% auto;padding:0;width:550px;max-width:90%;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.3);overflow:hidden;">
-      <div style="background:linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;">
+      <div style="background:linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;">
         <h3 style="margin:0;font-size:18px;" id="welcome-popup-title"><%= settings.welcome_popup_title || '欢迎访问' %></h3>
         <button type="button" onclick="closeWelcomePopup()" style="background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
       </div>
@@ -238,7 +238,7 @@
         <%- settings.welcome_popup_content || '<p>欢迎来到本站！</p>' %>
       </div>
       <div style="padding:16px 24px;border-top:1px solid var(--border-color);text-align:right;">
-        <button type="button" onclick="closeWelcomePopup()" class="btn" style="background:linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);color:#fff;border:none;padding:10px 30px;border-radius:5px;cursor:pointer;font-size:15px;" data-i18n="popup.gotIt">我知道了</button>
+        <button type="button" onclick="closeWelcomePopup()" class="btn" style="background:linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);color:#fff;border:none;padding:10px 30px;border-radius:5px;cursor:pointer;font-size:15px;" data-i18n="popup.gotIt">我知道了</button>
       </div>
     </div>
   </div>
@@ -389,13 +389,6 @@
         });
       }
 
-      function escapeHtml(text) {
-        if (text === null || text === undefined) return '';
-        return String(text)
-          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-      }
-
       async function updateNotifBadge() {
         try {
           var res = await fetch('/api/notifications/unread-count');
@@ -425,46 +418,32 @@
       updateNotifBadge();
       updateDmBadge();
 
-      // 每30秒轮询
-      setInterval(function() {
+      // 每30秒轮询；页面切到后台时暂停，回到前台立即补刷并恢复周期
+      var pollTimer = null;
+      function pollOnce() {
         updateNotifBadge();
         updateDmBadge();
-      }, 30000);
+      }
+      function startPoll() {
+        if (pollTimer !== null || document.hidden) return;
+        pollTimer = setInterval(pollOnce, 30000);
+      }
+      function stopPoll() {
+        if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; }
+      }
+      document.addEventListener('visibilitychange', function() {
+        if (document.hidden) {
+          stopPoll();
+        } else {
+          pollOnce();
+          startPoll();
+        }
+      });
+      startPoll();
     })();
   </script>
   <% } %>
-  
-  <script>
-    // 移动端菜单
-    document.addEventListener('DOMContentLoaded', function() {
-      var mobileMenuBtn = document.getElementById('mobileMenuBtn');
-      var navMain = document.getElementById('navMain');
-      
-      if (mobileMenuBtn && navMain) {
-        mobileMenuBtn.addEventListener('click', function() {
-          navMain.classList.toggle('open');
-          this.textContent = navMain.classList.contains('open') ? '✕' : '☰';
-        });
-        
-        // 点击导航链接后关闭菜单
-        navMain.querySelectorAll('a').forEach(function(link) {
-          link.addEventListener('click', function() {
-            navMain.classList.remove('open');
-            mobileMenuBtn.textContent = '☰';
-          });
-        });
-        
-        // 点击外部关闭菜单
-        document.addEventListener('click', function(e) {
-          if (!navMain.contains(e.target) && e.target !== mobileMenuBtn) {
-            navMain.classList.remove('open');
-            mobileMenuBtn.textContent = '☰';
-          }
-        });
-      }
-    });
-  </script>
-  
+
   <% if (typeof user !== 'undefined' && user) { %>
   <script>
     // 私信弹窗
@@ -557,7 +536,8 @@
     }
     
     // 发送消息
-    document.getElementById('chatModalForm').addEventListener('submit', async function(e) {
+    var chatModalForm = document.getElementById('chatModalForm');
+    if (chatModalForm) chatModalForm.addEventListener('submit', async function(e) {
       e.preventDefault();
       var input = document.getElementById('chatModalInput');
       var content = input.value.trim();
@@ -595,25 +575,6 @@
         alert('发送失败');
       }
     });
-    
-    function escapeHtml(text) {
-      if (text === null || text === undefined) return '';
-      return String(text)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-    
-    function formatTime(timeStr) {
-      if (!timeStr) return '';
-      var date = new Date(timeStr);
-      var now = new Date();
-      var diff = now - date;
-      
-      if (diff < 60000) return '刚刚';
-      if (diff < 3600000) return Math.floor(diff / 60000) + '分钟前';
-      if (diff < 86400000) return Math.floor(diff / 3600000) + '小时前';
-      return date.toLocaleDateString('zh-CN');
-    }
   </script>
   <% } %>
   <script>

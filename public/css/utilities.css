@@ -416,3 +416,28 @@
   .container\:text-lg { font-size: var(--text-lg); }
   .container\:text-xl { font-size: var(--text-xl); }
 }
+
+/* ===== 全局焦点可见性（键盘导航可见轮廓） ===== */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* ===== 动效偏好兜底：尊重系统「减少动态效果」设置 ===== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

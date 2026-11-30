@@ -141,9 +141,9 @@
     } else {
       document.documentElement.removeAttribute('data-theme');
     }
-    // 同步浏览器主题色
+    // 同步浏览器主题色（与站点主色 / 暗色背景一致）
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', dark ? '#0f172a' : '#6366f1');
+    if (meta) meta.setAttribute('content', dark ? '#171024' : '#ec4899');
     // 更新面板选中态
     var options = document.querySelectorAll('[data-theme-option]');
     for (var i = 0; i < options.length; i++) {
