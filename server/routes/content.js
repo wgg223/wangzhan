@@ -11,7 +11,7 @@
 const express = require('express');
 const router = express.Router();
 const { queryOne, queryAll, getDb } = require('../config/database');
-const { isAuthenticated } = require('../middlewares/auth');
+const { isAuthenticated, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
 
 // CSRF 双提交校验：草稿/标签/版本等写操作（POST/DELETE）必须携带
@@ -210,22 +210,20 @@ router.get('/api/tags', (req, res) => {
 function canManageContentTags(db, user, targetType, targetId) {
   if (!user) return { ok: false, reason: '未登录' };
   if (user.role === 'super_admin') return { ok: true };
-  if (user.role === 'admin') return { ok: true };
 
+  // 有效权限键（自动过滤过期）；统一走 hasPermKey 匹配（精确/通配/manage 全权/.all）
+  const keys = getUserPermKeys(db, user.id);
   if (targetType === 'article') {
-    const perm = queryOne(db, 'SELECT 1 FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user.id, 'articles.manage']);
-    if (perm) return { ok: true };
+    if (hasPermKey(keys, 'articles.manage')) return { ok: true };
     const article = queryOne(db, 'SELECT author_id FROM articles WHERE id = ?', [targetId]);
     if (!article) return { ok: false, reason: '内容不存在' };
     if (article.author_id === user.id) return { ok: true };
     return { ok: false, reason: '无权管理此内容的标签' };
   } else if (targetType === 'page') {
-    const perm = queryOne(db, 'SELECT 1 FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user.id, 'pages.manage']);
-    if (perm) return { ok: true };
+    if (hasPermKey(keys, 'pages.manage')) return { ok: true };
     return { ok: false, reason: '无权管理此页面的标签' };
   } else if (targetType === 'image') {
-    const perm = queryOne(db, 'SELECT 1 FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user.id, 'image-share.manage']);
-    if (perm) return { ok: true };
+    if (hasPermKey(keys, 'image-share.manage')) return { ok: true };
     const image = queryOne(db, 'SELECT user_id FROM images WHERE id = ?', [targetId]);
     if (!image) return { ok: false, reason: '内容不存在' };
     if (image.user_id === user.id) return { ok: true };
@@ -412,20 +410,16 @@ function canAccessContentVersions(db, user, targetType, targetId) {
   if (!user) return { ok: false, reason: '未登录' };
   if (user.role === 'super_admin') return { ok: true };
 
+  const keys = getUserPermKeys(db, user.id);
   if (targetType === 'article') {
-    if (user.role === 'admin') return { ok: true };
-    // 检查 articles.manage 权限
-    const perm = queryOne(db, 'SELECT 1 FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user.id, 'articles.manage']);
-    if (perm) return { ok: true };
+    if (hasPermKey(keys, 'articles.manage')) return { ok: true };
     // 检查是否为作者本人
     const article = queryOne(db, 'SELECT author_id FROM articles WHERE id = ?', [targetId]);
     if (!article) return { ok: false, reason: '文章不存在' };
     if (article.author_id === user.id) return { ok: true };
     return { ok: false, reason: '无权访问此文章的版本历史' };
   } else if (targetType === 'page') {
-    if (user.role === 'admin') return { ok: true };
-    const perm = queryOne(db, 'SELECT 1 FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user.id, 'pages.manage']);
-    if (perm) return { ok: true };
+    if (hasPermKey(keys, 'pages.manage')) return { ok: true };
     return { ok: false, reason: '无权访问此页面的版本历史' };
   }
   return { ok: false, reason: '不支持的内容类型' };

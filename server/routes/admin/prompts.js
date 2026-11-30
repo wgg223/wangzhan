@@ -17,7 +17,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, hasPermission, getUserPermissions } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, getUserPermissions, hasPermKey } = require('../../middlewares/auth');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { renderError } = require('../../utils/response');
@@ -33,13 +33,13 @@ function clearPromptsCache() {
 // 查询权限中间件：prompts.view 或 prompts.manage 均可查看
 function requireView(req, res, next) {
   const user = req.session.user;
-  if (user.role === 'super_admin' || user.role === 'admin') {
+  if (user.role === 'super_admin') {
     res.locals.userPermissions = queryAll(req.db, 'SELECT perm_key FROM permissions').map(p => p.perm_key);
     return next();
   }
   const perms = getUserPermissions(user.id);
   res.locals.userPermissions = perms;
-  if (perms.indexOf('prompts.view') !== -1 || perms.indexOf('prompts.manage') !== -1 || perms.indexOf('prompts.*') !== -1) {
+  if (hasPermKey(perms, 'prompts.view')) {
     return next();
   }
   return res.status(403).json({ error: '您没有查询提示词的权限' });
@@ -47,8 +47,8 @@ function requireView(req, res, next) {
 
 // 当前用户是否具备管理权限（用于视图控制编辑按钮）
 function canManage(user, perms) {
-  if (user.role === 'super_admin' || user.role === 'admin') return true;
-  return perms.indexOf('prompts.manage') !== -1 || perms.indexOf('prompts.*') !== -1;
+  if (user.role === 'super_admin') return true;
+  return hasPermKey(perms, 'prompts.manage');
 }
 
 // 取数组字段首元素（防御重复表单字段）

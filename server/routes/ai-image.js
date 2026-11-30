@@ -14,7 +14,7 @@ const path = require('path');
 const multer = require('multer');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
-const { isAuthenticated, hasFrontendPermission, isAdminRole } = require('../middlewares/auth');
+const { isAuthenticated, hasFrontendPermission, isAdminRole, hasPermKey } = require('../middlewares/auth');
 const { queryCache } = require('../config/cache');
 const { logActivity } = require('../config/activity');
 const { getSettings, getImageConfigs } = require('../utils/settings');
@@ -88,13 +88,11 @@ router.get('/ai-image', isAuthenticated, hasFrontendPermission('imagegen.use'), 
   const used = countDailyUsage(db, user.id);
   const unlimited = isAdminRole(user);
   const userPerms = res.locals.userPermissions || [];
-  const canPickPrompt = user.role === 'super_admin' || user.role === 'admin' ||
-    userPerms.indexOf('prompts.view') !== -1 || userPerms.indexOf('prompts.manage') !== -1 ||
-    userPerms.indexOf('prompts.*') !== -1;
-  const canShare = user.role === 'super_admin' || user.role === 'admin' ||
-    userPerms.indexOf('image-share.access') !== -1 || userPerms.indexOf('image-share.*') !== -1;
-  const canShareLink = user.role === 'super_admin' || user.role === 'admin' ||
-    userPerms.indexOf('image-share.share') !== -1 || userPerms.indexOf('image-share.*') !== -1;
+  // 功能入口按细粒度权限判断（super_admin 全权直通；其余走有效权限键，已过滤过期），
+  // 不再以 role === 'admin' 直接放行；匹配规则复用 hasPermKey（精确/通配/manage 全权/.all）
+  const canPickPrompt = user.role === 'super_admin' || hasPermKey(userPerms, 'prompts.view');
+  const canShare = user.role === 'super_admin' || hasPermKey(userPerms, 'image-share.access');
+  const canShareLink = user.role === 'super_admin' || hasPermKey(userPerms, 'image-share.share');
 
   // 提示词库数据（picker 用；复用 ai_prompts_ 前缀缓存，后台改动自动失效）
   let prompts = [];

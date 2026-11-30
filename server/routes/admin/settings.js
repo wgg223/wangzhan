@@ -38,9 +38,9 @@ router.get('/settings', isAuthenticated, isSuperAdmin, (req, res) => {
   const db = req.db;
   const settingsObj = getSettings(db);
 
-  // 获取用户权限（super_admin/admin 拥有全部权限）
+  // 获取用户权限（本路由已由 isSuperAdmin 限定为超级管理员，全量权限；不再按 admin 角色直通）
   let permissions;
-  if (req.session.user.role === 'super_admin' || req.session.user.role === 'admin') {
+  if (req.session.user.role === 'super_admin') {
     permissions = queryAll(db, 'SELECT perm_key FROM permissions').map(p => p.perm_key);
   } else {
     permissions = queryAll(db, 'SELECT perm_key FROM user_permissions WHERE user_id = ?', [req.session.user.id]).map(p => p.perm_key);

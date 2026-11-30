@@ -13,7 +13,7 @@ const express = require('express');
 const path = require('path');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
-const { isAuthenticated, canEditArticle, hasFrontendPermission, isAdminRole } = require('../middlewares/auth');
+const { isAuthenticated, canEditArticle, hasFrontendPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { queryCache } = require('../config/cache');
 const { createNotification } = require('./community');
 const { notifyAdmins } = require('../services/notify');
@@ -194,7 +194,10 @@ router.post('/ai-prompts/api/comments/:id/delete', isAuthenticated, hasFrontendP
   if (!comment) {
     return res.status(404).json({ error: '评论不存在' });
   }
-  if (comment.user_id !== req.session.user.id && !isAdminRole(req.session.user)) {
+  const me = req.session.user;
+  const canDeleteComment = comment.user_id === me.id || me.role === 'super_admin' ||
+    hasPermKey(getUserPermKeys(db, me.id), 'comments.manage');
+  if (!canDeleteComment) {
     return res.status(403).json({ error: '无权删除此评论' });
   }
   db.run('DELETE FROM prompt_comments WHERE id = ?', [commentId]);
@@ -302,7 +305,10 @@ router.post('/articles/import/document', isAuthenticated, (req, res) => {
   const row = queryOne(db, 'SELECT id, name, created_by, doc_type FROM spreadsheets WHERE id = ?', [id]);
   if (!row) return res.status(404).json({ error: '文档不存在' });
   if (row.doc_type !== 'document') return res.status(400).json({ error: '只能导入「文档」类型的在线文档' });
-  if (row.created_by !== req.session.user.id && !isAdminRole(req.session.user.role)) {
+  const me = req.session.user;
+  const canAccessDoc = row.created_by === me.id || me.role === 'super_admin' ||
+    hasPermKey(getUserPermKeys(db, me.id), 'spreadsheet.manage');
+  if (!canAccessDoc) {
     return res.status(403).json({ error: '无权访问该文档' });
   }
   let entry = null;
@@ -819,11 +825,11 @@ router.get('/community', (req, res) => {
   // 检查发布动态权限
   let canPublish = false;
   if (user) {
-    if (user.role === 'super_admin' || user.role === 'admin') {
+    if (user.role === 'super_admin') {
       canPublish = true;
     } else {
-      const userPerms = queryAll(db, 'SELECT perm_key FROM user_permissions WHERE user_id = ?', [user.id]);
-      canPublish = userPerms.some(p => p.perm_key === 'community.posts.create');
+      const keys = getUserPermKeys(db, user.id);
+      canPublish = hasPermKey(keys, 'community.posts.create');
     }
   }
 

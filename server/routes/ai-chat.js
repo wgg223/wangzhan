@@ -90,9 +90,7 @@ router.get('/ai-chat', isAuthenticated, hasFrontendPermission('aichat.use'), (re
   const userPerms = res.locals.userPermissions || [];
 
   // 提示词库选择（复用 ai_prompts_ 前缀缓存；与 AI 生图一致）
-  const canPickPrompt = user.role === 'super_admin' || user.role === 'admin' ||
-    userPerms.indexOf('prompts.view') !== -1 || userPerms.indexOf('prompts.manage') !== -1 ||
-    userPerms.indexOf('prompts.*') !== -1;
+  const canPickPrompt = user.role === 'super_admin' || hasPermKey(userPerms, 'prompts.view');
   let prompts = [];
   if (canPickPrompt) {
     prompts = cachedQuery('ai_prompts_prompts', db,
@@ -100,8 +98,7 @@ router.get('/ai-chat', isAuthenticated, hasFrontendPermission('aichat.use'), (re
   }
 
   // 分享会话链接（与 AI 生图分享链接同权限）
-  const canShareLink = user.role === 'super_admin' || user.role === 'admin' ||
-    userPerms.indexOf('image-share.share') !== -1 || userPerms.indexOf('image-share.*') !== -1;
+  const canShareLink = user.role === 'super_admin' || hasPermKey(userPerms, 'image-share.share');
 
   // 导出为独立高危权限，普通用户默认无导出权限
   const canExport = user.role === 'super_admin' || hasPermKey(userPerms, 'aichat.export');

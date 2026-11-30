@@ -63,7 +63,7 @@ const multer = require('multer');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { isAuthenticated, hasFrontendPermission } = require('../middlewares/auth');
+const { isAuthenticated, hasFrontendPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { logActivity } = require('../config/activity');
@@ -109,12 +109,12 @@ function docTypeName(t) { return DOC_TYPE_NAMES[t] || DOC_TYPE_NAMES.spreadsheet
 // 全局管理权限（管理员或 spreadsheet.manage 权限持有者）
 function canManageSpreadsheet(req) {
   if (!req.session || !req.session.user) return false;
-  if (req.session.user.role === 'super_admin' || req.session.user.role === 'admin') return true;
+  const user = req.session.user;
+  if (user.role === 'super_admin') return true;
   const db = req.db;
   if (!db) return false;
-  const userPerms = queryAll(db, 'SELECT perm_key FROM user_permissions WHERE user_id = ?', [req.session.user.id]);
-  const keys = userPerms.map(p => p.perm_key);
-  return keys.includes('spreadsheet.manage') || keys.includes('spreadsheet.*');
+  const keys = getUserPermKeys(db, user.id);
+  return hasPermKey(keys, 'spreadsheet.manage');
 }
 
 /**
