@@ -2381,6 +2381,16 @@
           lightbox.disabled = !node.url;
           actions.appendChild(download);
           actions.appendChild(lightbox);
+          if (pageData.canShareLink || pageData.canShare) {
+            var shareAction = make('button', 'aic-btn', '分享图片');
+            shareAction.type = 'button';
+            shareAction.disabled = !node.url;
+            actions.appendChild(shareAction);
+            bind(shareAction, 'click', function (event) {
+              event.stopPropagation();
+              shareNodeImage(node, pageData.canShareLink ? 'link' : 'plaza');
+            });
+          }
           body.appendChild(actions);
           bind(download, 'click', function (event) {
             event.stopPropagation();
@@ -2973,6 +2983,8 @@
       }
       try {
         window.aiImageOpenLightbox(node.url, {
+          recordId: node.recordId || 0,
+          imageUrl: node.path || node.url,
           prompt: node.prompt || (node.type === 'text' ? node.text : ''),
           provider: node.provider || '',
           model: node.model || '',
@@ -2980,6 +2992,55 @@
         });
       } catch (err) {
         notify('打开大图失败：' + errorMessage(err), 'error');
+      }
+    }
+
+    async function shareNodeImage(node, mode) {
+      if (!node || !node.url) {
+        notify('该节点还没有图片', 'info');
+        return;
+      }
+      var fn = mode === 'plaza' ? window.aiImageShareToPlaza : window.aiImageShareLink;
+      if (typeof fn !== 'function') {
+        notify('分享功能尚未就绪', 'error');
+        return;
+      }
+      var imagePath = (node.path && node.path.indexOf('/uploads/') === 0) ? node.path
+        : (node.url && node.url.indexOf('/uploads/') === 0 ? node.url : '');
+      if (!imagePath && !node.recordId) {
+        try {
+          setStatus('正在上传画布图片用于分享…');
+          var loaded = node.blobId ? await loadReferenceBlob(node) : null;
+          var blob = loaded && loaded.blob ? loaded.blob : null;
+          if (!blob && /^(blob:|data:image\/)/i.test(node.url)) {
+            var resp = await fetch(node.url);
+            if (resp.ok) blob = await resp.blob();
+          }
+          if (!blob) throw new Error('无法读取该图片内容');
+          var file = new File([blob], (node.name || 'canvas') + '.png', { type: blob.type || 'image/png' });
+          imagePath = await uploadToServer(file);
+          if (!imagePath) throw new Error('上传到服务端失败');
+          node.path = imagePath;
+          node.url = imagePath;
+          scheduleSave();
+          setStatus('');
+        } catch (err) {
+          setStatus('');
+          notify('分享失败：' + errorMessage(err), 'error');
+          return;
+        }
+      }
+      var res = await fn({
+        record_id: node.recordId || 0,
+        image_url: imagePath,
+        prompt: node.prompt || node.name || '',
+        provider: node.provider || '',
+        model: node.model || '',
+        size: node.size || ''
+      });
+      if (res && res.recordId && !node.recordId) {
+        node.recordId = res.recordId;
+        scheduleSave();
       }
     }
 
@@ -3419,6 +3480,12 @@
       if (node.type !== 'text' && node.url) {
         addMenuButton('查看大图', function () { openLightbox(node); }, false, generating);
         addMenuButton('下载图片', function () { downloadImage(node); }, false, generating);
+        if (pageData.canShareLink) {
+          addMenuButton('创建分享链接', function () { shareNodeImage(node, 'link'); }, false, generating);
+        }
+        if (pageData.canShare) {
+          addMenuButton('分享到图片广场', function () { shareNodeImage(node, 'plaza'); }, false, generating);
+        }
       }
       menuSeparator();
       addMenuButton('添加 Text', function () { addNode('text'); }, false, generating);
@@ -3792,6 +3859,7 @@
         var offset = (nodes.length % 6) * 28;
         checkpoint();
         var node = addNode('image', { x: center.x - 144 + offset, y: center.y - 186 + offset }, {
+          recordId: parseInt(data.recordId, 10) || 0,
           url: url,
           path: safeText(data.path, '', 2000),
           prompt: safeText(data.prompt, '', 12000),

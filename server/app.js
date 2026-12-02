@@ -450,7 +450,7 @@ function getMainPublicHost(req, res) {
 // 文章、社区、后台、私信等主站页面一律 302 回主站。
 const AI_HOST_ALLOWED_PREFIXES = [
   '/ai-chat', '/ai-image', '/ai-canvas', '/characters',
-  '/auth', '/oauth', '/api/',
+  '/share', '/auth', '/oauth', '/api/',
   '/css/', '/js/', '/fonts/', '/uploads/', '/vendor/', '/assets/', '/pwa/'
 ];
 const AI_HOST_ALLOWED_EXACT = [

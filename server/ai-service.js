@@ -380,6 +380,7 @@ app.use((req, res, next) => {
   if (req.session && req.session.user) return next();
   if (req.method !== 'GET') return next();
   if (req.path.startsWith('/auth') || req.path.startsWith('/health')) return next();
+  if (req.path === '/share' || req.path.startsWith('/share/')) return next();
   if (req.path === '/characters' || req.path.startsWith('/characters/')) return next();
   const accept = String(req.headers.accept || '');
   if (!accept.includes('text/html')) return next();
@@ -394,11 +395,13 @@ const aiChatRoutes = require('./routes/ai-chat');
 const aiImageRoutes = require('./routes/ai-image');
 const aiCanvasRoutes = require('./routes/ai-canvas');
 const charactersRoutes = require('./routes/characters');
+const shareRoutes = require('./routes/share');
 
 app.use('/', globalLimiter, aiChatRoutes);
 app.use('/', globalLimiter, aiImageRoutes);
 app.use('/ai-canvas', globalLimiter, aiCanvasRoutes);
 app.use('/', globalLimiter, charactersRoutes);
+app.use('/share', globalLimiter, shareRoutes);
 
 // 根路径与常见入口：直接访问 AI 站时给一个明确落点
 app.get('/', (req, res) => {

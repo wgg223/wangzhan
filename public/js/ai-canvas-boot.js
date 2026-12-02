@@ -20,6 +20,8 @@
   } catch (err) {
     pageData = {};
   }
+  var canShare = Boolean(pageData.canShare);
+  var canShareLink = Boolean(pageData.canShareLink);
 
   function csrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -146,20 +148,183 @@
     });
   };
 
+  // ============ 图片分享（分享链接 + 分享到图片广场） ============
+  function showShareLinkModal(shareUrl, meta) {
+    var fullUrl = /^https?:\/\//i.test(shareUrl) ? shareUrl : (location.origin + shareUrl);
+    var mask = document.createElement('div');
+    mask.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.65);'
+      + 'display:flex;align-items:center;justify-content:center;padding:20px;';
+    var box = document.createElement('div');
+    box.style.cssText = 'width:440px;max-width:94vw;background:#fff;color:#1e293b;'
+      + 'border-radius:12px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.35);font-size:13px;';
+
+    var head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;';
+    var title = document.createElement('h3');
+    title.textContent = '分享图片链接';
+    title.style.cssText = 'margin:0;font-size:15px;';
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.style.cssText = 'border:0;background:transparent;font-size:20px;line-height:1;cursor:pointer;color:#64748b;';
+    closeBtn.addEventListener('click', function () { mask.remove(); });
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+    box.appendChild(head);
+
+    var desc = document.createElement('div');
+    desc.textContent = '任何人都可通过此链接查看图片（下载原图需登录站点账号）。';
+    desc.style.cssText = 'font-size:12px;color:#64748b;margin-bottom:10px;';
+    box.appendChild(desc);
+
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px;margin-bottom:12px;';
+    var urlInput = document.createElement('input');
+    urlInput.type = 'text';
+    urlInput.readOnly = true;
+    urlInput.value = fullUrl;
+    urlInput.style.cssText = 'flex:1;padding:7px 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;color:#0f172a;';
+    var copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.textContent = '复制链接';
+    copyBtn.style.cssText = 'padding:7px 14px;border:0;border-radius:7px;background:#2563eb;color:#fff;font-size:12px;cursor:pointer;';
+    copyBtn.addEventListener('click', function () { copyText(fullUrl, '分享链接已复制'); });
+    row.appendChild(urlInput);
+    row.appendChild(copyBtn);
+    box.appendChild(row);
+
+    var foot = document.createElement('div');
+    foot.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+    var openLink = document.createElement('a');
+    openLink.href = fullUrl;
+    openLink.target = '_blank';
+    openLink.rel = 'noopener';
+    openLink.textContent = '新窗口预览 ↗';
+    openLink.style.cssText = 'font-size:12px;color:#2563eb;text-decoration:none;';
+    foot.appendChild(openLink);
+
+    var rightBtns = document.createElement('div');
+    rightBtns.style.cssText = 'display:flex;gap:6px;';
+    if (canShare && meta) {
+      var plazaBtn = document.createElement('button');
+      plazaBtn.type = 'button';
+      plazaBtn.textContent = '📤 分享到图片广场';
+      plazaBtn.style.cssText = 'padding:6px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;color:#1e293b;font-size:12px;cursor:pointer;';
+      plazaBtn.addEventListener('click', function () {
+        plazaBtn.disabled = true;
+        window.aiImageShareToPlaza(meta).finally(function () { plazaBtn.disabled = false; });
+      });
+      rightBtns.appendChild(plazaBtn);
+    }
+    var doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.textContent = '关闭';
+    doneBtn.style.cssText = 'padding:6px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;color:#334155;font-size:12px;cursor:pointer;';
+    doneBtn.addEventListener('click', function () { mask.remove(); });
+    rightBtns.appendChild(doneBtn);
+    foot.appendChild(rightBtns);
+    box.appendChild(foot);
+
+    mask.appendChild(box);
+    mask.addEventListener('click', function (event) { if (event.target === mask) mask.remove(); });
+    document.body.appendChild(mask);
+    urlInput.focus();
+    urlInput.select();
+  }
+
+  window.aiImageShareLink = function (payload) {
+    return request('/share-link', { method: 'POST', body: payload || {} }).then(function (res) {
+      var json = res.json || {};
+      if (!res.ok || !json.success) {
+        toast(json.error || '创建分享链接失败', 'error');
+        return null;
+      }
+      var nextMeta = Object.assign({}, payload || {}, { record_id: json.recordId || (payload && payload.record_id) || 0 });
+      showShareLinkModal(json.url, nextMeta);
+      return json;
+    }).catch(function () {
+      toast('创建分享链接失败，请稍后重试', 'error');
+      return null;
+    });
+  };
+
+  window.aiImageShareToPlaza = function (payload) {
+    return request('/share', { method: 'POST', body: payload || {} }).then(function (res) {
+      var json = res.json || {};
+      if (!res.ok || !json.success) {
+        toast(json.error || '分享失败', 'error');
+        return null;
+      }
+      toast(json.message || '已分享到图片分享', 'success');
+      return json;
+    }).catch(function () {
+      toast('分享请求失败，请稍后重试', 'error');
+      return null;
+    });
+  };
+
   // ============ 灯箱 ============
   window.aiImageOpenLightbox = function (url, info) {
     if (!url) return;
+    info = info || {};
     var mask = document.createElement('div');
     mask.style.cssText = 'position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.85);'
       + 'display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out;';
     var img = document.createElement('img');
     img.src = url;
-    img.style.cssText = 'max-width:92vw;max-height:88vh;border-radius:8px;box-shadow:0 10px 50px rgba(0,0,0,.6);';
-    var meta = document.createElement('div');
-    meta.textContent = [info && info.provider, info && info.model, info && info.size].filter(Boolean).join(' · ');
-    meta.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);color:#cbd5e1;font-size:12px;';
+    img.style.cssText = 'max-width:92vw;max-height:84vh;border-radius:8px;box-shadow:0 10px 50px rgba(0,0,0,.6);cursor:default;';
+    img.addEventListener('click', function (e) { e.stopPropagation(); });
+
+    var bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;align-items:center;'
+      + 'gap:10px;padding:7px 14px;border-radius:999px;background:rgba(15,23,42,.88);border:1px solid rgba(255,255,255,.15);'
+      + 'color:#cbd5e1;font-size:12px;max-width:92vw;flex-wrap:wrap;justify-content:center;cursor:default;';
+    bar.addEventListener('click', function (e) { e.stopPropagation(); });
+
+    var metaText = [info.provider, info.model, info.size].filter(Boolean).join(' · ');
+    if (metaText) {
+      var meta = document.createElement('span');
+      meta.textContent = metaText;
+      bar.appendChild(meta);
+    }
+
+    var dl = document.createElement('a');
+    dl.href = url;
+    dl.download = 'ai-canvas-' + Date.now() + '.png';
+    dl.target = '_blank';
+    dl.rel = 'noopener';
+    dl.textContent = '⬇️ 下载';
+    dl.style.cssText = 'padding:4px 10px;border-radius:6px;background:rgba(255,255,255,.12);color:#fff;text-decoration:none;font-size:12px;';
+    bar.appendChild(dl);
+
+    var sharePayload = {
+      record_id: info.recordId || 0,
+      image_url: info.imageUrl || url,
+      prompt: info.prompt || '',
+      provider: info.provider || '',
+      model: info.model || '',
+      size: info.size || ''
+    };
+    var canDirectShare = Boolean(sharePayload.record_id) || /^\/uploads\//.test(sharePayload.image_url || '');
+    if (canDirectShare && canShareLink) {
+      var lbLinkBtn = document.createElement('button');
+      lbLinkBtn.type = 'button';
+      lbLinkBtn.textContent = '🔗 分享链接';
+      lbLinkBtn.style.cssText = 'padding:4px 10px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-size:12px;cursor:pointer;';
+      lbLinkBtn.addEventListener('click', function () { window.aiImageShareLink(sharePayload); });
+      bar.appendChild(lbLinkBtn);
+    }
+    if (canDirectShare && canShare) {
+      var lbShareBtn = document.createElement('button');
+      lbShareBtn.type = 'button';
+      lbShareBtn.textContent = '📤 分享到广场';
+      lbShareBtn.style.cssText = 'padding:4px 10px;border:0;border-radius:6px;background:#059669;color:#fff;font-size:12px;cursor:pointer;';
+      lbShareBtn.addEventListener('click', function () { window.aiImageShareToPlaza(sharePayload); });
+      bar.appendChild(lbShareBtn);
+    }
+
     mask.appendChild(img);
-    mask.appendChild(meta);
+    mask.appendChild(bar);
     mask.addEventListener('click', function () { mask.remove(); });
     document.body.appendChild(mask);
   };
@@ -453,11 +618,12 @@
   // ============ 生成历史 ============
   // 画布不重复存历史：直接读 /ai-canvas/api/history（与基础页同一张 ai_image_records），
   // 支持插入画布、复制提示词、看大图。
-  function copyText(text) {
+  function copyText(text, successMsg) {
     if (!text) return;
+    var msg = successMsg || '提示词已复制';
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () {
-        toast('提示词已复制', 'success');
+        toast(msg, 'success');
       }, function () {
         toast('复制失败，请手动选择文本', 'error');
       });
@@ -468,7 +634,7 @@
     area.style.cssText = 'position:fixed;left:-9999px;';
     document.body.appendChild(area);
     area.select();
-    try { document.execCommand('copy'); toast('提示词已复制', 'success'); }
+    try { document.execCommand('copy'); toast(msg, 'success'); }
     catch (err) { toast('复制失败，请手动选择文本', 'error'); }
     area.remove();
   }
@@ -547,6 +713,7 @@
         img.style.cssText = 'width:100%;height:110px;object-fit:cover;cursor:zoom-in;';
         img.addEventListener('click', function () {
           window.aiImageOpenLightbox(record.image_path, {
+            recordId: record.id, imageUrl: record.image_path,
             prompt: record.prompt, provider: record.provider, model: record.model, size: record.size
           });
         });
@@ -583,6 +750,7 @@
         var canvas = canvasInstance();
         if (!canvas || typeof canvas.addImageNode !== 'function') return toast('画布尚未就绪', 'error');
         var id = canvas.addImageNode({
+          recordId: record.id,
           url: record.image_path,
           path: record.image_path,
           prompt: record.prompt,
@@ -604,6 +772,45 @@
       copy.addEventListener('click', function () { copyText(record.prompt || ''); });
       actions.appendChild(insert);
       actions.appendChild(copy);
+      if (canShareLink && record.image_path) {
+        var linkBtn = document.createElement('button');
+        linkBtn.type = 'button';
+        linkBtn.textContent = '🔗';
+        linkBtn.title = '创建分享链接';
+        linkBtn.style.cssText = 'padding:4px 7px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:11px;cursor:pointer;';
+        linkBtn.addEventListener('click', function () {
+          window.aiImageShareLink({
+            record_id: record.id,
+            image_url: record.image_path,
+            prompt: record.prompt || ''
+          });
+        });
+        actions.appendChild(linkBtn);
+      }
+      if (canShare && record.image_path) {
+        var plazaShareBtn = document.createElement('button');
+        plazaShareBtn.type = 'button';
+        plazaShareBtn.textContent = record.shared ? '已分享' : '分享';
+        plazaShareBtn.disabled = Boolean(record.shared);
+        plazaShareBtn.title = record.shared ? '已分享到图片广场' : '分享到图片广场';
+        plazaShareBtn.style.cssText = 'padding:4px 7px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:11px;'
+          + 'cursor:' + (record.shared ? 'default' : 'pointer') + ';opacity:' + (record.shared ? '.5' : '1') + ';';
+        plazaShareBtn.addEventListener('click', function () {
+          if (record.shared) return;
+          plazaShareBtn.disabled = true;
+          window.aiImageShareToPlaza({ record_id: record.id }).then(function (ok) {
+            if (ok) {
+              record.shared = 1;
+              plazaShareBtn.textContent = '已分享';
+              plazaShareBtn.style.opacity = '.5';
+              plazaShareBtn.style.cursor = 'default';
+            } else {
+              plazaShareBtn.disabled = false;
+            }
+          });
+        });
+        actions.appendChild(plazaShareBtn);
+      }
       body.appendChild(actions);
 
       card.appendChild(body);

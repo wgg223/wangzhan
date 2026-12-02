@@ -17,10 +17,10 @@ const crypto = require('crypto');
 const multer = require('multer');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
-const { isAuthenticated, hasFrontendPermission, isAdminRole } = require('../middlewares/auth');
+const { isAuthenticated, hasFrontendPermission, isAdminRole, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
 const { logActivity } = require('../config/activity');
-const { getSettings } = require('../utils/settings');
+const { getSettings, getImageConfigs } = require('../utils/settings');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
 const { validateMagicBytes } = require('../utils/file-validator');
 const {
@@ -107,8 +107,11 @@ function providerListForUser(db, userId) {
   });
 }
 
-function canvasBootstrap(db, userData) {
+function canvasBootstrap(db, userData, userPerms) {
   const settings = getSettings(db);
+  const perms = Array.isArray(userPerms) ? userPerms : [];
+  const canShare = userData.role === 'super_admin' || hasPermKey(perms, 'image-share.access');
+  const canShareLink = userData.role === 'super_admin' || hasPermKey(perms, 'image-share.share');
   const projects = queryAll(db,
     `SELECT p.id, p.name, p.node_count, p.thumbnail, p.version, p.share_token, p.updated_at,
             (SELECT COUNT(*) FROM ai_canvas_members m WHERE m.project_id = p.id) AS member_count
@@ -121,6 +124,8 @@ function canvasBootstrap(db, userData) {
     dailyLimit: parseInt(settings.ai_image_daily_limit, 10) || 20,
     used: countDailyUsage(db, userData.id),
     unlimited: isAdminRole(userData),
+    canShare,
+    canShareLink,
     userKeys: getUserProviderKeys(db, userData.id),
     sizePresets: SIZE_PRESETS,
     sizeGroups: SIZE_GROUPS,
@@ -181,7 +186,7 @@ function touchPresence(db, projectId, userId, name) {
 router.get('/', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
-  const data = canvasBootstrap(db, user);
+  const data = canvasBootstrap(db, user, res.locals.userPermissions);
   const shareToken = String(req.query.share || '').trim();
   let activeProject = null;
 
@@ -234,7 +239,7 @@ router.get('/', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, re
 
 // 引导数据（刷新服务商/模型/额度，不重载页面）
 router.get('/api/bootstrap', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
-  res.json({ success: true, data: canvasBootstrap(req.db, req.session.user) });
+  res.json({ success: true, data: canvasBootstrap(req.db, req.session.user, res.locals.userPermissions) });
 });
 
 // ============ 生成 ============
@@ -385,7 +390,7 @@ router.get('/api/history', isAuthenticated, hasFrontendPermission('imagegen.use'
   const totalRows = queryAll(db, 'SELECT COUNT(*) AS cnt FROM ai_image_records WHERE user_id = ?', [userId]);
   const total = (totalRows && totalRows[0] && totalRows[0].cnt) || 0;
   const records = queryAll(db,
-    'SELECT id, prompt, provider, model, size, status, image_path, error, created_at FROM ai_image_records WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+    'SELECT id, prompt, provider, model, size, status, image_path, error, shared, created_at FROM ai_image_records WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
     [userId, pageSize, offset]);
   res.json({ success: true, data: { records, total, page, pageSize } });
 });
@@ -772,5 +777,137 @@ router.get('/api/projects/:id/state', isAuthenticated, hasFrontendPermission('im
     }
   });
 });
+
+// ============ 图片分享（生成公开分享链接 / 分享到图片广场） ============
+
+/**
+ * 根据 record_id 或 image_url 解析可分享的 ai_image_records 行（校验归属与路径边界防穿越）
+ */
+function resolveCanvasImageRecord(db, user, body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const recordId = parseInt(b.record_id, 10) || 0;
+  let imageUrl = String(b.image_url || '').trim().split('?')[0].split('#')[0];
+
+  if (recordId) {
+    const rec = queryOne(db, 'SELECT * FROM ai_image_records WHERE id = ?', [recordId]);
+    if (!rec) return { error: '生成记录不存在', status: 404 };
+    if (rec.user_id !== user.id && !isAdminRole(user)) {
+      return { error: '无权分享该图片', status: 403 };
+    }
+    if (rec.status !== 'success' || !rec.image_path) {
+      return { error: '该记录没有可分享的图片', status: 400 };
+    }
+    return { record: rec };
+  }
+
+  if (!imageUrl || imageUrl.includes('..') || imageUrl.length > 500) {
+    return { error: '图片地址无效', status: 400 };
+  }
+
+  if (imageUrl.startsWith('/uploads/ai-images/')) {
+    const rec = queryOne(db, "SELECT * FROM ai_image_records WHERE image_path = ? AND status = 'success' ORDER BY id DESC LIMIT 1", [imageUrl]);
+    if (!rec) return { error: '未找到对应的生成记录', status: 404 };
+    if (rec.user_id !== user.id && !isAdminRole(user)) {
+      return { error: '无权分享该图片', status: 403 };
+    }
+    return { record: rec };
+  }
+
+  if (imageUrl.startsWith('/uploads/canvas/')) {
+    const canvasRoot = path.resolve(CANVAS_UPLOAD_ROOT);
+    const rel = imageUrl.slice('/uploads/canvas/'.length).replace(/^[/\\]+/, '');
+    const abs = path.resolve(canvasRoot, rel);
+    if (!abs.startsWith(canvasRoot + path.sep) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      return { error: '画布图片文件不存在', status: 404 };
+    }
+    let rec = queryOne(db, "SELECT * FROM ai_image_records WHERE image_path = ? AND status = 'success' ORDER BY id DESC LIMIT 1", [imageUrl]);
+    if (rec) {
+      if (rec.user_id !== user.id && !isAdminRole(user)) {
+        return { error: '无权分享该图片', status: 403 };
+      }
+      return { record: rec };
+    }
+    const prompt = String(b.prompt || '').trim().slice(0, 500) || '画布图片';
+    const size = String(b.size || '').trim().slice(0, 40);
+    db.run(
+      "INSERT INTO ai_image_records (user_id, prompt, provider, model, size, status, image_path) VALUES (?, ?, 'canvas', 'upload', ?, 'success', ?)",
+      [user.id, prompt, size, imageUrl]
+    );
+    rec = queryOne(db, 'SELECT * FROM ai_image_records WHERE user_id = ? AND image_path = ? ORDER BY id DESC LIMIT 1', [user.id, imageUrl]);
+    saveDatabase();
+    if (!rec) return { error: '创建图片记录失败', status: 500 };
+    return { record: rec };
+  }
+
+  return { error: '仅支持分享 AI 生成或画布已上传的图片', status: 400 };
+}
+
+// 创建/复用公开分享链接（免登录查看、登录下载）
+router.post('/api/share-link', isAuthenticated, hasFrontendPermission('imagegen.use'),
+  hasFrontendPermission('image-share.share'), doubleSubmitCookie, (req, res) => {
+    const db = req.db;
+    const user = req.session.user;
+    const resolved = resolveCanvasImageRecord(db, user, req.body);
+    if (resolved.error) return res.status(resolved.status).json({ error: resolved.error });
+    const record = resolved.record;
+
+    let share = queryOne(db, "SELECT * FROM image_shares WHERE source_type = 'ai_image' AND source_id = ?", [record.id]);
+    if (!share) {
+      const token = crypto.randomBytes(12).toString('base64url');
+      db.run("INSERT INTO image_shares (source_type, source_id, share_token, status, created_by) VALUES ('ai_image', ?, ?, 1, ?)",
+        [record.id, token, user.id]);
+      share = queryOne(db, 'SELECT * FROM image_shares WHERE share_token = ?', [token]);
+    } else if (share.status !== 1) {
+      db.run('UPDATE image_shares SET status = 1 WHERE id = ?', [share.id]);
+      share.status = 1;
+    }
+    saveDatabase();
+
+    res.json({ success: true, token: share.share_token, url: '/share/' + share.share_token, recordId: record.id });
+  });
+
+// 分享到站点「图片分享」广场
+router.post('/api/share', isAuthenticated, hasFrontendPermission('imagegen.use'),
+  hasFrontendPermission('image-share.access'), doubleSubmitCookie, (req, res) => {
+    const db = req.db;
+    const user = req.session.user;
+    const resolved = resolveCanvasImageRecord(db, user, req.body);
+    if (resolved.error) return res.status(resolved.status).json({ error: resolved.error });
+    const record = resolved.record;
+
+    if (record.shared) return res.status(400).json({ error: '该图片已分享过' });
+
+    let cate = queryOne(db, 'SELECT id FROM image_categories WHERE status = 1 ORDER BY sort ASC, id ASC LIMIT 1');
+    if (!cate) {
+      db.run("INSERT INTO image_categories (name, sort, status) VALUES ('AI生图', 0, 1)");
+      cate = queryOne(db, 'SELECT id FROM image_categories WHERE status = 1 ORDER BY sort ASC, id ASC LIMIT 1');
+    }
+    if (!cate) return res.status(500).json({ error: '图片分享分类初始化失败' });
+
+    const config = getImageConfigs(db);
+    let status = config.review_enabled === '1' ? 0 : 1;
+    if (status === 0) {
+      const userInfo = queryOne(db, 'SELECT image_no_review FROM users WHERE id = ?', [user.id]);
+      if (userInfo && userInfo.image_no_review === 1) status = 1;
+    }
+
+    const title = String(record.prompt || '').slice(0, 50) || 'AI画布作品';
+    db.run('INSERT INTO images (title, description, url, cate_id, user_id, status) VALUES (?, ?, ?, ?, ?, ?)',
+      [title, String(record.prompt || '').slice(0, 500), record.image_path, cate.id, user.id, status]);
+    db.run('UPDATE ai_image_records SET shared = 1 WHERE id = ?', [record.id]);
+    saveDatabase();
+
+    logActivity(db, {
+      user_id: user.id,
+      username: user.username,
+      action: 'create',
+      target_type: 'image',
+      target_title: title,
+      detail: `在 AI 画布中将图片（记录 #${record.id}）分享到图片分享`,
+      ip: req.ip
+    });
+
+    res.json({ success: true, recordId: record.id, message: status === 1 ? '已分享到图片分享' : '已提交分享，等待管理员审核' });
+  });
 
 module.exports = router;
