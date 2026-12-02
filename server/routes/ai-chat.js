@@ -21,9 +21,9 @@ const { createRateLimiter } = require('../middlewares/rate-limiter');
 const aiChatService = require('../services/ai-chat');
 const characterCards = require('../services/ai-chat/characters');
 const uiPrefs = require('../services/ai-chat/ui-prefs');
-const { checkQuota } = require('../services/ai-chat/quota');
+const { checkQuota, acquireQuotaSlot } = require('../services/ai-chat/quota');
 const { refreshSummary, getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill } = require('../services/ai-chat/memory');
-const { resolveModel, fetchModelList } = require('../services/ai-chat/provider');
+const { resolveModel, fetchModelList, validateProviderEndpoint } = require('../services/ai-chat/provider');
 
 // 缓存包装：对查询结果进行短时间缓存（10秒）
 function cachedQuery(cacheKey, db, sql, params = []) {
@@ -974,7 +974,7 @@ router.post('/ai-chat/api/roles/fetch-url', isAuthenticated, hasFrontendPermissi
 });
 
 // 保存用户自建模型（id 存在则更新，否则新建；仅本人；我的模型优先于站长全局模型）
-router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatModelLimiter, (req, res) => {
+router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatModelLimiter, async (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const id = parseInt(req.body.id, 10) || 0;
@@ -987,6 +987,13 @@ router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aicha
   const temperature = Math.min(Math.max(parseFloat(req.body.temperature) || 0.7, 0), 2);
   const isDefault = req.body.is_default === true || req.body.is_default === 1 || req.body.is_default === '1' ? 1 : 0;
   if (!name || !modelKey) return res.status(400).json({ error: '名称和模型标识不能为空' });
+  if (apiEndpoint) {
+    try {
+      await validateProviderEndpoint(apiEndpoint);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message || 'API 端点不合法' });
+    }
+  }
   if (apiKey.length > 300) return res.status(400).json({ error: 'API Key 超出长度限制' });
   if (apiKey.indexOf('ENC:') === 0) return res.status(400).json({ error: 'API Key 格式不正确' });
 
@@ -1469,63 +1476,72 @@ router.post('/ai-chat/api/messages/continue', isAuthenticated, hasFrontendPermis
   if (!lastMsg) return res.status(400).json({ error: '没有可继续的 AI 消息' });
   const { resolveModel } = require('../services/ai-chat/provider');
   const { buildContext } = require('../services/ai-chat/context');
-  const { checkQuota } = require('../services/ai-chat/quota');
-  const quotaCheck = checkQuota(db, user);
-  if (!quotaCheck.ok) return res.status(429).json({ error: quotaCheck.reason });
   const modelInfo = resolveModel(db, user.id, conv.model);
-  const messages = buildContext(db, conv, '请继续', { excludeMsgId: null });
-  // 将最后一条 AI 消息的内容作为 assistant prefill 提示
-  messages.push({ role: 'assistant', content: String(lastMsg.content || '') + '\n' });
-  const { streamEnabled } = req.body;
-  const useStream = streamEnabled !== false && String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
-  const reasoningOn = String(getSettings(db).ai_reasoning_enabled ?? '1') !== '0';
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  const controller = new AbortController();
-  req.on('close', () => controller.abort());
-  const { callChatCompletion } = require('../services/ai-chat/provider');
-  const { estimateTokens, normalizeError } = require('../services/ai-chat/utils');
-  const { consumeQuota } = require('../services/ai-chat/quota');
-  let full = '';
-  const sendEvt = (event, data) => { if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); };
-  callChatCompletion(modelInfo, messages, {
-    stream: useStream, signal: controller.signal,
-    onDelta: useStream ? (delta) => { full += delta; sendEvt('delta', { delta }); } : undefined,
-    onReasoning: useStream && reasoningOn ? (delta) => { sendEvt('reasoning', { delta }); } : undefined,
-    genParams: aiChatService.extractGenParams ? aiChatService.extractGenParams(conv) : undefined
-  }).then(result => {
-    full = result.content;
-    const usage = result.usage;
-    const combined = String(lastMsg.content || '') + '\n' + full;
-    const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
-    const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
-    const totalTokens = inputTokens + outputTokens;
-    const combinedReasoning = String(lastMsg.reasoning || '') + (result.reasoning || '');
-    const genInfo = JSON.stringify(Object.assign({
-      model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now(), continued: true
-    }, (aiChatService.extractGenParams ? aiChatService.extractGenParams(conv) : undefined) || {}));
-    db.run('UPDATE ai_messages SET content = ?, tokens = ?, input_tokens = ?, output_tokens = ?, reasoning = ?, gen_info = ? WHERE id = ?',
-      [combined, totalTokens, inputTokens, outputTokens, combinedReasoning.slice(0, 20000), genInfo, lastMsg.id]);
-    saveDatabase();
-    consumeQuota(db, user, { tokens: totalTokens, count: true });
-    sendEvt('message', { id: lastMsg.id, content: combined, tokens: totalTokens, inputTokens: inputTokens, outputTokens: outputTokens, model: modelInfo.model_key, quota: checkQuota(db, user).quota });
-    sendEvt('done', { aborted: false });
-    res.end();
-  }).catch(err => {
-    if (controller.signal.aborted) {
-      if (full) {
-        const combined = String(lastMsg.content || '') + '\n' + full;
-        db.run('UPDATE ai_messages SET content = ?, tokens = ?, status = ? WHERE id = ?', [combined, estimateTokens(combined), 'stopped', lastMsg.id]);
-        saveDatabase();
-      }
-      sendEvt('done', { aborted: true });
-    } else {
-      sendEvt('error', { message: normalizeError(err) });
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
+  try {
+    const messages = buildContext(db, conv, '请继续', { excludeMsgId: null });
+    // 将最后一条 AI 消息的内容作为 assistant prefill 提示
+    messages.push({ role: 'assistant', content: String(lastMsg.content || '') + '\n' });
+    const { streamEnabled } = req.body;
+    const useStream = streamEnabled !== false && String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
+    const reasoningOn = String(getSettings(db).ai_reasoning_enabled ?? '1') !== '0';
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    const controller = new AbortController();
+    req.on('close', () => {
+      controller.abort();
+      quotaSlot.release();
+    });
+    const { callChatCompletion } = require('../services/ai-chat/provider');
+    const { estimateTokens, normalizeError } = require('../services/ai-chat/utils');
+    const { consumeQuota } = require('../services/ai-chat/quota');
+    let full = '';
+    const sendEvt = (event, data) => { if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); };
+    callChatCompletion(modelInfo, messages, {
+      stream: useStream, signal: controller.signal,
+      onDelta: useStream ? (delta) => { full += delta; sendEvt('delta', { delta }); } : undefined,
+      onReasoning: useStream && reasoningOn ? (delta) => { sendEvt('reasoning', { delta }); } : undefined,
+      genParams: aiChatService.extractGenParams ? aiChatService.extractGenParams(conv) : undefined
+    }).then(result => {
+      full = result.content;
+      const usage = result.usage;
+      const combined = String(lastMsg.content || '') + '\n' + full;
+      const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
+      const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
+      const totalTokens = inputTokens + outputTokens;
+      const combinedReasoning = String(lastMsg.reasoning || '') + (result.reasoning || '');
+      const genInfo = JSON.stringify(Object.assign({
+        model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now(), continued: true
+      }, (aiChatService.extractGenParams ? aiChatService.extractGenParams(conv) : undefined) || {}));
+      db.run('UPDATE ai_messages SET content = ?, tokens = ?, input_tokens = ?, output_tokens = ?, reasoning = ?, gen_info = ? WHERE id = ?',
+        [combined, totalTokens, inputTokens, outputTokens, combinedReasoning.slice(0, 20000), genInfo, lastMsg.id]);
+      saveDatabase();
+      consumeQuota(db, user, { tokens: totalTokens, count: true, ownApi: modelInfo.is_own });
+      quotaSlot.release();
+      sendEvt('message', { id: lastMsg.id, content: combined, tokens: totalTokens, inputTokens: inputTokens, outputTokens: outputTokens, model: modelInfo.model_key, quota: checkQuota(db, user).quota });
       sendEvt('done', { aborted: false });
-    }
-    res.end();
-  });
+      res.end();
+    }).catch(err => {
+      quotaSlot.release();
+      if (controller.signal.aborted) {
+        if (full) {
+          const combined = String(lastMsg.content || '') + '\n' + full;
+          db.run('UPDATE ai_messages SET content = ?, tokens = ?, status = ? WHERE id = ?', [combined, estimateTokens(combined), 'stopped', lastMsg.id]);
+          saveDatabase();
+        }
+        sendEvt('done', { aborted: true });
+      } else {
+        sendEvt('error', { message: normalizeError(err) });
+        sendEvt('done', { aborted: false });
+      }
+      res.end();
+    });
+  } catch (syncErr) {
+    quotaSlot.release();
+    throw syncErr;
+  }
 });
 
 // 模仿用户（以用户身份生成一条消息）
@@ -1536,44 +1552,54 @@ router.post('/ai-chat/api/messages/impersonate', isAuthenticated, hasFrontendPer
   if (!conv) return res.status(404).json({ error: '会话不存在' });
   const { resolveModel, callChatCompletion } = require('../services/ai-chat/provider');
   const { buildContext } = require('../services/ai-chat/context');
-  const { checkQuota, consumeQuota } = require('../services/ai-chat/quota');
+  const { consumeQuota } = require('../services/ai-chat/quota');
   const { estimateTokens, normalizeError } = require('../services/ai-chat/utils');
-  const quotaCheck = checkQuota(db, user);
-  if (!quotaCheck.ok) return res.status(429).json({ error: quotaCheck.reason });
   const modelInfo = resolveModel(db, user.id, conv.model);
-  const messages = buildContext(db, conv, '', {});
-  messages.push({ role: 'system', content: 'Now generate the next user message in this conversation. Write only the user message content, no prefixes or labels. Match the user\'s style and language.' });
-  const useStream = String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  const controller = new AbortController();
-  req.on('close', () => controller.abort());
-  let full = '';
-  const sendEvt = (event, data) => { if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); };
-  callChatCompletion(modelInfo, messages, {
-    stream: useStream, signal: controller.signal,
-    onDelta: useStream ? (delta) => { full += delta; sendEvt('delta', { delta }); } : undefined
-  }).then(result => {
-    full = result.content;
-    const usage = result.usage;
-    const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
-    const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
-    const totalTokens = inputTokens + outputTokens;
-    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, 'done')`,
-      [conv.id, conv.current_branch_id || 0, full, totalTokens, inputTokens, outputTokens, modelInfo.model_key]);
-    const msg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
-    db.run('UPDATE ai_conversations SET message_count = message_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
-    saveDatabase();
-    consumeQuota(db, user, { tokens: totalTokens, count: true });
-    sendEvt('message', { id: msg.id, content: full, tokens: totalTokens, inputTokens: inputTokens, outputTokens: outputTokens, model: modelInfo.model_key, role: 'user', quota: checkQuota(db, user).quota });
-    sendEvt('done', { aborted: false });
-    res.end();
-  }).catch(err => {
-    sendEvt('error', { message: normalizeError(err) });
-    sendEvt('done', { aborted: false });
-    res.end();
-  });
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
+  try {
+    const messages = buildContext(db, conv, '', {});
+    messages.push({ role: 'system', content: 'Now generate the next user message in this conversation. Write only the user message content, no prefixes or labels. Match the user\'s style and language.' });
+    const useStream = String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    const controller = new AbortController();
+    req.on('close', () => {
+      controller.abort();
+      quotaSlot.release();
+    });
+    let full = '';
+    const sendEvt = (event, data) => { if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); };
+    callChatCompletion(modelInfo, messages, {
+      stream: useStream, signal: controller.signal,
+      onDelta: useStream ? (delta) => { full += delta; sendEvt('delta', { delta }); } : undefined
+    }).then(result => {
+      quotaSlot.release();
+      full = result.content;
+      const usage = result.usage;
+      const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
+      const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
+      const totalTokens = inputTokens + outputTokens;
+      db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, 'done')`,
+        [conv.id, conv.current_branch_id || 0, full, totalTokens, inputTokens, outputTokens, modelInfo.model_key]);
+      const msg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+      db.run('UPDATE ai_conversations SET message_count = message_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
+      saveDatabase();
+      consumeQuota(db, user, { tokens: totalTokens, count: true, ownApi: modelInfo.is_own });
+      sendEvt('message', { id: msg.id, content: full, tokens: totalTokens, inputTokens: inputTokens, outputTokens: outputTokens, model: modelInfo.model_key, role: 'user', quota: checkQuota(db, user).quota });
+      sendEvt('done', { aborted: false });
+      res.end();
+    }).catch(err => {
+      quotaSlot.release();
+      sendEvt('error', { message: normalizeError(err) });
+      sendEvt('done', { aborted: false });
+      res.end();
+    });
+  } catch (syncErr) {
+    quotaSlot.release();
+    throw syncErr;
+  }
 });
 
 // 获取消息的 alternates（滑动回复）
@@ -1615,55 +1641,65 @@ router.post('/ai-chat/api/messages/swipe-regenerate', isAuthenticated, hasFronte
   if (!conv) return res.status(404).json({ error: '会话不存在' });
   const { resolveModel, callChatCompletion } = require('../services/ai-chat/provider');
   const { buildContext } = require('../services/ai-chat/context');
-  const { checkQuota, consumeQuota } = require('../services/ai-chat/quota');
+  const { consumeQuota } = require('../services/ai-chat/quota');
   const { estimateTokens, normalizeError } = require('../services/ai-chat/utils');
-  const quotaCheck = checkQuota(db, user);
-  if (!quotaCheck.ok) return res.status(429).json({ error: quotaCheck.reason });
   const branchId = target.branch_id || 0;
   const prevUser = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id < ? AND role = 'user' ORDER BY id DESC LIMIT 1`, [conv.id, branchId, target.id]);
   if (!prevUser) return res.status(400).json({ error: '找不到对应的用户消息' });
   const modelInfo = resolveModel(db, user.id, conv.model);
-  const messages = buildContext(db, conv, prevUser.content, { excludeMsgId: prevUser.id });
-  const useStream = String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
-  const reasoningOn = String(getSettings(db).ai_reasoning_enabled ?? '1') !== '0';
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  const controller = new AbortController();
-  req.on('close', () => controller.abort());
-  let full = '';
-  let reasoning = '';
-  const sendEvt = (event, data) => { if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); };
-  const rootId = target.alternate_of || target.id;
-  const genParams = aiChatService.extractGenParams ? aiChatService.extractGenParams(conv) : undefined;
-  callChatCompletion(modelInfo, messages, {
-    stream: useStream, signal: controller.signal,
-    onDelta: useStream ? (delta) => { sendEvt('delta', { delta }); } : undefined,
-    onReasoning: useStream && reasoningOn ? (delta) => { sendEvt('reasoning', { delta }); } : undefined,
-    genParams
-  }).then(result => {
-    full = result.content;
-    reasoning = result.reasoning || '';
-    const genInfo = JSON.stringify(Object.assign({
-      model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now()
-    }, genParams || {}));
-    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, model, status, alternate_of, is_active, reasoning, gen_info) VALUES (?, ?, 'assistant', ?, ?, ?, 'done', ?, 0, ?, ?)`,
-      [conv.id, branchId, full, estimateTokens(full), modelInfo.model_key, rootId, reasoning.slice(0, 20000), genInfo]);
-    const newMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
-    saveDatabase();
-    consumeQuota(db, user, { tokens: estimateTokens(full), count: true });
-    sendEvt('message', { id: newMsg.id, content: full, tokens: estimateTokens(full), model: modelInfo.model_key, alternate_of: rootId, quota: checkQuota(db, user).quota });
-    sendEvt('done', { aborted: false });
-    res.end();
-  }).catch(err => {
-    if (controller.signal.aborted) {
-      sendEvt('done', { aborted: true });
-    } else {
-      sendEvt('error', { message: normalizeError(err) });
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
+  try {
+    const messages = buildContext(db, conv, prevUser.content, { excludeMsgId: prevUser.id });
+    const useStream = String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
+    const reasoningOn = String(getSettings(db).ai_reasoning_enabled ?? '1') !== '0';
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    const controller = new AbortController();
+    req.on('close', () => {
+      controller.abort();
+      quotaSlot.release();
+    });
+    let full = '';
+    let reasoning = '';
+    const sendEvt = (event, data) => { if (!res.writableEnded) res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); };
+    const rootId = target.alternate_of || target.id;
+    const genParams = aiChatService.extractGenParams ? aiChatService.extractGenParams(conv) : undefined;
+    callChatCompletion(modelInfo, messages, {
+      stream: useStream, signal: controller.signal,
+      onDelta: useStream ? (delta) => { sendEvt('delta', { delta }); } : undefined,
+      onReasoning: useStream && reasoningOn ? (delta) => { sendEvt('reasoning', { delta }); } : undefined,
+      genParams
+    }).then(result => {
+      quotaSlot.release();
+      full = result.content;
+      reasoning = result.reasoning || '';
+      const genInfo = JSON.stringify(Object.assign({
+        model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now()
+      }, genParams || {}));
+      db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, model, status, alternate_of, is_active, reasoning, gen_info) VALUES (?, ?, 'assistant', ?, ?, ?, 'done', ?, 0, ?, ?)`,
+        [conv.id, branchId, full, estimateTokens(full), modelInfo.model_key, rootId, reasoning.slice(0, 20000), genInfo]);
+      const newMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+      saveDatabase();
+      consumeQuota(db, user, { tokens: estimateTokens(full), count: true, ownApi: modelInfo.is_own });
+      sendEvt('message', { id: newMsg.id, content: full, tokens: estimateTokens(full), model: modelInfo.model_key, alternate_of: rootId, quota: checkQuota(db, user).quota });
       sendEvt('done', { aborted: false });
-    }
-    res.end();
-  });
+      res.end();
+    }).catch(err => {
+      quotaSlot.release();
+      if (controller.signal.aborted) {
+        sendEvt('done', { aborted: true });
+      } else {
+        sendEvt('error', { message: normalizeError(err) });
+        sendEvt('done', { aborted: false });
+      }
+      res.end();
+    });
+  } catch (syncErr) {
+    quotaSlot.release();
+    throw syncErr;
+  }
 });
 
 // 上下文预览（调试用：返回当前会话的完整 prompt 组装结果 + 世界书逐条命中诊断）

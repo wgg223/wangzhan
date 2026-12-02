@@ -26,6 +26,9 @@ const { getSettings } = require('../utils/settings');
 const { sendMail } = require('../config/mailer');
 const { logActivity } = require('../config/activity');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
+const { doubleSubmitCookie } = require('../middlewares/security');
+const { isUnsafeUserText } = require('../utils/html-sanitizer');
+const { validateMagicBytesFile } = require('../utils/file-validator');
 
 const emailCodeLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
@@ -138,31 +141,36 @@ router.get('/account', isAuthenticated, (req, res) => {
 });
 
 // 更新个人信息
-router.post('/account/profile', isAuthenticated, (req, res) => {
+router.post('/account/profile', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { nickname, bio } = req.body;
+  const trimmedNickname = typeof nickname === 'string' ? nickname.trim() : '';
 
-  if (nickname && nickname.length > 30) {
+  if (trimmedNickname && trimmedNickname.length > 30) {
     return res.redirect('/account?error=昵称不能超过30个字符');
+  }
+
+  if (trimmedNickname && isUnsafeUserText(trimmedNickname)) {
+    return res.redirect('/account?error=' + encodeURIComponent('昵称不能包含 < > " \' ` 等特殊字符'));
   }
 
   if (bio && bio.length > 200) {
     return res.redirect('/account?error=个人简介不能超过200个字符');
   }
 
-  db.run('UPDATE users SET nickname = ?, bio = ? WHERE id = ?', [nickname || '', bio || '', userId]);
+  db.run('UPDATE users SET nickname = ?, bio = ? WHERE id = ?', [trimmedNickname, bio || '', userId]);
   saveDatabase();
 
   // 更新session
-  req.session.user.nickname = nickname || req.session.user.username;
+  req.session.user.nickname = trimmedNickname || req.session.user.username;
   req.session.save(function() {
     res.redirect('/account?success=个人信息已更新');
   });
 });
 
 // 修改密码
-router.post('/account/password', isAuthenticated, (req, res) => {
+router.post('/account/password', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { current_password, new_password, confirm_password } = req.body;
@@ -194,7 +202,7 @@ router.post('/account/password', isAuthenticated, (req, res) => {
 });
 
 // 修改用户名
-router.post('/account/username', isAuthenticated, (req, res) => {
+router.post('/account/username', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { new_username, password } = req.body;
@@ -249,7 +257,7 @@ router.post('/account/username', isAuthenticated, (req, res) => {
 });
 
 // 发送邮箱验证码
-router.post('/account/email/send-code', isAuthenticated, emailCodeLimiter, async (req, res) => {
+router.post('/account/email/send-code', isAuthenticated, doubleSubmitCookie, emailCodeLimiter, async (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { new_email } = req.body;
@@ -301,7 +309,7 @@ router.post('/account/email/send-code', isAuthenticated, emailCodeLimiter, async
 });
 
 // 验证邮箱验证码并更新邮箱
-router.post('/account/email/verify', isAuthenticated, (req, res) => {
+router.post('/account/email/verify', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { code } = req.body;
@@ -349,12 +357,17 @@ router.post('/account/email/verify', isAuthenticated, (req, res) => {
 });
 
 // 上传头像
-router.post('/account/avatar', isAuthenticated, avatarUpload.single('avatar'), (req, res) => {
+router.post('/account/avatar', isAuthenticated, doubleSubmitCookie, avatarUpload.single('avatar'), (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
 
   if (!req.file) {
     return res.status(400).json({ success: false, error: '请选择要上传的图片' });
+  }
+
+  if (!validateMagicBytesFile(req.file.path, req.file.mimetype)) {
+    try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
+    return res.status(400).json({ success: false, error: '头像文件校验失败，请上传真实的图片文件' });
   }
 
   const avatarUrl = '/uploads/avatars/' + req.file.filename;
@@ -364,7 +377,7 @@ router.post('/account/avatar', isAuthenticated, avatarUpload.single('avatar'), (
   if (oldUser && oldUser.avatar && !oldUser.avatar.includes('default-avatar')) {
     const oldAvatarPath = path.resolve(path.join(__dirname, '../../public', oldUser.avatar));
     const avatarDirResolved = path.resolve(AVATAR_DIR);
-    if (oldAvatarPath.startsWith(avatarDirResolved) && fs.existsSync(oldAvatarPath)) {
+    if (oldAvatarPath.startsWith(avatarDirResolved + path.sep) && fs.existsSync(oldAvatarPath)) {
       try { fs.unlinkSync(oldAvatarPath); } catch (e) { /* 忽略 */ }
     }
   }
@@ -379,13 +392,7 @@ router.post('/account/avatar', isAuthenticated, avatarUpload.single('avatar'), (
 });
 
 // 解除第三方绑定
-router.post('/account/unbind/:provider', isAuthenticated, (req, res) => {
-  // CSRF 校验（双提交 Cookie 模式）：请求头必须与会话令牌一致
-  const submittedToken = req.headers['x-csrf-token'];
-  if (!submittedToken || submittedToken !== req.session.doubleSubmitToken) {
-    return res.status(403).json({ success: false, error: '安全验证失败，请刷新页面后重试' });
-  }
-
+router.post('/account/unbind/:provider', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { provider } = req.params;
@@ -407,7 +414,7 @@ router.post('/account/unbind/:provider', isAuthenticated, (req, res) => {
 });
 
 // 删除文章
-router.post('/account/article/:id/delete', isAuthenticated, (req, res) => {
+router.post('/account/article/:id/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const articleId = req.params.id;
@@ -425,7 +432,7 @@ router.post('/account/article/:id/delete', isAuthenticated, (req, res) => {
 });
 
 // 删除评论
-router.post('/account/comment/:id/delete', isAuthenticated, (req, res) => {
+router.post('/account/comment/:id/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const commentId = req.params.id;

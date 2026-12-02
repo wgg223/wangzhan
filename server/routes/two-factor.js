@@ -12,6 +12,7 @@ const router = express.Router();
 const { generateSecret, generateTOTPUri, verifyTOTP } = require('../services/two-factor-auth');
 const { saveDatabase, queryOne } = require('../config/database');
 const { logActivity } = require('../config/activity');
+const { doubleSubmitCookie } = require('../middlewares/security');
 
 // 获取 2FA 状态
 router.get('/2fa/status', (req, res) => {
@@ -27,7 +28,7 @@ router.get('/2fa/status', (req, res) => {
 });
 
 // 生成 2FA 密钥 (开启第一步)
-router.post('/2fa/setup', (req, res) => {
+router.post('/2fa/setup', doubleSubmitCookie, (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: '未登录' });
   }
@@ -46,7 +47,7 @@ router.post('/2fa/setup', (req, res) => {
 });
 
 // 验证并启用 2FA
-router.post('/2fa/verify', (req, res) => {
+router.post('/2fa/verify', doubleSubmitCookie, (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: '未登录' });
   }
@@ -83,7 +84,7 @@ router.post('/2fa/verify', (req, res) => {
 });
 
 // 关闭 2FA
-router.post('/2fa/disable', (req, res) => {
+router.post('/2fa/disable', doubleSubmitCookie, (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: '未登录' });
   }

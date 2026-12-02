@@ -19,7 +19,7 @@ const path = require('path');
 const os = require('os');
 const cron = require('node-cron');
 const { isAuthenticated, isSuperAdmin } = require('../../middlewares/auth');
-const { saveDatabase, queryAll, queryOne, getDb } = require('../../config/database');
+const { saveDatabase, queryAll, queryOne, getDb, getDbPath } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { settingsCache, queryCache, pageCache } = require('../../config/cache');
 const { sendMail } = require('../../config/mailer');
@@ -73,7 +73,13 @@ async function performScheduledBackup(db, type, notifyEmail) {
     const itemsToBackup = [];
 
     if (type === 'full' || type === 'database') {
-      const dbSrc = path.join(projectRoot, 'database.sqlite');
+      try {
+        if (db && typeof db.pragma === 'function') {
+          db.pragma('wal_checkpoint(TRUNCATE)');
+        }
+      } catch (e) { /* ignore */ }
+      try { saveDatabase(); } catch (e) { /* ignore */ }
+      const dbSrc = (typeof getDbPath === 'function' ? getDbPath() : '') || path.join(projectRoot, 'database.sqlite');
       if (fs.existsSync(dbSrc)) {
         fs.copyFileSync(dbSrc, path.join(backupPath, 'database.sqlite'));
         itemsToBackup.push('database.sqlite');
@@ -89,7 +95,8 @@ async function performScheduledBackup(db, type, notifyEmail) {
     }
 
     if (type === 'full' || type === 'config') {
-      const configFiles = ['package.json', 'ecosystem.config.js', '.env'];
+      // 安全加固：排除 .env（含 SESSION_SECRET/DATA_ENCRYPTION_KEY，避免定时备份泄露密钥）
+      const configFiles = ['package.json', 'ecosystem.config.js'];
       for (const file of configFiles) {
         const src = path.join(projectRoot, file);
         if (fs.existsSync(src)) {
@@ -180,9 +187,9 @@ async function performScheduledBackup(db, type, notifyEmail) {
           subject: `[${siteName}] 定时备份失败通知`,
           html: `<div style="max-width:600px;margin:0 auto;padding:20px;font-family:Arial,sans-serif;">
             <h2 style="color:#dc3545;">定时备份失败</h2>
-            <p>备份类型: ${type}</p>
-            <p>错误信息: ${err.message}</p>
-            <p>时间: ${new Date().toLocaleString('zh-CN')}</p>
+            <p>备份类型: ${escHtml(type)}</p>
+            <p>错误信息: ${escHtml(err.message)}</p>
+            <p>时间: ${escHtml(new Date().toLocaleString('zh-CN'))}</p>
           </div>`
         });
       } catch (emailErr) {
@@ -194,6 +201,12 @@ async function performScheduledBackup(db, type, notifyEmail) {
   }
 }
 
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, ch => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
 // Build backup notification email
 function buildBackupNotifyEmail(backupName, type, items, size, siteName) {
   const typeNames = { full: '完整备份', database: '数据库备份', uploads: '上传文件备份', config: '配置备份' };
@@ -201,14 +214,14 @@ function buildBackupNotifyEmail(backupName, type, items, size, siteName) {
   return `<div style="max-width:600px;margin:0 auto;padding:20px;font-family:Arial,sans-serif;">
     <h2 style="color:#28a745;">定时备份成功</h2>
     <div style="background:#f8f9fa;padding:16px;border-radius:8px;margin:16px 0;">
-      <p style="margin:8px 0;"><strong>备份名称：</strong>${backupName}</p>
-      <p style="margin:8px 0;"><strong>备份类型：</strong>${typeNames[type] || type}</p>
-      <p style="margin:8px 0;"><strong>备份大小：</strong>${formatSize(size)}</p>
-      <p style="margin:8px 0;"><strong>包含内容：</strong>${items.join(', ')}</p>
-      <p style="margin:8px 0;"><strong>完成时间：</strong>${new Date().toLocaleString('zh-CN')}</p>
+      <p style="margin:8px 0;"><strong>备份名称：</strong>${escHtml(backupName)}</p>
+      <p style="margin:8px 0;"><strong>备份类型：</strong>${escHtml(typeNames[type] || type)}</p>
+      <p style="margin:8px 0;"><strong>备份大小：</strong>${escHtml(formatSize(size))}</p>
+      <p style="margin:8px 0;"><strong>包含内容：</strong>${escHtml(items.join(', '))}</p>
+      <p style="margin:8px 0;"><strong>完成时间：</strong>${escHtml(new Date().toLocaleString('zh-CN'))}</p>
     </div>
     <p style="color:#6c757d;font-size:13px;">此邮件由系统自动发送，请勿回复。</p>
-    <p style="color:#6c757d;font-size:12px;">&copy; ${year} ${siteName}</p>
+    <p style="color:#6c757d;font-size:12px;">&copy; ${year} ${escHtml(siteName)}</p>
   </div>`;
 }
 

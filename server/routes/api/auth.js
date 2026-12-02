@@ -19,13 +19,15 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');            // 密码哈希库
 const crypto = require('crypto');              // 加密模块（随机 ID）
-const { queryOne, getDb, generateUid } = require('../../config/database');
+const { queryOne, getDb, saveDatabase, generateUid } = require('../../config/database');
+const { grantDefaultPermissions } = require('../../config/db-helpers');
 const { issueToken, revokeToken } = require('../../config/tokens');
 const { apiAuth } = require('../../middlewares/api-auth');
 const { validatePassword } = require('../../middlewares/auth');
 const { generateCaptcha } = require('../../config/captcha');
 const { loginLimiter } = require('../../middlewares/rate-limiter');
 const { verifyTOTP } = require('../../services/two-factor-auth');
+const { isUnsafeUserText } = require('../../utils/html-sanitizer');
 
 const router = express.Router();
 
@@ -34,9 +36,10 @@ const captchaStore = new Map();        // key=验证码ID → { text, expires }
 const CAPTCHA_TTL = 5 * 60 * 1000;     // 验证码有效期 5 分钟
 const MAX_CAPTCHA_STORE = 10000;       // 内存上限，超出删最旧
 
-// 2FA 登录挑战（密码已验证、待 TOTP 二次确认，5分钟过期）
-const totpChallengeStore = new Map();  // key=挑战ID → { userId, expires }
+// 2FA 登录挑战（密码已验证、待 TOTP 二次确认，5分钟过期，最多 5 次尝试）
+const totpChallengeStore = new Map();  // key=挑战ID → { userId, expires, attempts }
 const TOTP_CHALLENGE_TTL = 5 * 60 * 1000;
+const MAX_TOTP_ATTEMPTS = 5;
 
 // 每 10 分钟清理一次两个内存存储中的过期条目
 setInterval(() => {
@@ -109,6 +112,12 @@ router.post('/register', (req, res) => {
   if (!/^[a-zA-Z0-9_\u4e00-\u9fa5]{2,20}$/.test(username)) {
     return res.status(400).json({ error: '用户名格式不正确（2-20位，仅限字母数字下划线中文）' });
   }
+  if (nickname && nickname.length > 30) {
+    return res.status(400).json({ error: '昵称不能超过30个字符' });
+  }
+  if (nickname && isUnsafeUserText(nickname)) {
+    return res.status(400).json({ error: '昵称不能包含特殊字符' });
+  }
   // P0-3 口令策略统一：与 Web 端注册一致的强口令校验（≥10位 + 至少3类字符 + 弱口令黑名单）
   if (password.length > 64) {
     return res.status(400).json({ error: '密码长度不能超过64位' });
@@ -146,6 +155,11 @@ router.post('/register', (req, res) => {
     "INSERT INTO users (uid, username, password, email, nickname, role, status, avatar, bio) VALUES (?, ?, ?, ?, ?, 'user', 'active', '/assets/images/default-avatar.png', '')",
     [uid, username, hashed, email, nickname || username]
   );
+  const newUser = queryOne(db, 'SELECT id FROM users WHERE username = ?', [username]);
+  if (newUser) {
+    grantDefaultPermissions(db, newUser.id, newUser.id);
+  }
+  saveDatabase();
 
   res.json({ success: true, message: '注册成功' });
 });
@@ -175,8 +189,13 @@ router.post('/login', loginLimiter, (req, res) => {
     if (!u || u.status !== 'active') {
       return res.status(401).json({ error: '账号不可用' });
     }
-    // 校验 TOTP 动态码
+    // 校验 TOTP 动态码（防暴力破解：失败超过 5 次立即销毁挑战）
     if (!totpCode || !verifyTOTP(totpCode, u.totp_secret)) {
+      challenge.attempts = (challenge.attempts || 0) + 1;
+      if (challenge.attempts >= MAX_TOTP_ATTEMPTS) {
+        totpChallengeStore.delete(challengeId);
+        return res.status(429).json({ error: '两步验证码错误次数过多，请重新登录' });
+      }
       return res.status(400).json({ error: '两步验证码错误' });
     }
     totpChallengeStore.delete(challengeId);   // 用后即焚
@@ -233,7 +252,7 @@ router.post('/login', loginLimiter, (req, res) => {
       const oldest = totpChallengeStore.keys().next().value;
       totpChallengeStore.delete(oldest);
     }
-    totpChallengeStore.set(newChallengeId, { userId: user.id, expires: Date.now() + TOTP_CHALLENGE_TTL });
+    totpChallengeStore.set(newChallengeId, { userId: user.id, expires: Date.now() + TOTP_CHALLENGE_TTL, attempts: 0 });
     return res.json({ requires_totp: true, totp_challenge: newChallengeId });
   }
 
@@ -265,9 +284,12 @@ router.put('/profile', apiAuth, (req, res) => {
   const bio = (req.body.bio !== undefined ? String(req.body.bio).trim() : req.apiUser.bio);
   let avatar = (req.body.avatar !== undefined ? String(req.body.avatar).trim() : req.apiUser.avatar);
 
-  // 长度校验
+  // 长度与安全字符校验
   if (nickname.length > 30) {
     return res.status(400).json({ error: '昵称不能超过30个字符' });
+  }
+  if (nickname && isUnsafeUserText(nickname)) {
+    return res.status(400).json({ error: '昵称不能包含特殊字符' });
   }
   if (bio.length > 200) {
     return res.status(400).json({ error: '简介不能超过200个字符' });

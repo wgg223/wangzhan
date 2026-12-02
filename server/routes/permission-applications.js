@@ -11,6 +11,7 @@
 const express = require('express');
 const router = express.Router();
 const { isAuthenticated } = require('../middlewares/auth');
+const { doubleSubmitCookie } = require('../middlewares/security');
 const { saveDatabase, queryAll, queryOne } = require('../config/database');
 const { logActivity } = require('../config/activity');
 const { createNotification } = require('./community');
@@ -146,7 +147,7 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
 });
 
 // 用户提交权限申请
-router.post('/permissions/apply', isAuthenticated, (req, res) => {
+router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { perm_key, reason } = req.body;
@@ -224,7 +225,7 @@ router.post('/permissions/apply', isAuthenticated, (req, res) => {
 });
 
 // 用户取消权限申请
-router.post('/permissions/cancel', isAuthenticated, (req, res) => {
+router.post('/permissions/cancel', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { application_id } = req.body;

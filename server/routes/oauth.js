@@ -225,6 +225,23 @@ async function getAccessToken(provider, config, code, redirectUri) {
   }
 }
 
+// 第三方昵称清洗：剔除 < > " ' ` 与控制字符并截断至 30 字符，防止存储型 XSS
+function sanitizeOAuthNickname(raw, fallback) {
+  const cleaned = String(raw == null ? '' : raw)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[<>"'`\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 30);
+  return cleaned || (fallback !== undefined ? fallback : '');
+}
+
+// 允许的 source 白名单（防止重定向目标或模板路径拼接异常）
+const ALLOWED_OAUTH_SOURCES = ['frontend', 'image-share'];
+function normalizeOAuthSource(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return ALLOWED_OAUTH_SOURCES.includes(s) ? s : 'frontend';
+}
+
 // 第三方头像统一升级为 https
 // QQ/微博/微信等返回的是 http:// 绝对地址，存库后在 HTTPS 页面里会触发浏览器混合内容拦截
 // （头像裂开 + console 报 Mixed Content），这些图床均支持 HTTPS，写入前直接改写协议即可
@@ -360,7 +377,7 @@ router.get('/callback/:provider', async (req, res) => {
   const intent = req.session.oauthIntent || 'login';
   delete req.session.oauthIntent;
 
-  const source = req.session.oauthSource || 'frontend';
+  const source = normalizeOAuthSource(req.session.oauthSource);
   const redirectBase = source === 'image-share' ? '/image-share' : '/';
 
   // 获取OAuth配置
@@ -393,6 +410,10 @@ router.get('/callback/:provider', async (req, res) => {
   if (!userInfo || !userInfo.open_id) {
     return res.redirect('/auth/' + source + '/login?error=获取用户信息失败');
   }
+  const safeOAuthNickname = sanitizeOAuthNickname(userInfo.nickname, '');
+  const safeOAuthAvatar = normalizeAvatarUrl(userInfo.avatar);
+  userInfo.nickname = safeOAuthNickname;
+  userInfo.avatar = safeOAuthAvatar;
 
   // ============ 绑定意图：将第三方账号绑定到当前登录用户 ============
   if (intent === 'bind') {
@@ -422,12 +443,12 @@ router.get('/callback/:provider', async (req, res) => {
 
     // 未绑定：写入绑定关系
     db.run('INSERT INTO user_oauth_bindings (user_id, provider, open_id, access_token, nickname, avatar) VALUES (?, ?, ?, ?, ?, ?)',
-      [dbUser.id, provider, userInfo.open_id, tokenResult.accessToken, userInfo.nickname || '', userInfo.avatar || '']);
-    if (userInfo.avatar) {
-      db.run('UPDATE users SET avatar = ? WHERE id = ?', [userInfo.avatar, dbUser.id]);
+      [dbUser.id, provider, userInfo.open_id, tokenResult.accessToken, safeOAuthNickname, safeOAuthAvatar]);
+    if (safeOAuthAvatar) {
+      db.run('UPDATE users SET avatar = ? WHERE id = ?', [safeOAuthAvatar, dbUser.id]);
     }
-    if (!dbUser.nickname && userInfo.nickname) {
-      db.run('UPDATE users SET nickname = ? WHERE id = ?', [userInfo.nickname, dbUser.id]);
+    if (!dbUser.nickname && safeOAuthNickname) {
+      db.run('UPDATE users SET nickname = ? WHERE id = ?', [safeOAuthNickname, dbUser.id]);
     }
     saveDatabase();
 
@@ -464,14 +485,14 @@ router.get('/callback/:provider', async (req, res) => {
 
     // 更新token
     db.run('UPDATE user_oauth_bindings SET access_token = ?, nickname = ?, avatar = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-      [tokenResult.accessToken, userInfo.nickname || '', userInfo.avatar || '', binding.id]);
+      [tokenResult.accessToken, safeOAuthNickname, safeOAuthAvatar, binding.id]);
 
     // 同步头像/昵称到用户资料（头像非空才覆盖，昵称为空才填充）
-    if (userInfo.avatar) {
-      db.run('UPDATE users SET avatar = ? WHERE id = ?', [userInfo.avatar, user.id]);
+    if (safeOAuthAvatar) {
+      db.run('UPDATE users SET avatar = ? WHERE id = ?', [safeOAuthAvatar, user.id]);
     }
-    if (!user.nickname && userInfo.nickname) {
-      db.run('UPDATE users SET nickname = ? WHERE id = ?', [userInfo.nickname, user.id]);
+    if (!user.nickname && safeOAuthNickname) {
+      db.run('UPDATE users SET nickname = ? WHERE id = ?', [safeOAuthNickname, user.id]);
     }
     saveDatabase();
 
@@ -501,14 +522,14 @@ router.get('/callback/:provider', async (req, res) => {
     if (existingUser && existingUser.status === 'active') {
       // 自动绑定到已有用户
       db.run('INSERT INTO user_oauth_bindings (user_id, provider, open_id, access_token, nickname, avatar) VALUES (?, ?, ?, ?, ?, ?)',
-        [existingUser.id, provider, userInfo.open_id, tokenResult.accessToken, userInfo.nickname || '', userInfo.avatar || '']);
+        [existingUser.id, provider, userInfo.open_id, tokenResult.accessToken, safeOAuthNickname, safeOAuthAvatar]);
 
       // 同步头像/昵称
-      if (userInfo.avatar) {
-        db.run('UPDATE users SET avatar = ? WHERE id = ?', [userInfo.avatar, existingUser.id]);
+      if (safeOAuthAvatar) {
+        db.run('UPDATE users SET avatar = ? WHERE id = ?', [safeOAuthAvatar, existingUser.id]);
       }
-      if (!existingUser.nickname && userInfo.nickname) {
-        db.run('UPDATE users SET nickname = ? WHERE id = ?', [userInfo.nickname, existingUser.id]);
+      if (!existingUser.nickname && safeOAuthNickname) {
+        db.run('UPDATE users SET nickname = ? WHERE id = ?', [safeOAuthNickname, existingUser.id]);
       }
       saveDatabase();
 
@@ -642,8 +663,10 @@ router.post('/direct-login', (req, res) => {
   // 创建账号：随机密码（无密码可登录，通过 OAuth 绑定登录），状态直接激活
   const hashedPassword = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
   const uid = generateUid(db);
+  const safeDirectNickname = sanitizeOAuthNickname(userInfo.nickname, username);
+  const safeDirectAvatar = normalizeAvatarUrl(userInfo.avatar);
   db.run("INSERT INTO users (uid, username, password, email, nickname, role, status, avatar) VALUES (?, ?, ?, ?, ?, 'user', 'active', '/assets/images/default-avatar.png')",
-    [uid, username, hashedPassword, email, userInfo.nickname || username]);
+    [uid, username, hashedPassword, email, safeDirectNickname]);
   saveDatabase();
 
   const newUser = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username]);
@@ -653,9 +676,9 @@ router.post('/direct-login', (req, res) => {
 
   // 绑定 OAuth 并同步头像/昵称
   db.run('INSERT INTO user_oauth_bindings (user_id, provider, open_id, access_token, nickname, avatar) VALUES (?, ?, ?, ?, ?, ?)',
-    [newUser.id, provider, userInfo.open_id, accessToken, userInfo.nickname || '', userInfo.avatar || '']);
-  if (userInfo.avatar) {
-    db.run('UPDATE users SET avatar = ? WHERE id = ?', [userInfo.avatar, newUser.id]);
+    [newUser.id, provider, userInfo.open_id, accessToken, sanitizeOAuthNickname(userInfo.nickname, ''), safeDirectAvatar]);
+  if (safeDirectAvatar) {
+    db.run('UPDATE users SET avatar = ? WHERE id = ?', [safeDirectAvatar, newUser.id]);
   }
   grantDefaultPermissions(db, newUser.id, newUser.id);
   saveDatabase();
@@ -696,7 +719,7 @@ router.get('/auth-url/:provider', (req, res) => {
   // 生成state
   const state = generateState();
   req.session.oauthState = state;
-  req.session.oauthSource = source || 'frontend';
+  req.session.oauthSource = normalizeOAuthSource(source);
   req.session.oauthIntent = intent === 'bind' ? 'bind' : 'login';
 
   // 获取redirect_uri（与授权链接生成处保持一致）

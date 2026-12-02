@@ -22,6 +22,7 @@ const { getImageConfigs, saveImageShareConfigs } = require('../utils/settings');
 const { addImageLog } = require('../utils/image-utils');
 const { isAdminRole, hasPermKey, validatePassword } = require('../middlewares/auth');
 const { notifyAdmins } = require('../services/notify');
+const { isUnsafeUserText } = require('../utils/html-sanitizer');
 
 // 图片分享站所有页面自带完整 HTML（views/image-share/header.ejs），统一独立渲染，不套主站布局。
 // express-ejs-layouts 只认 render 选项里的 layout:false（res.locals.layout=false 会被 || 跳过），故在此注入。
@@ -777,9 +778,10 @@ router.post('/user/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
     return res.render('image-share/message', { user, config, message: '图片不存在', type: 'error' });
   }
 
-  // 删除文件
-  const filePath = path.join(__dirname, '../../public', image.url);
-  if (fs.existsSync(filePath)) {
+  // 删除文件（限定在 uploads 目录内，防路径穿越）
+  const uploadsRoot = path.resolve(__dirname, '../../public/uploads');
+  const filePath = path.resolve(path.join(__dirname, '../../public', String(image.url || '')));
+  if (filePath.startsWith(uploadsRoot + path.sep) && fs.existsSync(filePath)) {
     try { fs.unlinkSync(filePath); } catch (e) { /* ignore */ }
   }
 
@@ -833,8 +835,9 @@ router.get('/download', isAuthenticated, (req, res) => {
   db.run('UPDATE images SET download_count = download_count + 1 WHERE id = ?', [imageId]);
   saveDatabase();
 
-  const filePath = path.join(__dirname, '../../public', image.url);
-  if (fs.existsSync(filePath)) {
+  const uploadsRoot = path.resolve(__dirname, '../../public/uploads');
+  const filePath = path.resolve(path.join(__dirname, '../../public', String(image.url || '')));
+  if (filePath.startsWith(uploadsRoot + path.sep) && fs.existsSync(filePath)) {
     const fileName = (String(image.title || 'image').replace(/[\r\n\0]/g, '').slice(0, 200)) + path.extname(image.url);
     res.download(filePath, fileName);
   } else {
@@ -1012,7 +1015,15 @@ router.post('/user/profile', isAuthenticated, doubleSubmitCookie, (req, res) => 
   const { nickname, email, current_password, new_password } = req.body;
 
   if (nickname) {
-    db.run('UPDATE users SET nickname = ? WHERE id = ?', [nickname, user.id]);
+    const trimmedNickname = String(nickname).trim();
+    if (trimmedNickname.length > 30) {
+      return res.status(400).render('image-share/message', { user, config, message: '昵称不能超过30个字符', type: 'error' });
+    }
+    if (isUnsafeUserText(trimmedNickname)) {
+      return res.status(400).render('image-share/message', { user, config, message: '昵称不能包含特殊字符', type: 'error' });
+    }
+    db.run('UPDATE users SET nickname = ? WHERE id = ?', [trimmedNickname, user.id]);
+    if (req.session.user) req.session.user.nickname = trimmedNickname;
   }
   if (email) {
     // 检查邮箱是否被其他用户使用

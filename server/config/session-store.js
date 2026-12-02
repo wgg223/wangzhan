@@ -27,6 +27,7 @@ class SqliteSessionStore extends session.Store {
     this.ttlMs = options.ttlMs || DEFAULT_TTL_MS;
     this.cleanupIntervalMs = options.cleanupIntervalMs || DEFAULT_CLEANUP_MS;
     this._tableReady = false;
+    this._boundDb = null;
     // 预编译 prepared statement 缓存（延迟到 _db() 首次成功时创建）
     this._stmts = {
       get: null,
@@ -50,6 +51,17 @@ class SqliteSessionStore extends session.Store {
   _db() {
     const db = this.getDb();
     if (!db) return null;
+    if (this._boundDb !== db) {
+      this._tableReady = false;
+      this._stmts = {
+        get: null,
+        set: null,
+        destroy: null,
+        touch: null,
+        cleanup: null
+      };
+      this._boundDb = db;
+    }
     if (!this._tableReady) {
       try {
         db.run(`CREATE TABLE IF NOT EXISTS sessions (

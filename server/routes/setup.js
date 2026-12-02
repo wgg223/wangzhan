@@ -203,8 +203,13 @@ router.post('/restore', (req, res) => {
       const uploadedPath = req.file.path;
       const dbPath = getDbPath();
 
-      // 关闭当前数据库连接
+      // 关闭当前数据库连接并清理残留 WAL/SHM 文件
       closeDatabase();
+      for (const suffix of ['-wal', '-shm']) {
+        try {
+          if (fs.existsSync(dbPath + suffix)) fs.unlinkSync(dbPath + suffix);
+        } catch (e) { /* ignore */ }
+      }
 
       // 替换数据库文件
       fs.copyFileSync(uploadedPath, dbPath);

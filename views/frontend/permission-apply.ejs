@@ -576,7 +576,8 @@ function submitApplication() {
   fetch('/permissions/apply', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
     },
     body: JSON.stringify({
       perm_key: permKey,
@@ -631,7 +632,8 @@ function cancelApplicationById(appId) {
   fetch('/permissions/cancel', {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
     },
     body: JSON.stringify({
       application_id: appId

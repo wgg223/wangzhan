@@ -335,8 +335,24 @@ router.post('/users/:id/reset-password', (req, res) => {
     return res.status(403).json({ error: check.reason });
   }
 
-  // 生成 8 位随机新密码（4 字节 hex），并强制用户下次登录修改
-  const newPassword = crypto.randomBytes(4).toString('hex');
+  // 生成 12 位强临时密码（含大小写/数字/符号），并强制用户下次登录修改
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*';
+  const all = upper + lower + digits + symbols;
+  const pwdChars = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)]
+  ];
+  for (let i = pwdChars.length; i < 12; i++) pwdChars.push(all[crypto.randomInt(all.length)]);
+  for (let i = pwdChars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [pwdChars[i], pwdChars[j]] = [pwdChars[j], pwdChars[i]];
+  }
+  const newPassword = pwdChars.join('');
   const hashedPassword = bcrypt.hashSync(newPassword, 10);
   // 与 Web 版对齐：递增 token_version，使该用户既有会话/API Token 立即失效
   db.run('UPDATE users SET password = ?, must_change_password = 1, reset_token = NULL, reset_token_expires = NULL, token_version = token_version + 1 WHERE id = ?',
@@ -356,7 +372,7 @@ router.post('/users/:id/reset-password', (req, res) => {
     method: req.method
   });
 
-  res.json({ success: true, message: '密码已重置，用户下次登录需通过找回密码功能设置新密码' });
+  res.json({ success: true, message: '密码已重置，请将一次性临时密码转告用户（首次登录须修改）', tempPassword: newPassword });
 });
 
 // 删除用户（含超管保护）

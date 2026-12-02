@@ -21,7 +21,11 @@ function resetPassword(userId, username, btn) {
       })
       .then(function(data) {
         if (data.success) {
-          showToast('密码已重置成功！\n\n用户名: ' + data.username + '\n\n请通知该用户使用「找回密码」功能设置新密码。', 'success');
+          if (data.tempPassword) {
+            alert('密码已重置成功！\n\n用户名: ' + data.username + '\n一次性临时密码: ' + data.tempPassword + '\n\n请妥善转告该用户，首次登录时系统会要求修改密码。');
+          } else {
+            showToast('密码已重置成功！\n\n用户名: ' + data.username + '\n\n请通知该用户使用「找回密码」功能设置新密码。', 'success');
+          }
         } else {
           showToast('重置失败: ' + (data.error || '未知错误'), 'error');
         }

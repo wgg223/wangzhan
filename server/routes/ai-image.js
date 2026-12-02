@@ -15,6 +15,7 @@ const multer = require('multer');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { isAuthenticated, hasFrontendPermission, isAdminRole, hasPermKey } = require('../middlewares/auth');
+const { doubleSubmitCookie } = require('../middlewares/security');
 const { queryCache } = require('../config/cache');
 const { logActivity } = require('../config/activity');
 const { getSettings, getImageConfigs } = require('../utils/settings');
@@ -120,7 +121,7 @@ router.get('/ai-image', isAuthenticated, hasFrontendPermission('imagegen.use'), 
 });
 
 // 保存用户自填的服务商 Key（加密存储；用户 Key 优先于后台全局 Key）
-router.post('/ai-image/api/keys/save', isAuthenticated, hasFrontendPermission('imagegen.use'),
+router.post('/ai-image/api/keys/save', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie,
   createRateLimiter({ windowMs: 60 * 1000, max: 20, keyGenerator: r => `aiimgkey:${r.session.user.id}`, message: '操作过于频繁，请稍后再试' }),
   (req, res) => {
     const db = req.db;
@@ -214,7 +215,7 @@ router.post('/ai-image/api/keys/save', isAuthenticated, hasFrontendPermission('i
   });
 
 // 删除用户自填的服务商 Key
-router.post('/ai-image/api/keys/delete', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/ai-image/api/keys/delete', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const providerKey = (req.body.provider_key || '').trim();
@@ -233,7 +234,7 @@ router.post('/ai-image/api/keys/delete', isAuthenticated, hasFrontendPermission(
 });
 
 // 提示词优化（免费 Pollinations 接口或后台配置的自建 LLM）
-router.post('/ai-image/api/enhance-prompt', isAuthenticated, hasFrontendPermission('imagegen.use'),
+router.post('/ai-image/api/enhance-prompt', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie,
   createRateLimiter({ windowMs: 60 * 1000, max: 10, keyGenerator: r => `aiimg-enh:${r.session.user.id}`, message: '操作过于频繁，请稍后再试' }),
   async (req, res) => {
     const db = req.db;
@@ -250,7 +251,7 @@ router.post('/ai-image/api/enhance-prompt', isAuthenticated, hasFrontendPermissi
   });
 
 // 生成图片（异步任务：立即返回 taskId，前端轮询状态，支持取消）
-router.post('/ai-image/api/generate', isAuthenticated, hasFrontendPermission('imagegen.use'), aiImageLimiter, (req, res) => {
+router.post('/ai-image/api/generate', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, aiImageLimiter, (req, res) => {
   refUpload.single('reference_image')(req, res, async (uploadErr) => {
     if (uploadErr) {
       const msg = uploadErr.code === 'LIMIT_FILE_SIZE'
@@ -367,7 +368,7 @@ router.get('/ai-image/api/status', isAuthenticated, hasFrontendPermission('image
 });
 
 // 取消生成任务（尽力调用服务商取消接口，避免远程资源浪费）
-router.post('/ai-image/api/cancel', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/ai-image/api/cancel', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const r = cancelImageTask(String((req.body && req.body.task) || ''), req.session.user.id);
   if (!r.ok) return res.status(400).json({ success: false, error: r.error });
   res.json({ success: true, message: r.message });
@@ -391,7 +392,7 @@ router.get('/ai-image/api/history', isAuthenticated, hasFrontendPermission('imag
 
 // 分享到图片分享模块（复用 images 表与审核流程）
 router.post('/ai-image/api/share', isAuthenticated, hasFrontendPermission('imagegen.use'),
-  hasFrontendPermission('image-share.access'), (req, res) => {
+  hasFrontendPermission('image-share.access'), doubleSubmitCookie, (req, res) => {
     const db = req.db;
     const user = req.session.user;
     const recordId = parseInt(req.body.record_id, 10);

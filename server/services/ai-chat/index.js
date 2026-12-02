@@ -5,7 +5,7 @@
 const { queryOne, queryAll, saveDatabase } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
 const { resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
-const { checkQuota, consumeQuota } = require('./quota');
+const { checkQuota, acquireQuotaSlot, consumeQuota } = require('./quota');
 const { buildContext, getGroupMembers } = require('./context');
 const { summarizeRound, embedRound, getRounds, markReplyStart, markReplyEnd } = require('./memory');
 const { estimateTokens, normalizeError } = require('./utils');
@@ -244,6 +244,7 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
     { reasoning, countDelta: opts.countDelta,
       genInfo: buildGenInfo(modelInfo, genParams, finishReason, continuePasses) });
   consumeQuota(db, user, { tokens: totalTokens, count: true, ownApi: modelInfo.is_own });
+  if (quotaCheck && typeof quotaCheck.release === 'function') quotaCheck.release();
   return {
     messageId: msgId, content: full, tokens: totalTokens,
     inputTokens, outputTokens, aborted: false, reasoning, finishReason, continuePasses,
@@ -295,60 +296,68 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
   }
 
   const modelInfo = resolveModel(db, user.id, conv.model);
-  const quotaCheck = checkQuota(db, user, { ownApi: modelInfo.is_own });
-  if (!quotaCheck.ok) {
-    throw Object.assign(new Error(quotaCheck.reason), { status: 429 });
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) {
+    throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
   }
 
-  const content = String(userContent || '').trim();
-  if (!content) throw Object.assign(new Error('消息内容不能为空'), { status: 400 });
-  if (content.length > 8000) throw Object.assign(new Error('消息过长（最多 8000 字）'), { status: 400 });
+  let releasedForGroup = false;
+  try {
+    const content = String(userContent || '').trim();
+    if (!content) throw Object.assign(new Error('消息内容不能为空'), { status: 400 });
+    if (content.length > 8000) throw Object.assign(new Error('消息过长（最多 8000 字）'), { status: 400 });
 
-  // 用户消息落库
-  db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status) VALUES (?, ?, 'user', ?, 'done')`,
-    [conv.id, conv.current_branch_id || 0, content]);
-  const userMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+    // 用户消息落库
+    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status) VALUES (?, ?, 'user', ?, 'done')`,
+      [conv.id, conv.current_branch_id || 0, content]);
+    const userMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
 
-  // 向量记忆 / RAG 用：对用户消息做嵌入（配置缺失自动跳过）
-  const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, content);
+    // 向量记忆 / RAG 用：对用户消息做嵌入（配置缺失自动跳过）
+    const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, content);
 
-  // 群聊：round=成员按序各回一条；manual=仅落用户消息，由用户点角色触发回复
-  if (conv.is_group) {
-    if (conv.group_mode === 'manual' && !opts.speakerRoleId) {
-      db.run('UPDATE ai_conversations SET message_count = message_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
-      saveDatabase();
-      return { noReply: true, aborted: false };
+    // 群聊：round=成员按序各回一条；manual=仅落用户消息，由用户点角色触发回复
+    if (conv.is_group) {
+      quotaSlot.release();
+      releasedForGroup = true;
+      if (conv.group_mode === 'manual' && !opts.speakerRoleId) {
+        db.run('UPDATE ai_conversations SET message_count = message_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
+        saveDatabase();
+        return { noReply: true, aborted: false };
+      }
+      return await sendGroupRound(db, user, conv, content, opts, {
+        excludeMsgId: userMsg.id, embCfg, queryEmbedding
+      });
     }
-    return sendGroupRound(db, user, conv, content, opts, {
-      excludeMsgId: userMsg.id, embCfg, queryEmbedding
+
+    const messages = buildContext(db, conv, content, {
+      excludeMsgId: userMsg.id,
+      embCfg,
+      queryEmbedding
     });
+
+    const result = await runCompletion(db, user, conv, modelInfo, messages, opts, quotaSlot);
+    quotaSlot.release();
+
+    // 异步记忆后处理（不阻塞响应）：为最新一轮生成逐轮总结 +（增强模式）逐轮向量
+    const memoryEnabled = conv.memory_enabled !== 0 && String(settings.ai_memory_enabled ?? '1') !== '0';
+    if (!result.aborted && memoryEnabled) {
+      Promise.resolve()
+        .then(async () => {
+          const rounds = getRounds(db, conv.id, conv.current_branch_id || 0);
+          const last = rounds[rounds.length - 1];
+          if (!last) return;
+          const summary = await summarizeRound(db, conv, modelInfo, last);
+          if ((conv.memory_mode === 'vector' || conv.memory_mode === 'both') && embCfg && summary) {
+            await embedRound(db, conv, embCfg, last, summary);
+          }
+        })
+        .catch(err => console.error('[ai-chat] 逐轮记忆失败:', err.message));
+    }
+
+    return result;
+  } finally {
+    if (!releasedForGroup) quotaSlot.release();
   }
-
-  const messages = buildContext(db, conv, content, {
-    excludeMsgId: userMsg.id,
-    embCfg,
-    queryEmbedding
-  });
-
-  const result = await runCompletion(db, user, conv, modelInfo, messages, opts, quotaCheck);
-
-  // 异步记忆后处理（不阻塞响应）：为最新一轮生成逐轮总结 +（增强模式）逐轮向量
-  const memoryEnabled = conv.memory_enabled !== 0 && String(settings.ai_memory_enabled ?? '1') !== '0';
-  if (!result.aborted && memoryEnabled) {
-    Promise.resolve()
-      .then(async () => {
-        const rounds = getRounds(db, conv.id, conv.current_branch_id || 0);
-        const last = rounds[rounds.length - 1];
-        if (!last) return;
-        const summary = await summarizeRound(db, conv, modelInfo, last);
-        if ((conv.memory_mode === 'vector' || conv.memory_mode === 'both') && embCfg && summary) {
-          await embedRound(db, conv, embCfg, last, summary);
-        }
-      })
-      .catch(err => console.error('[ai-chat] 逐轮记忆失败:', err.message));
-  }
-
-  return result;
 }
 
 /**
@@ -365,15 +374,19 @@ async function sendGroupRound(db, user, conv, userMsg, opts, ctxOpts) {
   let firstSpeaker = true;
   for (const sp of speakers) {
     if (opts.signal && opts.signal.aborted) break;
-    const quotaCheck = checkQuota(db, user, { ownApi: modelInfo.is_own });
-    if (!quotaCheck.ok) {
-      if (!last) throw Object.assign(new Error(quotaCheck.reason), { status: 429 });
+    const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+    if (!quotaSlot.ok) {
+      if (!last) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
       break;
     }
-    if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
-    const messages = buildContext(db, conv, userMsg, Object.assign({}, ctxOpts, { speakerRoleId: sp.id }));
-    last = await runCompletion(db, user, conv, modelInfo, messages,
-      Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: firstSpeaker ? 2 : 1 }), quotaCheck);
+    try {
+      if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
+      const messages = buildContext(db, conv, userMsg, Object.assign({}, ctxOpts, { speakerRoleId: sp.id }));
+      last = await runCompletion(db, user, conv, modelInfo, messages,
+        Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: firstSpeaker ? 2 : 1 }), quotaSlot);
+    } finally {
+      quotaSlot.release();
+    }
     firstSpeaker = false;
     if (opts.onResult) opts.onResult(last, sp);
     if (last.aborted) break;
@@ -404,16 +417,20 @@ async function groupReplyInner(db, user, conv, roleId, opts = {}) {
   const sp = members.find(m => m.id === parseInt(roleId, 10));
   if (!sp) throw Object.assign(new Error('指定的角色不在群成员中'), { status: 400 });
   const modelInfo = resolveModel(db, user.id, conv.model);
-  const quotaCheck = checkQuota(db, user, { ownApi: modelInfo.is_own });
-  if (!quotaCheck.ok) throw Object.assign(new Error(quotaCheck.reason), { status: 429 });
-  const lastUser = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
-    [conv.id, conv.current_branch_id || 0]);
-  const messages = buildContext(db, conv, lastUser ? lastUser.content : '', { speakerRoleId: sp.id, noUserMsg: true });
-  if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
-  // 手动顶帖不新增用户消息，仅落一条 AI 回复 → +1
-  const result = await runCompletion(db, user, conv, modelInfo, messages,
-    Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: 1 }), quotaCheck);
-  return { result, speaker: sp };
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
+  try {
+    const lastUser = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
+      [conv.id, conv.current_branch_id || 0]);
+    const messages = buildContext(db, conv, lastUser ? lastUser.content : '', { speakerRoleId: sp.id, noUserMsg: true });
+    if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
+    // 手动顶帖不新增用户消息，仅落一条 AI 回复 → +1
+    const result = await runCompletion(db, user, conv, modelInfo, messages,
+      Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: 1 }), quotaSlot);
+    return { result, speaker: sp };
+  } finally {
+    quotaSlot.release();
+  }
 }
 
 function saveAssistantMessage(db, conv, content, modelInfo, status, error, speakerRoleId, inputTokens, outputTokens, extra) {
@@ -452,30 +469,34 @@ async function regenerateMessageInner(db, user, conv, targetMsgId, opts = {}) {
     throw Object.assign(new Error('AI 聊天功能暂未开放'), { status: 403 });
   }
   const modelInfo = resolveModel(db, user.id, conv.model);
-  const quotaCheck = checkQuota(db, user, { ownApi: modelInfo.is_own });
-  if (!quotaCheck.ok) throw Object.assign(new Error(quotaCheck.reason), { status: 429 });
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
 
-  const target = queryOne(db, 'SELECT * FROM ai_messages WHERE id = ? AND conversation_id = ?', [targetMsgId, conv.id]);
-  if (!target || target.role !== 'assistant') {
-    throw Object.assign(new Error('消息不存在或无法重新生成'), { status: 404 });
+  try {
+    const target = queryOne(db, 'SELECT * FROM ai_messages WHERE id = ? AND conversation_id = ?', [targetMsgId, conv.id]);
+    if (!target || target.role !== 'assistant') {
+      throw Object.assign(new Error('消息不存在或无法重新生成'), { status: 404 });
+    }
+    const branchId = target.branch_id || 0;
+    const prevUser = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id < ? AND role = 'user' ORDER BY id DESC LIMIT 1`,
+      [conv.id, branchId, target.id]);
+    if (!prevUser) throw Object.assign(new Error('找不到对应的用户消息'), { status: 400 });
+
+    // 与 sendMessage 一致：重新生成同样做向量记忆/RAG 检索；群聊保留原说话人
+    const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, prevUser.content);
+    const messages = buildContext(db, conv, prevUser.content, {
+      excludeMsgId: prevUser.id,
+      embCfg,
+      queryEmbedding,
+      speakerRoleId: target.speaker_role_id || undefined
+    });
+
+    // 重生成不新增用户消息，仅追加一条 AI 回复 → +1
+    return await runCompletion(db, user, conv, modelInfo, messages,
+      Object.assign({}, opts, { speakerRoleId: target.speaker_role_id || undefined, countDelta: 1 }), quotaSlot);
+  } finally {
+    quotaSlot.release();
   }
-  const branchId = target.branch_id || 0;
-  const prevUser = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id < ? AND role = 'user' ORDER BY id DESC LIMIT 1`,
-    [conv.id, branchId, target.id]);
-  if (!prevUser) throw Object.assign(new Error('找不到对应的用户消息'), { status: 400 });
-
-  // 与 sendMessage 一致：重新生成同样做向量记忆/RAG 检索；群聊保留原说话人
-  const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, prevUser.content);
-  const messages = buildContext(db, conv, prevUser.content, {
-    excludeMsgId: prevUser.id,
-    embCfg,
-    queryEmbedding,
-    speakerRoleId: target.speaker_role_id || undefined
-  });
-
-  // 重生成不新增用户消息，仅追加一条 AI 回复 → +1
-  return runCompletion(db, user, conv, modelInfo, messages,
-    Object.assign({}, opts, { speakerRoleId: target.speaker_role_id || undefined, countDelta: 1 }), quotaCheck);
 }
 
 /**

@@ -1561,7 +1561,7 @@ router.post('/:source/forgot-password/reset', resetPasswordLimiter, (req, res) =
 });
 
 // 修改密码
-router.post('/:source/change-password', changePasswordLimiter, (req, res) => {
+router.post('/:source/change-password', doubleSubmitCookie, changePasswordLimiter, (req, res) => {
   const { source } = req.params;
   if (!['frontend', 'image-share'].includes(source)) {
     return res.redirect('/');
@@ -1657,7 +1657,7 @@ router.post('/:source/change-password', changePasswordLimiter, (req, res) => {
 });
 
 // 修改用户名
-router.post('/:source/change-username', (req, res) => {
+router.post('/:source/change-username', doubleSubmitCookie, (req, res) => {
   const { source } = req.params;
   if (!['frontend', 'image-share'].includes(source)) {
     return res.redirect('/');
@@ -1752,7 +1752,7 @@ router.post('/:source/change-username', (req, res) => {
 });
 
 // 强制修改密码
-router.post('/:source/force-change-password', changePasswordLimiter, (req, res) => {
+router.post('/:source/force-change-password', doubleSubmitCookie, changePasswordLimiter, (req, res) => {
   const { source } = req.params;
   if (!['frontend', 'image-share'].includes(source)) {
     return res.redirect('/');
@@ -1826,7 +1826,29 @@ router.post('/:source/force-change-password', changePasswordLimiter, (req, res) 
 // 管理员重置用户密码
 // ============================================================
 
-router.post('/admin-reset-password/:userId', resetPasswordLimiter, (req, res) => {
+function generateStrongTempPassword() {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*';
+  const all = upper + lower + digits + symbols;
+  const chars = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)]
+  ];
+  for (let i = chars.length; i < 12; i++) {
+    chars.push(all[crypto.randomInt(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+router.post('/admin-reset-password/:userId', doubleSubmitCookie, resetPasswordLimiter, (req, res) => {
   if (!req.session.user || req.session.user.role !== 'super_admin') {
     return res.status(403).json({ error: '权限不足' });
   }
@@ -1850,7 +1872,7 @@ router.post('/admin-reset-password/:userId', resetPasswordLimiter, (req, res) =>
   }
 
 
-  const newPassword = crypto.randomBytes(4).toString('hex');
+  const newPassword = generateStrongTempPassword();
   const hashedPassword = bcrypt.hashSync(newPassword, 10);
 
   db.run('UPDATE users SET password = ?, must_change_password = 1, reset_token = NULL, reset_token_expires = NULL, token_version = token_version + 1 WHERE id = ?',
@@ -1873,7 +1895,8 @@ router.post('/admin-reset-password/:userId', resetPasswordLimiter, (req, res) =>
   res.json({
     success: true,
     message: '密码已重置',
-    username: user.username
+    username: user.username,
+    tempPassword: newPassword
   });
 });
 
@@ -1997,13 +2020,18 @@ router.get('/delete-account', (req, res) => {
   });
 });
 
-// 注销账号 CSRF 校验（双提交 Cookie 模式：表单 _csrf 或请求头令牌与会话令牌一致）
+// 注销账号 CSRF 校验（双提交 Cookie 模式 + 时序安全比对）
 function checkDeleteAccountCsrf(req) {
   const submittedToken = req.headers['x-csrf-token']
     || req.headers['csrf-token']
     || req.headers['x-xsrf-token']
     || (req.body && req.body._csrf);
-  return Boolean(submittedToken) && submittedToken === req.session.doubleSubmitToken;
+  const expected = req.session && req.session.doubleSubmitToken;
+  if (!submittedToken || !expected) return false;
+  const submittedBuf = Buffer.from(String(submittedToken));
+  const expectedBuf = Buffer.from(String(expected));
+  if (submittedBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(submittedBuf, expectedBuf);
 }
 
 // 注销账号 - 发送邮箱验证码

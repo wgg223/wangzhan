@@ -32,6 +32,25 @@ function getQuotaRow(db, userId) {
   return row;
 }
 
+// 进程内按用户记录在途 AI 生成请求，防止并发流式请求绕过每日/总量限额
+const inFlightByUser = new Map();
+
+function getInFlightCount(userId) {
+  return inFlightByUser.get(userId) || 0;
+}
+
+function acquireInFlight(userId) {
+  inFlightByUser.set(userId, getInFlightCount(userId) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = getInFlightCount(userId) - 1;
+    if (next <= 0) inFlightByUser.delete(userId);
+    else inFlightByUser.set(userId, next);
+  };
+}
+
 /**
  * 检查配额是否可用
  * 豁免：管理员，或本次走用户自己的 API（ownApi=true，自填模型）——不限额、不计数
@@ -42,20 +61,41 @@ function checkQuota(db, user, opts = {}) {
     return { ok: true, unlimited: true, quota: { dailyLimit: 0, dailyUsed: 0, remaining: 0, totalLimit: 0, totalUsed: 0 } };
   }
   const row = getQuotaRow(db, user.id);
+  const inFlight = getInFlightCount(user.id);
+  const effectiveDaily = row.daily_used + inFlight;
+  const effectiveTotal = row.total_used + inFlight;
   const quota = {
     dailyLimit: row.daily_limit,
     dailyUsed: row.daily_used,
     totalLimit: row.total_limit,
     totalUsed: row.total_used,
-    remaining: Math.max(0, row.daily_limit - row.daily_used)
+    remaining: Math.max(0, row.daily_limit - effectiveDaily)
   };
-  if (row.daily_used >= row.daily_limit) {
-    return { ok: false, unlimited: false, quota, reason: '今日对话次数已用完，请明天再试或联系管理员提高限额' };
+  if (effectiveDaily >= row.daily_limit) {
+    return {
+      ok: false,
+      unlimited: false,
+      quota,
+      reason: inFlight > 0 && row.daily_used < row.daily_limit
+        ? '您有正在进行的对话请求已占满今日剩余配额，请等待当前回复完成'
+        : '今日对话次数已用完，请明天再试或联系管理员提高限额'
+    };
   }
-  if (row.total_used >= row.total_limit) {
+  if (effectiveTotal >= row.total_limit) {
     return { ok: false, unlimited: false, quota, reason: '累计对话次数已达上限，请联系管理员' };
   }
   return { ok: true, unlimited: false, quota };
+}
+
+/**
+ * 原子检查并占用一个在途配额名额，返回带幂等 release() 的结果对象
+ */
+function acquireQuotaSlot(db, user, opts = {}) {
+  const res = checkQuota(db, user, opts);
+  if (!res.ok) return { ...res, release: () => {} };
+  if (res.unlimited) return { ...res, release: () => {} };
+  const release = acquireInFlight(user.id);
+  return { ...res, release };
 }
 
 /**
@@ -69,4 +109,4 @@ function consumeQuota(db, user, { tokens = 0, count = true, ownApi = false } = {
     [count ? 1 : 0, tokens, row.id]);
 }
 
-module.exports = { getQuotaRow, checkQuota, consumeQuota, todayStr };
+module.exports = { getQuotaRow, checkQuota, acquireQuotaSlot, getInFlightCount, consumeQuota, todayStr };

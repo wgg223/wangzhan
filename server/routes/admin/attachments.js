@@ -52,7 +52,7 @@ function safeResolveAttachment(filePath) {
   if (!isValidAttachmentPath(filePath)) return null;
   const resolved = path.resolve(publicDir, '.' + filePath);
   const attachmentsDir = path.resolve(UPLOAD_DIR);
-  if (!resolved.startsWith(attachmentsDir)) return null;
+  if (!resolved.startsWith(attachmentsDir + path.sep)) return null;
   return resolved;
 }
 
@@ -217,6 +217,11 @@ router.get('/upload/status/:uploadId', isAuthenticated, hasPermission('articles.
   if (!session) {
     return res.json({ exists: false });
   }
+  const me = req.session.user;
+  const isAdmin = me && (me.role === 'admin' || me.role === 'super_admin');
+  if (!isAdmin && session.userId !== me.id) {
+    return res.status(403).json({ error: '无权查看此上传会话' });
+  }
 
   res.json({
     exists: true,
@@ -307,9 +312,15 @@ router.post('/upload/cancel', isAuthenticated, (req, res) => {
   if (!uploadId || !/^[a-f0-9]{32}$/.test(uploadId)) {
     return res.status(400).json({ error: '无效的上传ID' });
   }
+  const session = uploadSessions.get(uploadId);
+  const me = req.session.user;
+  const isAdmin = me && (me.role === 'admin' || me.role === 'super_admin');
+  if (session && !isAdmin && session.userId !== me.id) {
+    return res.status(403).json({ error: '无权取消此上传会话' });
+  }
   const sessionChunkDir = path.join(CHUNKS_DIR, uploadId);
   const resolved = path.resolve(sessionChunkDir);
-  if (!resolved.startsWith(path.resolve(CHUNKS_DIR))) {
+  if (!resolved.startsWith(path.resolve(CHUNKS_DIR) + path.sep)) {
     return res.status(403).json({ error: '路径越界' });
   }
   if (fs.existsSync(resolved)) {
@@ -500,10 +511,13 @@ router.post('/cleanup', isAuthenticated, hasPermission('articles.manage'), (req,
   }
 
   try {
-    const toRemove = queryAll(db,
-      'SELECT * FROM article_attachments WHERE article_id = ? AND id NOT IN (' + keep_ids.map(() => '?').join(',') + ')',
-      [article_id, ...keep_ids]
-    );
+    const cleanKeepIds = keep_ids.map(v => parseInt(v, 10)).filter(v => Number.isFinite(v));
+    const toRemove = cleanKeepIds.length > 0
+      ? queryAll(db,
+        'SELECT * FROM article_attachments WHERE article_id = ? AND id NOT IN (' + cleanKeepIds.map(() => '?').join(',') + ')',
+        [article_id, ...cleanKeepIds]
+      )
+      : queryAll(db, 'SELECT * FROM article_attachments WHERE article_id = ?', [article_id]);
 
     for (const att of toRemove) {
       const filePath = safeResolveAttachment(att.file_path);

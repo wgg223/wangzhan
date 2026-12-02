@@ -58,6 +58,7 @@
           <div class="card">
             <h3 class="card-title">个人信息</h3>
             <form action="/account/profile" method="POST" class="account-form">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
               <div class="form-group">
                 <label>用户名</label>
                 <div class="input-with-action">
@@ -105,6 +106,7 @@
           <div class="card">
             <h3 class="card-title">修改密码</h3>
             <form action="/account/password" method="POST" class="account-form">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
               <div class="form-group">
                 <label for="current_password">当前密码</label>
                 <input type="password" id="current_password" name="current_password" class="form-input" required>
@@ -1046,6 +1048,9 @@ function confirmCrop() {
 
     fetch('/account/avatar', {
       method: 'POST',
+      headers: {
+        'X-CSRF-Token': getCsrfToken()
+      },
       body: formData
     })
     .then(function(response) { return response.json(); })
@@ -1074,6 +1079,11 @@ function deleteArticle(id, title) {
   var form = document.createElement('form');
   form.method = 'POST';
   form.action = '/account/article/' + id + '/delete';
+  var csrfInput = document.createElement('input');
+  csrfInput.type = 'hidden';
+  csrfInput.name = '_csrf';
+  csrfInput.value = getCsrfToken();
+  form.appendChild(csrfInput);
   document.body.appendChild(form);
   form.submit();
 }
@@ -1084,6 +1094,11 @@ function deleteComment(id) {
   var form = document.createElement('form');
   form.method = 'POST';
   form.action = '/account/comment/' + id + '/delete';
+  var csrfInput = document.createElement('input');
+  csrfInput.type = 'hidden';
+  csrfInput.name = '_csrf';
+  csrfInput.value = getCsrfToken();
+  form.appendChild(csrfInput);
   document.body.appendChild(form);
   form.submit();
 }
@@ -1170,6 +1185,12 @@ function submitUsernameChange() {
   input2.value = password;
   form.appendChild(input2);
 
+  var csrfInput = document.createElement('input');
+  csrfInput.type = 'hidden';
+  csrfInput.name = '_csrf';
+  csrfInput.value = getCsrfToken();
+  form.appendChild(csrfInput);
+
   document.body.appendChild(form);
   form.submit();
 }
@@ -1190,7 +1211,10 @@ function sendEmailCode() {
 
   fetch('/account/email/send-code', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
+    },
     body: JSON.stringify({ new_email: email })
   })
   .then(function(response) { return response.json(); })
@@ -1234,7 +1258,10 @@ function verifyEmailCode() {
 
   fetch('/account/email/verify', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
+    },
     body: JSON.stringify({ code: code })
   })
   .then(function(response) { return response.json(); })

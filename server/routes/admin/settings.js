@@ -349,11 +349,11 @@ router.post('/settings/backup/restore', isAuthenticated, isSuperAdmin, (req, res
     return res.status(400).json({ error: '请指定备份文件' });
   }
 
-  const backupDir = require('../../config/app-root').backupDir;
-  const filepath = path.join(backupDir, filename);
+  const backupDir = path.resolve(require('../../config/app-root').backupDir);
+  const filepath = path.resolve(backupDir, String(filename));
 
   // 安全检查：防止路径遍历（filename 含 ../ 时会越出 backupDir）
-  if (!filepath.startsWith(backupDir)) {
+  if (!filepath.startsWith(backupDir + path.sep)) {
     return res.status(400).json({ error: '无效的备份文件路径' });
   }
 
@@ -410,11 +410,11 @@ router.post('/settings/backup/restore', isAuthenticated, isSuperAdmin, (req, res
 
 // 删除备份文件（同样校验路径）
 router.delete('/settings/backup/:filename', isAuthenticated, isSuperAdmin, (req, res) => {
-  const backupDir = require('../../config/app-root').backupDir;
+  const backupDir = path.resolve(require('../../config/app-root').backupDir);
   const filename = req.params.filename;
-  const filepath = path.join(backupDir, filename);
+  const filepath = path.resolve(backupDir, String(filename));
 
-  if (!filepath.startsWith(backupDir)) {
+  if (!filepath.startsWith(backupDir + path.sep)) {
     return res.status(400).json({ error: '无效的备份文件路径' });
   }
 

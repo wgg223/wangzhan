@@ -18,10 +18,12 @@ const router = express.Router();
 const { logActivity } = require('../../config/activity');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { isAuthenticated, isSuperAdmin } = require('../../middlewares/auth');
 const { dbUpload } = require('./upload');
-const { closeDatabase, getDbPath, queryOne, getDb } = require('../../config/database');
+const { closeDatabase, getDbPath, queryOne, getDb, saveDatabase } = require('../../config/database');
 const { formatBytes } = require('../../utils/format');
 const { getDirSize, copyDir, removeDir } = require('../../utils/fs-helpers');
 
@@ -35,6 +37,29 @@ function safeJoin(root, rel) {
   const resolved = path.resolve(root, rel);
   if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) return null;
   return resolved;
+}
+
+// 刷新 WAL / 保存内存库，确保备份拿到一致的最新数据库文件
+function checkpointDatabase() {
+  try {
+    const db = getDb();
+    if (db && typeof db.pragma === 'function') {
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    }
+  } catch (e) { /* 忽略非 WAL 或不支持 pragma 的模式 */ }
+  try {
+    saveDatabase();
+  } catch (e) { /* 忽略 */ }
+}
+
+// 关闭库后清理残留 WAL/SHM 伴随文件，防止恢复旧库时重放脏 WAL
+function cleanupWalSidecars(dbPath) {
+  if (!dbPath) return;
+  for (const suffix of ['-wal', '-shm']) {
+    try {
+      if (fs.existsSync(dbPath + suffix)) fs.unlinkSync(dbPath + suffix);
+    } catch (e) { /* ignore */ }
+  }
 }
 
 // Ensure backup directory exists
@@ -81,7 +106,13 @@ router.post('/backup/create', isAuthenticated, isSuperAdmin, async (req, res) =>
     const itemsToBackup = [];
 
     if (type === 'full' || type === 'database') {
-      itemsToBackup.push({ src: path.join(projectRoot, 'database.sqlite'), dest: path.join(backupPath, 'database.sqlite'), name: 'database.sqlite' });
+      checkpointDatabase();
+      const dbSrc = getDbPath() || path.join(projectRoot, 'database.sqlite');
+      if (fs.existsSync(dbSrc)) {
+        const dbDest = path.join(backupPath, 'database.sqlite');
+        fs.copyFileSync(dbSrc, dbDest);
+        itemsToBackup.push({ src: dbSrc, dest: dbDest, name: 'database.sqlite' });
+      }
     }
 
     if (type === 'full' || type === 'uploads') {
@@ -186,42 +217,75 @@ router.post('/backup/restore', isAuthenticated, isSuperAdmin, async (req, res) =
     }
 
     const restoreList = components || meta.items || [];
+    const dbPath = getDbPath();
+    let includesDatabase = false;
+    const resolvedOps = [];
 
     for (const item of restoreList) {
       // 源/目标路径都必须解析在各自根目录内，防止 ../ 逃逸
       const srcPath = safeJoin(backupPath, item);
-      const destPath = safeJoin(projectRoot, item);
+      const normItem = String(item || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      const isDbItem = normItem === 'database.sqlite';
+      const destPath = isDbItem ? dbPath : safeJoin(projectRoot, item);
       if (!srcPath || !destPath) {
         return res.status(400).json({ success: false, error: '恢复列表包含非法路径: ' + item });
       }
+      if (isDbItem && fs.existsSync(srcPath)) {
+        includesDatabase = true;
+      }
+      resolvedOps.push({ srcPath, destPath });
+    }
 
-      if (!fs.existsSync(srcPath)) continue;
+    // 若包含数据库文件，必须在 closeDatabase() 前写活动日志，并清理 WAL 伴随文件后再覆盖
+    if (includesDatabase) {
+      try {
+        logActivity(req.db, {
+          user_id: req.session.user.id,
+          username: req.session.user.username,
+          action: 'restore_backup',
+          target_type: 'system',
+          target_title: '系统恢复',
+          detail: `从备份恢复: ${backupName}`,
+          ip: req.ip
+        });
+      } catch (logErr) {
+        console.error('[backup] logActivity error:', logErr.message);
+      }
+      checkpointDatabase();
+      closeDatabase();
+      cleanupWalSidecars(dbPath);
+    }
 
-      const stat = fs.statSync(srcPath);
+    for (const op of resolvedOps) {
+      if (!fs.existsSync(op.srcPath)) continue;
+
+      const stat = fs.statSync(op.srcPath);
       if (stat.isDirectory()) {
-        await copyDir(srcPath, destPath);
+        await copyDir(op.srcPath, op.destPath);
       } else {
-        const destDir = path.dirname(destPath);
+        const destDir = path.dirname(op.destPath);
         if (!fs.existsSync(destDir)) {
           fs.mkdirSync(destDir, { recursive: true });
         }
-        fs.copyFileSync(srcPath, destPath);
+        fs.copyFileSync(op.srcPath, op.destPath);
       }
     }
 
-    // Log activity
-    try {
-      logActivity(req.db, {
-        user_id: req.session.user.id,
-        username: req.session.user.username,
-        action: 'restore_backup',
-        target_type: 'system',
-        target_title: '系统恢复',
-        detail: `从备份恢复: ${backupName}`,
-        ip: req.ip
-      });
-    } catch (logErr) {
-      console.error('[backup] logActivity error:', logErr.message);
+    if (!includesDatabase) {
+      // 未关闭数据库连接时正常在恢复后写日志
+      try {
+        logActivity(req.db, {
+          user_id: req.session.user.id,
+          username: req.session.user.username,
+          action: 'restore_backup',
+          target_type: 'system',
+          target_title: '系统恢复',
+          detail: `从备份恢复: ${backupName}`,
+          ip: req.ip
+        });
+      } catch (logErr) {
+        console.error('[backup] logActivity error:', logErr.message);
+      }
     }
 
     res.json({
@@ -250,12 +314,18 @@ router.post('/backup/upload-restore', isAuthenticated, isSuperAdmin, (req, res) 
 
     // 密码二次确认（高危操作，与 reset.js 的 bcrypt 重验对齐）
     const uploadPassword = req.body.password;
+    const cleanupUploaded = () => {
+      try { if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
+      try { fs.rmdirSync(path.dirname(req.file.path)); } catch (e) { /* ignore */ }
+    };
     if (!uploadPassword) {
+      cleanupUploaded();
       return res.status(400).json({ success: false, error: '需要当前管理员密码二次确认' });
     }
     const uploadDb = getDb();
     const uploadAdminRecord = queryOne(uploadDb, 'SELECT password FROM users WHERE id = ?', [req.session.user.id]);
     if (!uploadAdminRecord || !bcrypt.compareSync(uploadPassword, uploadAdminRecord.password)) {
+      cleanupUploaded();
       return res.status(403).json({ success: false, error: '密码验证失败，无法执行还原' });
     }
 
@@ -264,24 +334,12 @@ router.post('/backup/upload-restore', isAuthenticated, isSuperAdmin, (req, res) 
       const dbPath = getDbPath();
       const backupCurrentPath = dbPath + '.bak.' + Date.now();
 
-      // 备份当前数据库
+      // 先刷新 WAL 再备份当前数据库，并在 closeDatabase() 之前写入活动日志
+      checkpointDatabase();
       if (fs.existsSync(dbPath)) {
         fs.copyFileSync(dbPath, backupCurrentPath);
       }
 
-      // 关闭当前数据库连接
-      closeDatabase();
-
-      // 替换数据库文件
-      fs.copyFileSync(uploadedPath, dbPath);
-
-      // 清理临时文件
-      try { fs.unlinkSync(uploadedPath); } catch (e) { /* ignore */ }
-      // 清理 tmp 目录（如果为空）
-      const tmpDir = path.dirname(uploadedPath);
-      try { fs.rmdirSync(tmpDir); } catch (e) { /* ignore */ }
-
-      // 记录日志
       try {
         logActivity(req.db, {
           user_id: req.session.user.id,
@@ -295,6 +353,16 @@ router.post('/backup/upload-restore', isAuthenticated, isSuperAdmin, (req, res) 
       } catch (logErr) {
         console.error('[backup] logActivity error:', logErr.message);
       }
+
+      // 关闭当前数据库连接并清理残留 WAL/SHM 文件
+      closeDatabase();
+      cleanupWalSidecars(dbPath);
+
+      // 替换数据库文件
+      fs.copyFileSync(uploadedPath, dbPath);
+
+      // 清理临时文件
+      cleanupUploaded();
 
       res.json({
         success: true,
@@ -347,8 +415,15 @@ router.delete('/backup/:name', isAuthenticated, isSuperAdmin, async (req, res) =
   }
 });
 
-// GET - Download backup (creates zip)
+// GET - Download backup (creates zip via temp file to avoid V8 heap OOM)
 router.get('/backup/:name/download', isAuthenticated, isSuperAdmin, async (req, res) => {
+  let tmpZipPath = null;
+  const cleanupZip = () => {
+    if (tmpZipPath) {
+      try { if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath); } catch (e) { /* ignore */ }
+      tmpZipPath = null;
+    }
+  };
   try {
     const backupName = req.params.name;
     // 防路径穿越：与删除接口一致的白名单 + 目录包含校验
@@ -368,13 +443,20 @@ router.get('/backup/:name/download', isAuthenticated, isSuperAdmin, async (req, 
     const zip = new AdmZip();
     zip.addLocalFolder(backupPath, backupName);
 
-    const zipBuffer = zip.toBuffer();
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${backupName}.zip"`);
-    res.setHeader('Content-Length', zipBuffer.length);
-    res.send(zipBuffer);
+    tmpZipPath = path.join(os.tmpdir(), `backup-${crypto.randomBytes(6).toString('hex')}.zip`);
+    zip.writeZip(tmpZipPath);
+
+    res.download(tmpZipPath, `${backupName}.zip`, (dlErr) => {
+      cleanupZip();
+      if (dlErr && !res.headersSent) {
+        res.status(500).json({ success: false, error: '下载备份失败' });
+      }
+    });
   } catch (err) {
-    res.status(500).json({ success: false, error: '下载备份失败: ' + err.message });
+    cleanupZip();
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: '下载备份失败: ' + err.message });
+    }
   }
 });
 

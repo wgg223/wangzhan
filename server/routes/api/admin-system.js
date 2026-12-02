@@ -155,10 +155,13 @@ router.delete('/media/:id', apiRequirePermission('media.manage'), (req, res) => 
     let rel = m.file_path;
     if (rel.startsWith('/')) rel = rel.slice(1);
     if (rel.startsWith('public/')) rel = rel.slice(7);
-    const filePath = path.join(projectRoot, rel);
-    try {
-      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) fs.unlinkSync(filePath);
-    } catch (e) { /* 忽略 */ }
+    const publicRoot = path.resolve(projectRoot, 'public');
+    const filePath = path.resolve(publicRoot, rel);
+    if (filePath.startsWith(publicRoot + path.sep)) {
+      try {
+        if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) fs.unlinkSync(filePath);
+      } catch (e) { /* 忽略 */ }
+    }
   }
   db.run('DELETE FROM media WHERE id = ?', [id]);
   saveDatabase();
@@ -211,7 +214,8 @@ router.post('/backups', apiRequirePermission('data.manage'), (req, res) => {
       if (fs.existsSync(getDbPath())) zip.addLocalFile(getDbPath(), 'database/');
       const uploadsDir = path.join(projectRoot, 'public/uploads');
       if (fs.existsSync(uploadsDir)) zip.addLocalFolder(uploadsDir, 'uploads');
-      zip.addLocalFile(path.join(projectRoot, 'config.json'), '', 'config.json');
+      const configPath = path.join(projectRoot, 'config.json');
+      if (fs.existsSync(configPath)) zip.addLocalFile(configPath, '', 'config.json');
     } else {
       // 仅数据库
       if (fs.existsSync(getDbPath())) zip.addLocalFile(getDbPath(), '', 'database.sqlite');
@@ -325,7 +329,7 @@ router.post('/maintenance/toggle', apiRequireSuperAdmin, (req, res) => {
   // 清设置缓存使维护模式立即生效
   try {
     const { settingsCache } = require('../../config/cache');
-    settingsCache.delete('settings');
+    settingsCache.delete('settings:all');
   } catch (e) { /* 忽略 */ }
   res.json({ success: true, enabled });
 });

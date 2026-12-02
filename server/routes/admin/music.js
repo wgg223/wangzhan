@@ -35,7 +35,15 @@ router.post('/music/upload', isSuperAdmin, audioUpload.single('musicFile'), deco
   const src = '/uploads/music/' + encodeURIComponent(req.file.filename);
   db.run('INSERT INTO music_tracks (title, src, source_type) VALUES (?, ?, ?)', [title, src, 'upload']);
   saveDatabase();
-  logActivity(req.session.user.id, 'music_upload', '上传音乐：' + title);
+  logActivity(db, {
+    user_id: req.session.user.id,
+    username: req.session.user.username,
+    action: 'create',
+    target_type: 'music',
+    target_title: title,
+    detail: '上传音乐：' + title,
+    ip: req.ip
+  });
   res.json({ success: true });
 });
 
@@ -47,7 +55,15 @@ router.post('/music/url', isSuperAdmin, (req, res) => {
   if (!/^https?:\/\/.+/i.test(url)) return res.status(400).json({ error: '请输入 http(s) 开头的音频直链' });
   db.run('INSERT INTO music_tracks (title, src, source_type) VALUES (?, ?, ?)', [title.slice(0, 100), url, 'url']);
   saveDatabase();
-  logActivity(req.session.user.id, 'music_add_url', '添加外链音乐：' + title);
+  logActivity(db, {
+    user_id: req.session.user.id,
+    username: req.session.user.username,
+    action: 'create',
+    target_type: 'music',
+    target_title: title.slice(0, 100),
+    detail: '添加外链音乐：' + title,
+    ip: req.ip
+  });
   res.json({ success: true });
 });
 
@@ -61,15 +77,25 @@ router.post('/music/delete', isSuperAdmin, (req, res) => {
   // 上传的文件顺带删除（限定在 uploads/music 内，防目录穿越）
   if (row.source_type === 'upload') {
     try {
+      const musicRoot = path.resolve(publicDir, 'uploads', 'music');
       const rel = decodeURIComponent(String(row.src || '')).replace(/^\/uploads\/music\//, '');
-      const file = path.normalize(path.join(publicDir, 'uploads', 'music', rel));
-      if (file.startsWith(path.join(publicDir, 'uploads', 'music')) && fs.existsSync(file)) {
+      const file = path.resolve(musicRoot, rel);
+      if (file.startsWith(musicRoot + path.sep) && fs.existsSync(file)) {
         fs.unlinkSync(file);
       }
     } catch (e) { /* 文件已丢失不影响删除记录 */ }
   }
   saveDatabase();
-  logActivity(req.session.user.id, 'music_delete', '删除音乐：' + row.title);
+  logActivity(db, {
+    user_id: req.session.user.id,
+    username: req.session.user.username,
+    action: 'delete',
+    target_type: 'music',
+    target_id: id,
+    target_title: row.title,
+    detail: '删除音乐：' + row.title,
+    ip: req.ip
+  });
   res.json({ success: true });
 });
 

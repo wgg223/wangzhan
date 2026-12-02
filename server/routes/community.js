@@ -14,6 +14,7 @@ const router = express.Router();
 const { queryOne, queryAll, getDb } = require('../config/database');
 const { isAuthenticated, hasPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
+const { validateMagicBytesFile } = require('../utils/file-validator');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -532,19 +533,29 @@ router.post('/api/community/posts', isAuthenticated, dynamicsUpload.array('image
   const { content } = req.body;
 
   if (!content || !content.trim()) {
+    if (req.files && req.files.length > 0) {
+      req.files.forEach(f => { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } });
+    }
     return res.status(400).json({ success: false, error: '动态内容不能为空' });
   }
 
   if (content.length > 2000) {
+    if (req.files && req.files.length > 0) {
+      req.files.forEach(f => { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } });
+    }
     return res.status(400).json({ success: false, error: '动态内容不能超过2000字' });
   }
 
   try {
     const imagePaths = [];
     if (req.files && req.files.length > 0) {
-      req.files.forEach(file => {
+      for (const file of req.files) {
+        if (!validateMagicBytesFile(file.path, file.mimetype)) {
+          req.files.forEach(f => { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } });
+          return res.status(400).json({ success: false, error: '上传的图片文件校验失败，请上传真实图片' });
+        }
         imagePaths.push('/uploads/dynamics/' + file.filename);
-      });
+      }
     }
 
     const result = db.run(
@@ -664,12 +675,15 @@ router.delete('/api/community/posts/:id', isAuthenticated, (req, res) => {
       return res.status(403).json({ success: false, error: '无权删除此动态' });
     }
 
-    // 删除关联图片文件
+    // 删除关联图片文件（限定在 public/uploads/dynamics 目录内防路径穿越）
     try {
       const images = JSON.parse(post.images || '[]');
+      const dynamicsRoot = path.resolve(dynamicsDir);
       images.forEach(imgPath => {
-        const fullPath = path.join(__dirname, '../../public', imgPath);
-        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+        const fullPath = path.resolve(path.join(__dirname, '../../public', String(imgPath || '')));
+        if (fullPath.startsWith(dynamicsRoot + path.sep) && fs.existsSync(fullPath)) {
+          fs.unlinkSync(fullPath);
+        }
       });
     } catch (e) { /* 忽略 */ }
 

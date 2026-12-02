@@ -13,7 +13,7 @@ const express = require('express');
 const path = require('path');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
-const { isAuthenticated, canEditArticle, hasFrontendPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
+const { isAuthenticated, canEditArticle, hasPermission, hasFrontendPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { queryCache } = require('../config/cache');
 const { createNotification } = require('./community');
 const { notifyAdmins } = require('../services/notify');
@@ -209,7 +209,7 @@ router.post('/ai-prompts/api/comments/:id/delete', isAuthenticated, hasFrontendP
 // 注意：具体路由（/new、/save）必须放在参数化路由（/:id）之前
 
 // 新建文章页面（前端）
-router.get('/articles/new', isAuthenticated, (req, res) => {
+router.get('/articles/new', isAuthenticated, hasPermission('articles.create'), (req, res) => {
   const db = req.db;
   const settings = getSettings(db);
 
@@ -220,8 +220,18 @@ router.get('/articles/new', isAuthenticated, (req, res) => {
   });
 });
 
+// 校验文章编辑/导入权限的辅助函数
+function canWriteArticles(db, user) {
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  const perms = getUserPermKeys(db, user.id);
+  return hasPermKey(perms, 'articles.create') ||
+    hasPermKey(perms, 'articles.edit.own') ||
+    hasPermKey(perms, 'articles.edit.all');
+}
+
 // 保存文章（前端）
-router.post('/articles/save', isAuthenticated, (req, res) => {
+router.post('/articles/save', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const { id, title, content, category, status, cover_image, location } = req.body;
 
@@ -229,27 +239,36 @@ router.post('/articles/save', isAuthenticated, (req, res) => {
     return res.status(400).json({ error: '文章标题不能为空' });
   }
 
+  const me = req.session.user;
+  const isSuperAdmin = me.role === 'super_admin';
+  const userPermKeys = isSuperAdmin ? [] : getUserPermKeys(db, me.id);
+
   // 净化富文本，防止存储型 XSS（article-detail 页面原样输出正文）
   const safeContent = sanitize(content);
 
   let articleId = id;
 
   if (id) {
-    // 验证是否为作者本人
+    if (!isSuperAdmin && !hasPermKey(userPermKeys, 'articles.edit.own')) {
+      return res.status(403).json({ error: '您没有编辑文章的权限' });
+    }
     const article = queryOne(db, 'SELECT * FROM articles WHERE id = ?', [id]);
     if (!article) {
       return res.status(404).json({ error: '文章不存在' });
     }
-    if (article.author_id !== req.session.user.id && req.session.user.role !== 'admin' && req.session.user.role !== 'super_admin') {
+    if (!isSuperAdmin && !hasPermKey(userPermKeys, 'articles.edit.all') && article.author_id !== me.id) {
       return res.status(403).json({ error: '无权编辑此文章' });
     }
     db.run('UPDATE articles SET title=?, content=?, category=?, location=?, status=?, cover_image=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
       [title, safeContent, category || '', location || 'home', status || 'published', cover_image || '', id]);
   } else {
+    if (!isSuperAdmin && !hasPermKey(userPermKeys, 'articles.create')) {
+      return res.status(403).json({ error: '您没有创建文章的权限' });
+    }
     db.run('INSERT INTO articles (title, content, category, location, status, cover_image, author_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [title, safeContent, category || '', location || 'home', status || 'published', cover_image || '', req.session.user.id]);
+      [title, safeContent, category || '', location || 'home', status || 'published', cover_image || '', me.id]);
     const newArticle = queryOne(db, 'SELECT id FROM articles WHERE title = ? AND author_id = ? ORDER BY id DESC LIMIT 1',
-      [title, req.session.user.id]);
+      [title, me.id]);
     if (newArticle) articleId = newArticle.id;
   }
 
@@ -274,7 +293,10 @@ const articleImportUpload = multer({
   limits: { fileSize: MAX_IMPORT_BYTES, files: 1 }
 });
 
-router.post('/articles/import/file', isAuthenticated, (req, res) => {
+router.post('/articles/import/file', isAuthenticated, doubleSubmitCookie, (req, res) => {
+  if (!canWriteArticles(req.db, req.session.user)) {
+    return res.status(403).json({ error: '您没有创建或编辑文章的权限' });
+  }
   articleImportUpload.single('file')(req, res, async (err) => {
     if (err) {
       const message = err && err.code === 'LIMIT_FILE_SIZE' ? '文件超过 20MB 限制' : '文件上传失败，请重试';
@@ -298,8 +320,11 @@ router.get('/articles/import/documents', isAuthenticated, (req, res) => {
   res.json({ ok: true, documents });
 });
 
-router.post('/articles/import/document', isAuthenticated, (req, res) => {
+router.post('/articles/import/document', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
+  if (!canWriteArticles(db, req.session.user)) {
+    return res.status(403).json({ error: '您没有创建或编辑文章的权限' });
+  }
   const id = Number(req.body && req.body.id);
   if (!id) return res.status(400).json({ error: '缺少文档 ID' });
   const row = queryOne(db, 'SELECT id, name, created_by, doc_type FROM spreadsheets WHERE id = ?', [id]);
@@ -618,8 +643,8 @@ router.get('/novels/:id', hasFrontendPermission('novels.detail.access'), (req, r
   });
 });
 
-// 小说章节阅读（含分页，需登录）
-router.get('/novels/:id/chapter/:chapterId', isAuthenticated, (req, res) => {
+// 小说章节阅读（含分页，需登录+权限）
+router.get('/novels/:id/chapter/:chapterId', hasFrontendPermission('novels.detail.access'), (req, res) => {
   const db = req.db;
   const settings = getSettings(db);
 
@@ -712,7 +737,7 @@ router.get('/messages/check-popup', isAuthenticated, (req, res) => {
   }
 });
 
-router.post('/messages/mark-read/:id', isAuthenticated, (req, res) => {
+router.post('/messages/mark-read/:id', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   db.run('UPDATE internal_messages SET is_read = 1 WHERE id = ? AND to_user_id = ?',
     [req.params.id, req.session.user.id]);
@@ -720,7 +745,7 @@ router.post('/messages/mark-read/:id', isAuthenticated, (req, res) => {
   res.json({ success: true });
 });
 
-router.post('/messages/mark-all-read', isAuthenticated, (req, res) => {
+router.post('/messages/mark-all-read', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   db.run('UPDATE internal_messages SET is_read = 1 WHERE to_user_id = ? AND is_read = 0',
     [req.session.user.id]);
@@ -728,7 +753,7 @@ router.post('/messages/mark-all-read', isAuthenticated, (req, res) => {
   res.json({ success: true });
 });
 
-router.post('/messages/delete/:id', isAuthenticated, (req, res) => {
+router.post('/messages/delete/:id', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   // 先校验归属，防止越权删除他人的跳转链接
   const msg = queryOne(db, 'SELECT id FROM internal_messages WHERE id = ? AND to_user_id = ?',
@@ -791,7 +816,17 @@ router.get('/attachments/download/:id', (req, res) => {
     });
   }
 
-  const filePath = path.join(require('./config/app-root').publicDir, att.file_path);
+  const publicRoot = path.resolve(require('../config/app-root').publicDir);
+  const relPath = String(att.file_path || '').replace(/^([/\\])+/, '');
+  const filePath = path.resolve(publicRoot, relPath);
+  if (!filePath.startsWith(publicRoot + path.sep)) {
+    return res.status(403).render('frontend/error', {
+      message: '非法文件路径',
+      error: '附件路径越界',
+      user: req.session.user || null,
+      settings: res.locals.settings || {}
+    });
+  }
   if (!require('fs').existsSync(filePath)) {
     return res.status(404).render('frontend/error', {
       message: '文件不存在',

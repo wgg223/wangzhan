@@ -31,8 +31,8 @@ const MAGIC_BYTES = {
 // 可通过魔数可靠校验的格式（实际参与校验的白名单）
 const VALIDATABLE_FORMATS = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff'];
 
-// 接受但跳过魔数校验的格式（头部结构不固定或为文本型，如 SVG 本质是 XML 文本）
-const ACCEPTED_UNVALIDATED = ['image/avif', 'image/heic', 'image/heif', 'image/svg+xml', 'image/x-ms-bmp'];
+// 接受但跳过魔数校验的格式（仅限容器头不固定的位图格式；SVG 含脚本风险，禁止跳过校验）
+const ACCEPTED_UNVALIDATED = ['image/avif', 'image/heic', 'image/heif', 'image/x-ms-bmp'];
 
 /**
  * 校验缓冲区内容是否与声明的 MIME 类型相符
@@ -68,5 +68,29 @@ function validateMagicBytes(buffer, mimeType) {
   return false;
 }
 
+const fs = require('fs');
+
+/**
+ * 读取磁盘文件头部魔数并校验（用于 multer diskStorage 落盘后的文件）
+ * @param {string} filePath - 文件绝对路径
+ * @param {string} mimeType - 声明的 MIME 类型
+ * @returns {boolean}
+ */
+function validateMagicBytesFile(filePath, mimeType) {
+  let fd = null;
+  try {
+    const buf = Buffer.allocUnsafe(16);
+    fd = fs.openSync(filePath, 'r');
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    return validateMagicBytes(buf.subarray(0, bytesRead), mimeType);
+  } catch (e) {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (e) { /* ignore */ }
+    }
+  }
+}
+
 // 导出校验函数与魔数表（魔数表供调试/扩展使用）
-module.exports = { validateMagicBytes, MAGIC_BYTES };
+module.exports = { validateMagicBytes, validateMagicBytesFile, MAGIC_BYTES };

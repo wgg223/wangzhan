@@ -3,6 +3,8 @@
  * 模型优先级：用户自建 ai_models(user_id=当前用户) → 后台全局 ai_models(user_id IS NULL)
  *            → settings.ai_default_model → 免费 Pollinations 兜底
  */
+const dns = require('dns');
+const net = require('net');
 const axios = require('axios');
 const { queryAll, queryOne } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
@@ -10,6 +12,87 @@ const { decrypt } = require('../../config/crypto-secure');
 const { normalizeError } = require('./utils');
 
 const POLLINATIONS_ENDPOINT = 'https://text.pollinations.ai/openai';
+
+const BLOCKED_METADATA_HOSTS = new Set([
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata.aws.internal',
+  '169.254.169.254',
+  'fd00:ec2::254'
+]);
+
+function isBlockedMetadataIP(ip) {
+  if (!ip || typeof ip !== 'string') return false;
+  const lower = ip.trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  if (lower === 'fd00:ec2::254') return true;
+  if (/^fe[89ab]/.test(lower)) return true; // fe80::/10 链路本地
+  // 点分 IPv4-mapped / compatible
+  const mappedDot = lower.match(/^::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
+  if (mappedDot) return isBlockedMetadataIP(mappedDot[1]);
+  // 十六进制 IPv4-mapped（如 ::ffff:a9fe:a9fe）
+  const mappedHex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isBlockedMetadataIP(v4);
+  }
+  const nat64Dot = lower.match(/^64:ff9b::(\d+\.\d+\.\d+\.\d+)$/);
+  if (nat64Dot) return isBlockedMetadataIP(nat64Dot[1]);
+  const nat64Hex = lower.match(/^64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (nat64Hex) {
+    const hi = parseInt(nat64Hex[1], 16);
+    const lo = parseInt(nat64Hex[2], 16);
+    const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isBlockedMetadataIP(v4);
+  }
+  // 169.254.0.0/16 云元数据与链路本地
+  const parts = lower.split('.');
+  if (parts.length === 4 && Number(parts[0]) === 169 && Number(parts[1]) === 254) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 校验模型 API 端点 URL（允许 localhost/内网 Ollama 等本地服务，拦截协议滥用、凭据与云元数据/链路本地地址）
+ * @param {string} endpoint
+ * @returns {Promise<URL>}
+ */
+async function validateProviderEndpoint(endpoint) {
+  const raw = String(endpoint || '').trim();
+  if (!raw) throw Object.assign(new Error('请先填写 API 端点'), { status: 400 });
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch (e) {
+    throw Object.assign(new Error('API 端点 URL 格式不正确'), { status: 400 });
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw Object.assign(new Error('API 端点仅支持 http/https 协议'), { status: 400 });
+  }
+  if (parsed.username || parsed.password) {
+    throw Object.assign(new Error('API 端点不允许包含账号密码'), { status: 400 });
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || BLOCKED_METADATA_HOSTS.has(host) || isBlockedMetadataIP(host)) {
+    throw Object.assign(new Error('禁止访问云元数据或链路本地地址'), { status: 400 });
+  }
+  if (!net.isIP(host) && host !== 'localhost') {
+    try {
+      const addrs = await dns.promises.lookup(host, { all: true });
+      for (const item of addrs) {
+        if (item && item.address && isBlockedMetadataIP(item.address)) {
+          throw Object.assign(new Error('禁止访问解析为云元数据或链路本地的域名'), { status: 400 });
+        }
+      }
+    } catch (e) {
+      if (e && e.status === 400) throw e;
+      // 离线/代理场景下 DNS 不可达时交由下游网络层处理
+    }
+  }
+  return parsed;
+}
 
 /**
  * 解析当前用户可用的模型配置
@@ -91,6 +174,7 @@ function modelInfoFromRow(row) {
 async function fetchModelList(apiEndpoint, apiKey) {
   const base = String(apiEndpoint || '').trim().replace(/\/+$/, '');
   if (!base) throw Object.assign(new Error('请先填写 API 端点'), { status: 400 });
+  await validateProviderEndpoint(base);
   const url = base + '/models';
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
@@ -138,6 +222,7 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   const url = isPollinations
     ? (modelInfo.api_endpoint || POLLINATIONS_ENDPOINT)
     : (modelInfo.api_endpoint || 'https://api.openai.com/v1').replace(/\/+$/, '') + '/chat/completions';
+  await validateProviderEndpoint(url);
 
   const headers = { 'Content-Type': 'application/json' };
   if (modelInfo.api_key) {
@@ -337,5 +422,5 @@ async function callEmbeddings(embCfg, texts) {
 }
 
 module.exports = {
-  resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings, fetchModelList, POLLINATIONS_ENDPOINT
+  resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings, fetchModelList, validateProviderEndpoint, POLLINATIONS_ENDPOINT
 };

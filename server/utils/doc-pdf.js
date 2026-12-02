@@ -152,10 +152,11 @@ async function buildPrintPage(flow, opts) {
   const data = { css: flow.css, sections: flow.sections, warnings: flow.warnings || [] };
   const range = { from: Number(o.from) || 1, to: Number(o.to) || 0, headerFooter: o.headerFooter !== false };
 
+  const safeCss = String(flow.css || '').replace(/<\/style/gi, '<\\/style');
   return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
     + '<title>' + escAttr(o.title || '文档') + '</title>'
-    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: https: http:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">'
-    + '<style>' + flow.css + '</style>'
+    + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: blob:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'">'
+    + '<style>' + safeCss + '</style>'
     // 打印页不需要标尺与屏显留白，直接按 @page 尺寸铺满
     + '<style>@page{size:' + ptToMm(pageW) + 'mm ' + ptToMm(pageH) + 'mm;margin:0}'
     + 'html,body{margin:0;padding:0;background:#fff;}</style>'

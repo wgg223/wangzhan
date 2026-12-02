@@ -18,6 +18,7 @@ const multer = require('multer');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { isAuthenticated, hasFrontendPermission, isAdminRole } = require('../middlewares/auth');
+const { doubleSubmitCookie } = require('../middlewares/security');
 const { logActivity } = require('../config/activity');
 const { getSettings } = require('../utils/settings');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
@@ -238,7 +239,7 @@ router.get('/api/bootstrap', isAuthenticated, hasFrontendPermission('imagegen.us
 
 // ============ 生成 ============
 
-router.post('/api/generate', isAuthenticated, hasFrontendPermission('imagegen.use'), canvasLimiter,
+router.post('/api/generate', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, canvasLimiter,
   (req, res) => {
     canvasUpload.array('references', MAX_REFERENCES)(req, res, (uploadErr) => {
       if (uploadErr) {
@@ -367,7 +368,7 @@ router.get('/api/status', isAuthenticated, hasFrontendPermission('imagegen.use')
   });
 });
 
-router.post('/api/cancel', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/cancel', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const r = cancelImageTask(String((req.body && req.body.task) || ''), req.session.user.id);
   if (!r.ok) return res.status(400).json({ success: false, error: r.error });
   res.json({ success: true, message: r.message });
@@ -389,7 +390,7 @@ router.get('/api/history', isAuthenticated, hasFrontendPermission('imagegen.use'
   res.json({ success: true, data: { records, total, page, pageSize } });
 });
 
-router.post('/api/keys/save', isAuthenticated, hasFrontendPermission('imagegen.use'),
+router.post('/api/keys/save', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie,
   createRateLimiter({ windowMs: 60 * 1000, max: 20, keyGenerator: r => `aicanvas-key:${r.session.user.id}`, message: '操作过于频繁，请稍后再试' }),
   async (req, res) => {
     const db = req.db;
@@ -444,7 +445,7 @@ router.post('/api/keys/save', isAuthenticated, hasFrontendPermission('imagegen.u
     res.json({ success: true, message: 'API Key 已保存', verified, models, default_model: defaultModel, balance, balanceError });
   });
 
-router.post('/api/keys/delete', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/keys/delete', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const providerKey = String(req.body.provider_key || '').trim();
   if (!providerKey) return res.status(400).json({ error: '服务商不能为空' });
   deleteUserProviderKey(req.db, req.session.user.id, providerKey);
@@ -452,7 +453,7 @@ router.post('/api/keys/delete', isAuthenticated, hasFrontendPermission('imagegen
 });
 
 // 用当前用户 Key（或后台全局 Key）查询余额：画布「API 密钥」面板直接调用
-router.post('/api/keys/balance', isAuthenticated, hasFrontendPermission('imagegen.use'),
+router.post('/api/keys/balance', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie,
   createRateLimiter({ windowMs: 60 * 1000, max: 30, keyGenerator: r => `aicanvas-bal:${r.session.user.id}`, message: '查询过于频繁，请稍后再试' }),
   async (req, res) => {
     const providerKey = String(req.body.provider_key || '').trim();
@@ -465,7 +466,7 @@ router.post('/api/keys/balance', isAuthenticated, hasFrontendPermission('imagege
     res.json({ success: true, balance: result.balance });
   });
 
-router.post('/api/enhance-prompt', isAuthenticated, hasFrontendPermission('imagegen.use'),
+router.post('/api/enhance-prompt', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie,
   createRateLimiter({ windowMs: 60 * 1000, max: 10, keyGenerator: r => `aicanvas-enh:${r.session.user.id}`, message: '操作过于频繁，请稍后再试' }),
   async (req, res) => {
     const prompt = String(req.body.prompt || '').trim();
@@ -481,7 +482,7 @@ router.post('/api/enhance-prompt', isAuthenticated, hasFrontendPermission('image
 
 // ============ 画布素材上传（协作项目里其他人也能看到） ============
 
-router.post('/api/uploads', isAuthenticated, hasFrontendPermission('imagegen.use'),
+router.post('/api/uploads', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie,
   canvasUpload.single('file'), (req, res) => {
     if (!req.file) return res.status(400).json({ error: '请选择图片' });
     if (!validateMagicBytes(req.file.buffer, req.file.mimetype)) {
@@ -523,7 +524,7 @@ router.get('/api/projects', isAuthenticated, hasFrontendPermission('imagegen.use
   });
 });
 
-router.post('/api/projects', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/projects', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const name = String(req.body.name || '未命名画布').trim().slice(0, 60) || '未命名画布';
   const state = req.body.state && typeof req.body.state === 'object' ? req.body.state : {};
@@ -558,7 +559,7 @@ router.get('/api/projects/:id', isAuthenticated, hasFrontendPermission('imagegen
 });
 
 // 保存状态：乐观锁（baseVersion 与库中 version 不一致返回 409 + 最新状态）
-router.put('/api/projects/:id', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.put('/api/projects/:id', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const access = accessProject(db, parseInt(req.params.id, 10), req.session.user.id);
   if (access.error) return res.status(access.status).json({ error: access.error });
@@ -585,7 +586,7 @@ router.put('/api/projects/:id', isAuthenticated, hasFrontendPermission('imagegen
   res.json({ success: true, data: projectSummary(row) });
 });
 
-router.delete('/api/projects/:id', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.delete('/api/projects/:id', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const access = accessProject(db, parseInt(req.params.id, 10), req.session.user.id);
   if (access.error) return res.status(access.status).json({ error: access.error });
@@ -603,7 +604,7 @@ router.delete('/api/projects/:id', isAuthenticated, hasFrontendPermission('image
 });
 
 // 分享链接：开启/关闭（只读加入）
-router.post('/api/projects/:id/share', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/projects/:id/share', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const access = accessProject(db, parseInt(req.params.id, 10), req.session.user.id);
   if (access.error) return res.status(access.status).json({ error: access.error });
@@ -616,7 +617,7 @@ router.post('/api/projects/:id/share', isAuthenticated, hasFrontendPermission('i
 });
 
 // 通过分享链接加入（只读）
-router.post('/api/projects/join', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/projects/join', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const token = String(req.body.token || '').trim();
   const project = queryOne(db, "SELECT * FROM ai_canvas_projects WHERE share_token = ? AND share_token != ''", [token]);
@@ -654,7 +655,7 @@ router.get('/api/projects/:id/members', isAuthenticated, hasFrontendPermission('
   });
 });
 
-router.post('/api/projects/:id/members', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/projects/:id/members', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const access = accessProject(db, parseInt(req.params.id, 10), req.session.user.id);
   if (access.error) return res.status(access.status).json({ error: access.error });
@@ -682,7 +683,7 @@ router.post('/api/projects/:id/members', isAuthenticated, hasFrontendPermission(
   res.json({ success: true, message: `已邀请 ${target.username}（${role === 'viewer' ? '只读' : '可编辑'}）` });
 });
 
-router.delete('/api/projects/:id/members/:userId', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.delete('/api/projects/:id/members/:userId', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const access = accessProject(db, parseInt(req.params.id, 10), req.session.user.id);
   if (access.error) return res.status(access.status).json({ error: access.error });
@@ -698,7 +699,7 @@ router.delete('/api/projects/:id/members/:userId', isAuthenticated, hasFrontendP
 
 // ============ 协作：在线状态 + 版本轮询 ============
 
-router.post('/api/projects/:id/presence', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+router.post('/api/projects/:id/presence', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const projectId = parseInt(req.params.id, 10);
   const access = accessProject(db, projectId, req.session.user.id);

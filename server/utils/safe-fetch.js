@@ -30,11 +30,31 @@ function isPrivateIPv4(ip) {
 }
 
 function isPrivateIP(ip) {
-  if (!ip) return true;
-  const lower = ip.toLowerCase();
-  // IPv4-mapped IPv6（::ffff:10.0.0.1）
-  const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateIPv4(mapped[1]);
+  if (!ip || typeof ip !== 'string') return true;
+  const lower = ip.trim().replace(/^\[|\]$/g, '').toLowerCase();
+  if (!lower) return true;
+  // 点分 IPv4-mapped IPv6（::ffff:10.0.0.1）或 IPv4-compatible IPv6（::127.0.0.1）
+  const mappedDot = lower.match(/^::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
+  if (mappedDot) return isPrivateIPv4(mappedDot[1]);
+  // 十六进制 IPv4-mapped IPv6（::ffff:7f00:1）
+  const mappedHex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isPrivateIPv4(v4);
+  }
+  // NAT64（64:ff9b::/96 及常见转换）与 IPv4-translated（::ffff:0:/96）
+  const nat64Dot = lower.match(/^64:ff9b::(\d+\.\d+\.\d+\.\d+)$/);
+  if (nat64Dot) return isPrivateIPv4(nat64Dot[1]);
+  const nat64Hex = lower.match(/^64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (nat64Hex) {
+    const hi = parseInt(nat64Hex[1], 16);
+    const lo = parseInt(nat64Hex[2], 16);
+    const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isPrivateIPv4(v4);
+  }
+  if (lower.startsWith('64:ff9b::') || lower.startsWith('::ffff:0:')) return true;
   if (lower === '::1' || lower === '::') return true;
   if (/^f[cd]/.test(lower)) return true;   // fc00::/7 唯一本地地址
   if (/^fe[89ab]/.test(lower)) return true; // fe80::/10 链路本地

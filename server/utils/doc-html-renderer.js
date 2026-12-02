@@ -45,9 +45,9 @@ function getPublicDir() {
 function readLocalFile(url) {
   const clean = String(url || '').split('?')[0].split('#')[0];
   if (!/^\/(uploads|images|assets)\//.test(clean)) return null;
-  const publicDir = getPublicDir();
-  const abs = path.join(publicDir, path.normalize(clean).replace(/^([/\\])+/, ''));
-  if (!abs.startsWith(path.resolve(publicDir))) return null;
+  const publicDir = path.resolve(getPublicDir());
+  const abs = path.resolve(publicDir, path.normalize(clean).replace(/^([/\\])+/, ''));
+  if (!abs.startsWith(publicDir + path.sep)) return null;
   try {
     const stat = fs.statSync(abs);
     if (!stat.isFile() || stat.size > 8 * 1024 * 1024) return null;

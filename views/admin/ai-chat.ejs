@@ -1188,19 +1188,24 @@
     fetch('/admin/ai-chat/quota', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
       .then(function (r) { return r.json(); })
       .then(function (json) {
-        if (!json.success) { wrap.innerHTML = '<p class="text-muted">' + (json.error || '加载失败') + '</p>'; return; }
+        if (!json.success) { wrap.innerHTML = '<p class="text-muted">' + escapeHtml(json.error || '加载失败') + '</p>'; return; }
         var rows = json.data || [];
         if (!rows.length) { wrap.innerHTML = '<p class="text-muted">暂无配额记录（用户首次使用 AI 聊天时自动创建）</p>'; return; }
         var html = '<table class="admin-table" style="max-width:900px;"><thead><tr><th>用户</th><th>角色</th><th>今日已用</th><th>每日限额</th><th>累计已用</th><th>总量限额</th><th>操作</th></tr></thead><tbody>';
         rows.forEach(function (r) {
-          html += '<tr data-quota-user="' + r.user_id + '">' +
-            '<td>' + (r.nickname || r.username || ('#' + r.user_id)) + '</td>' +
-            '<td>' + (r.role || 'user') + '</td>' +
-            '<td>' + r.daily_used + '</td>' +
-            '<td><input type="number" min="0" value="' + r.daily_limit + '" style="width:80px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_limit"></td>' +
-            '<td>' + r.total_used + '</td>' +
-            '<td><input type="number" min="0" value="' + r.total_limit + '" style="width:80px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="total_limit"></td>' +
-            '<td><button type="button" class="btn btn-sm" onclick="updateQuota(' + r.user_id + ')">保存</button></td></tr>';
+          var uid = parseInt(r.user_id, 10) || 0;
+          var dailyUsed = parseInt(r.daily_used, 10) || 0;
+          var dailyLimit = parseInt(r.daily_limit, 10) || 0;
+          var totalUsed = parseInt(r.total_used, 10) || 0;
+          var totalLimit = parseInt(r.total_limit, 10) || 0;
+          html += '<tr data-quota-user="' + uid + '">' +
+            '<td>' + escapeHtml(r.nickname || r.username || ('#' + uid)) + '</td>' +
+            '<td>' + escapeHtml(r.role || 'user') + '</td>' +
+            '<td>' + dailyUsed + '</td>' +
+            '<td><input type="number" min="0" value="' + dailyLimit + '" style="width:80px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_limit"></td>' +
+            '<td>' + totalUsed + '</td>' +
+            '<td><input type="number" min="0" value="' + totalLimit + '" style="width:80px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="total_limit"></td>' +
+            '<td><button type="button" class="btn btn-sm" onclick="updateQuota(' + uid + ')">保存</button></td></tr>';
         });
         html += '</tbody></table>';
         wrap.innerHTML = html;
