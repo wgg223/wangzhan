@@ -2,6 +2,15 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v8.36.3 (2026-12-02)
+
+**修复与增强：AI 独立域名分享链接 404 修复 ｜ AI 创作画布新增图片分享链接与广场分享**
+
+- **修复 AI 独立域名创建分享链接 404**：将 `'/share'` 加入 `server/app.js` 的 `AI_HOST_ALLOWED_PREFIXES` 白名单，修复在 AI 独立域名下调用 `/share/api/create` 被拦截返回 `404 页面不存在` 的问题；同时在 `server/ai-service.js` 放行 `/share` 与 `/share/*` 公开访问并挂载 `shareRoutes`
+- **画布后端分享接口**：`server/routes/ai-canvas.js` 引导配置补齐 `canShare` / `canShareLink` 权限标记，`/api/history` 返回 `shared` 状态；新增 `POST /ai-canvas/api/share-link` 与 `POST /ai-canvas/api/share`（均挂载 `doubleSubmitCookie` 与细粒度权限校验），通过 `resolveCanvasImageRecord` 兼容 `record_id`、`/uploads/ai-images/*` 与 `/uploads/canvas/*`（带路径边界校验）
+- **画布前端全入口分享**：`public/js/ai-canvas-boot.js` 与 `public/js/ai-image-canvas.js` 新增分享链接弹窗（支持复制、新窗口预览与一键分享到图片广场），在生成历史卡片、画布图片节点操作栏、节点「⋯」菜单及查看大图灯箱底部统一补齐分享链接与分享到广场入口，本地 `blob:` / `data:image/` 节点自动先上传再分享
+- **验证**：5 个修改 JS 文件 `node --check` 与 `npm run lint`（0 error）通过；浏览器端到端实测 `/ai-image` 分享链接、`/ai-canvas` 生成历史/上传参考图节点/灯箱分享链接与广场分享，以及 `/share/<token>` 详情页和图片访问均返回 HTTP 200 且无控制台错误
+
 ## v8.36.2 (2026-12-02)
 
 **安全与稳定性修复：XSS/CSRF/SSRF/越权全面收口 ｜ 运行日志防穿越与 OOM ｜ 备份恢复完整性 ｜ AI 配额并发占位**
