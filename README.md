@@ -2,7 +2,7 @@
 
 一个基于 Node.js + Express + EJS 的网站管理系统，集成前台展示、管理后台、AI 能力（生图/聊天/提示词）与客户端 API 接口层，SQLite 单文件数据库，部署简单、开箱即用。
 
-> 当前版本：v8.36.1 ｜ 许可证：[GPL v3](./LICENSE)
+> 当前版本：v8.36.2 ｜ 许可证：[GPL v3](./LICENSE)
 
 ## 功能特性
 
@@ -309,6 +309,18 @@ npm run health              # 健康检查（默认 localhost:3000/health）
 本项目采用 [GPL v3](./LICENSE)。
 
 ## 版本历史
+
+### v8.36.2 (2026-12-02)
+
+**安全与稳定性修复：XSS/CSRF/SSRF/越权全面收口 ｜ 运行日志防穿越与 OOM ｜ 备份恢复完整性 ｜ AI 配额并发占位**
+
+- **存储型 XSS 与字段校验**：后台 AI 配额面板输出转义；个人中心、`image-share`、API v1 与 OAuth 统一执行昵称危险字符校验/清洗、头像 URL 规范化及 `source` 白名单校验
+- **路径穿越与日志防 OOM**：运行日志读取接口补齐文件名正则与 `LOG_DIR + path.sep` 校验、修复 `tail` 传参并限制尾部最多读取 2MB；补齐多处文件操作 `+ path.sep` 边界并修复前台附件下载模块引用路径错误
+- **前后端 CSRF 补齐**：个人中心与权限申请页补齐 `_csrf` / `X-CSRF-Token`；补挂 `account`、`two-factor`、`permission-applications`、`ai-image`、`ai-canvas`、`frontend`、`auth` 写路由 `doubleSubmitCookie` 与时序安全比较
+- **越权、SSRF 与 2FA 加固**：补齐前台文章新建/保存/导入与小说章节权限校验、附件上传会话归属及空 `keep_ids` 修复；扩展 `safe-fetch` IPv6 映射/NAT64 拦截、新增 AI 模型端点云元数据/链路本地校验、收紧 PDF 打印页 CSP 与 `</style` 转义；API v1 2FA 挑战限错 5 次防爆破
+- **备份恢复与防 OOM**：修复手动备份未复制 `database.sqlite` 缺陷；备份前执行 WAL checkpoint、恢复前记录日志并清理 `-wal`/`-shm`、定时备份排除 `.env` 且转义通知邮件；ZIP 下载改为临时文件流式下载；`SqliteSessionStore` 自动跟随数据库重开重置缓存语句
+- **功能、上传与并发配额**：管理员重置密码返回一次性 12 位强临时密码；`file-validator` 取消 SVG 免校验并在头像/动态上传强制魔数校验；修复 API v1 缓存失效键、注册默认权限/落盘及音乐管理日志签名；AI 对话配额增加在途请求并发占位
+- **验证**：30 个修改 JS 文件 `node --check`、3 个 EJS 编译、ESLint（0 error）及 `safe-fetch` / `file-validator` / `session-store` / `provider` / `quota` / `doc-pdf` / 21 个路由模块加载验证全部通过
 
 ### v8.36.1 (2026-12-01)
 

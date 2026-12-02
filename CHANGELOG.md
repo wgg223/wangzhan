@@ -2,6 +2,18 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v8.36.2 (2026-12-02)
+
+**安全与稳定性修复：XSS/CSRF/SSRF/越权全面收口 ｜ 运行日志防穿越与 OOM ｜ 备份恢复完整性 ｜ AI 配额并发占位**
+
+- **存储型 XSS 与字段校验**：后台 AI 配额面板 `loadQuota()` 对用户名/角色/错误信息转义（`escapeHtml`）；个人中心、`image-share`、API v1 注册/改资料接入 `isUnsafeUserText()` 与 30 字符上限；OAuth 登录补齐昵称清洗（`sanitizeOAuthNickname`）、头像 URL 校验（`normalizeAvatarUrl`）与 `source` 白名单（`frontend` / `image-share`）
+- **路径穿越与日志防 OOM**：运行日志接口 `/admin/server-logs/api/runtime` 校验文件名正则与 `LOG_DIR + path.sep` 边界，修复 `tail` 误传文件名参数，单次最多读取文件尾部 2MB；统一为多处文件删除/下载接口补加 `+ path.sep` 边界并修复前台附件下载 `require('../config/app-root')` 路径错误
+- **前后端 CSRF 防护补齐**：前台个人中心与权限申请页补齐 `_csrf` 隐藏域与 `X-CSRF-Token` 请求头；`account`、`two-factor`、`permission-applications`、`ai-image`、`ai-canvas`、`frontend`、`auth` 写路由挂载 `doubleSubmitCookie` 及 `crypto.timingSafeEqual` 比对
+- **越权、SSRF 与 2FA 加固**：补齐前台文章新建/保存/导入与小说章节阅读权限校验、附件上传状态/取消归属校验及空 `keep_ids` SQL 修复；扩展 `safe-fetch` 对十六进制 IPv4-mapped/IPv4-compatible/NAT64 IPv6 探测，新增 AI 端点云元数据/链路本地拦截（`validateProviderEndpoint`），PDF 打印页转义 `</style` 并收紧 `img-src data: blob:;` CSP；API v1 2FA 挑战连续输错 5 次自动销毁并返回 429
+- **备份恢复完整性与防 OOM**：修复后台手动创建备份未复制 `database.sqlite` 的缺陷；备份前执行 WAL checkpoint、恢复前写活动日志并在关库后清理 `-wal`/`-shm` 伴随文件，定时备份移除 `.env` 且转义通知邮件 HTML；ZIP 下载改为临时文件流式传输释放堆内存；`SqliteSessionStore` 在数据库实例切换后自动重置缓存语句
+- **功能、上传与并发配额**：管理员重置密码改为生成 12 位强随机临时密码并一次性返回 `tempPassword`；`file-validator` 移除 `image/svg+xml` 免校验并补充落盘文件魔数校验（头像/社区动态）；修复 API v1 设置缓存键 `settings:all`、`config.json` 判存、注册默认权限/落盘及音乐管理 `logActivity` 签名；AI 聊天配额新增在途并发占位（`acquireQuotaSlot`）
+- **验证**：30 个修改 JS 文件 `node --check` 全部通过；3 个修改 EJS 模板编译通过；ESLint 0 error（1200 个既有 warnings）；`safe-fetch`、`file-validator`、`session-store`、`provider`、`quota`、`doc-pdf` 定向断言及 21 个修改路由加载全部通过
+
 ## v8.36.1 (2026-12-01)
 
 **修复：RBAC/IDOR 越权收口 ｜ 图片访问统一可见性与发布状态校验 ｜ 前端通用基础层优化**
