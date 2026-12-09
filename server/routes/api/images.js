@@ -19,7 +19,7 @@ const multer = require('multer');            // 文件上传中间件
 const path = require('path');
 const fs = require('fs');
 const { queryOne, queryAll, getDb, saveDatabase } = require('../../config/database');
-const { apiAuth } = require('../../middlewares/api-auth');
+const { apiAuth, apiOptionalAuth, apiRequireFrontendPermission, apiRequirePermission } = require('../../middlewares/api-auth');
 const { getUserPermKeys, hasPermKey } = require('../../middlewares/auth');
 const { publicDir } = require('../../config/app-root');
 const { notifyAdmins } = require('../../services/notify');
@@ -161,7 +161,7 @@ function imageWithMeta(row, userId) {
 
 // ============ 分类列表 ============
 // 游客只看 is_guest=1 的分类；登录用户看全部启用分类
-router.get('/image-categories', (req, res) => {
+router.get('/image-categories', apiOptionalAuth, apiRequireFrontendPermission('image-share.access'), (req, res) => {
   const db = getDb();
   const user = req.apiUser;
   let categories;
@@ -174,29 +174,30 @@ router.get('/image-categories', (req, res) => {
 });
 
 // ============ 我的收藏 ============
-router.get('/images/favorites', apiAuth, (req, res) => {
+router.get('/images/favorites', apiAuth, apiRequirePermission('image-share.access'), (req, res) => {
   const db = getDb();
   const page = Math.max(1, parseInt(req.query.page) || 1);
   const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 20));
   const offset = (page - 1) * limit;
 
-  // 关联出用户与分类信息；只返回已发布图片
+  // 关联出用户与分类信息；仅返回已发布且当前用户可见图片
+  const visFilter = buildVisibilityFilter(req.apiUser);
   const rows = queryAll(db, `
     SELECT i.*, u.username, u.nickname, u.avatar AS user_avatar, c.name AS category_name
     FROM image_favorites f
     JOIN images i ON f.image_id = i.id
     LEFT JOIN users u ON i.user_id = u.id
     LEFT JOIN image_categories c ON i.cate_id = c.id
-    WHERE f.user_id = ? AND i.status = 1
+    WHERE f.user_id = ? AND i.status = 1 AND ${visFilter.clause}
     ORDER BY f.created_at DESC LIMIT ? OFFSET ?
-  `, [req.apiUser.id, limit, offset]);
+  `, [req.apiUser.id, ...visFilter.params, limit, offset]);
 
   res.json({ images: rows.map((r) => imageWithMeta(r, req.apiUser.id)) });
 });
 
 // ============ 图片列表 ============
 // 支持 q（标题/描述搜索）、category（分类）、page/limit；可见性按登录态过滤
-router.get('/images', (req, res) => {
+router.get('/images', apiOptionalAuth, apiRequireFrontendPermission('image-share.access'), (req, res) => {
   const db = getDb();
   const user = req.apiUser || null;
   const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -239,7 +240,7 @@ router.get('/images', (req, res) => {
 
 // ============ 图片详情 ============
 // 统一访问校验：发布状态（待审核仅本人/审核者）+ 可见性（公开/本人/指定用户），防止绕过列表直接拿图
-router.get('/images/:id', (req, res) => {
+router.get('/images/:id', apiOptionalAuth, apiRequireFrontendPermission('images.detail.access'), (req, res) => {
   const db = getDb();
   const id = parseInt(req.params.id);
   const user = req.apiUser || null;
@@ -261,7 +262,7 @@ router.get('/images/:id', (req, res) => {
 
 // ============ 收藏/取消收藏 ============
 // 切换式收藏：仅允许对当前用户可见的已发布图片操作
-router.post('/images/:id/favorite', apiAuth, (req, res) => {
+router.post('/images/:id/favorite', apiAuth, apiRequirePermission('images.detail.access'), (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
   const userId = req.apiUser.id;
@@ -281,7 +282,7 @@ router.post('/images/:id/favorite', apiAuth, (req, res) => {
 });
 
 // ============ 点赞 ============
-router.post('/images/:id/like', apiAuth, (req, res) => {
+router.post('/images/:id/like', apiAuth, apiRequirePermission('images.detail.access'), (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
   const userId = req.apiUser.id;
@@ -304,7 +305,7 @@ router.post('/images/:id/like', apiAuth, (req, res) => {
 
 // ============ 评论 ============
 // 列表：只返回已审核评论，最多 100 条；先校验图片发布状态与可见性，防止越权读取受限图片评论
-router.get('/images/:id/comments', (req, res) => {
+router.get('/images/:id/comments', apiOptionalAuth, apiRequireFrontendPermission('images.detail.access'), (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
   const user = req.apiUser || null;
@@ -321,7 +322,7 @@ router.get('/images/:id/comments', (req, res) => {
 });
 
 // 发表评论：有评论管理权限者直接通过，普通用户待审核（与网页端一致）
-router.post('/images/:id/comments', apiAuth, (req, res) => {
+router.post('/images/:id/comments', apiAuth, apiRequirePermission('images.detail.access'), (req, res) => {
   const db = getDb();
   const imageId = parseInt(req.params.id);
   const content = (req.body.content || '').trim();
@@ -372,7 +373,7 @@ router.post('/images/:id/comments', apiAuth, (req, res) => {
 // ============ 上传图片 ============
 // 需登录；标题/分类必填；分类必须存在且启用；
 // 可信用户（image_no_review=1）上传直接发布，否则待审核。
-router.post('/images', apiAuth, imageUpload.array('files', 10), (req, res) => {
+router.post('/images', apiAuth, apiRequirePermission('image-share.upload'), imageUpload.array('files', 10), (req, res) => {
   const db = getDb();
   const title = (req.body.title || '').trim();
   const description = (req.body.description || '').trim();

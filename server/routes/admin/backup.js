@@ -21,7 +21,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const { isAuthenticated, isSuperAdmin } = require('../../middlewares/auth');
+const { isAuthenticated, isSuperAdmin, hasPermission } = require('../../middlewares/auth');
 const { dbUpload } = require('./upload');
 const { closeDatabase, getDbPath, queryOne, getDb, saveDatabase } = require('../../config/database');
 const { formatBytes } = require('../../utils/format');
@@ -68,7 +68,7 @@ if (!fs.existsSync(backupDir)) {
 }
 
 // GET - Backup management page
-router.get('/backup', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/backup', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   const backups = getBackupList();
   res.render('admin/backup', {
     user: req.session.user,
@@ -78,7 +78,7 @@ router.get('/backup', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // GET - List backups
-router.get('/backup/list', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/backup/list', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   try {
     const backups = getBackupList();
     res.json({ success: true, data: backups });
@@ -88,7 +88,7 @@ router.get('/backup/list', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // POST - Create backup
-router.post('/backup/create', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/backup/create', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
   try {
     const { type = 'full', name } = req.body;
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -183,7 +183,7 @@ router.post('/backup/create', isAuthenticated, isSuperAdmin, async (req, res) =>
 });
 
 // POST - Restore backup
-router.post('/backup/restore', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/backup/restore', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
   try {
     const { backupName, components, password } = req.body;
 
@@ -299,7 +299,7 @@ router.post('/backup/restore', isAuthenticated, isSuperAdmin, async (req, res) =
 });
 
 // POST - Upload and restore database from local file
-router.post('/backup/upload-restore', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/backup/upload-restore', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   dbUpload.single('dbfile')(req, res, function (err) {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -376,7 +376,7 @@ router.post('/backup/upload-restore', isAuthenticated, isSuperAdmin, (req, res) 
 });
 
 // DELETE - Delete backup
-router.delete('/backup/:name', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.delete('/backup/:name', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
   try {
     const backupName = req.params.name;
     // 防路径穿越：仅允许安全字符的备份名，且解析后必须位于 backupDir 内
@@ -416,7 +416,7 @@ router.delete('/backup/:name', isAuthenticated, isSuperAdmin, async (req, res) =
 });
 
 // GET - Download backup (creates zip via temp file to avoid V8 heap OOM)
-router.get('/backup/:name/download', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.get('/backup/:name/download', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
   let tmpZipPath = null;
   const cleanupZip = () => {
     if (tmpZipPath) {
@@ -461,7 +461,7 @@ router.get('/backup/:name/download', isAuthenticated, isSuperAdmin, async (req, 
 });
 
 // GET - 系统更新自动备份列表（项目根目录 backup_* 目录）
-router.get('/backup/update-backups', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/backup/update-backups', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   try {
     const updateBackups = [];
     let items = [];
@@ -497,7 +497,7 @@ router.get('/backup/update-backups', isAuthenticated, isSuperAdmin, (req, res) =
 });
 
 // DELETE - 删除系统更新自动备份
-router.delete('/backup/update-backup/:name', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.delete('/backup/update-backup/:name', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
   try {
     const backupName = req.params.name;
     // 防路径穿越：仅允许 backup_<时间戳> 格式

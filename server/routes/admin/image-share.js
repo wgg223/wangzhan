@@ -20,16 +20,27 @@
 const express = require('express');
 const router = express.Router();
 const path = require('path');
-const { isAuthenticated, hasPermission, isAdminRole, canOperateUser, ensureAtLeastOneActiveSuperAdmin } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, hasPermKey, canOperateUser, ensureAtLeastOneActiveSuperAdmin } = require('../../middlewares/auth');
+const { clearUploadDecisionCache } = require('../../middlewares/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { addImageLog } = require('../../utils/image-utils');
 const { getImageConfigs, saveImageShareConfigs } = require('../../utils/settings');
 const fsSafe = require('../../utils/fs-safe');
 
+const requireAnyImageAdminPerm = hasAnyPermission([
+  'image-share.review',
+  'image-share.categories.manage',
+  'image-share.users.manage',
+  'image-share.comments.manage',
+  'image-share.edit.all',
+  'image-share.delete.all',
+  'image-share.manage'
+], 'image-share.review');
+
 // ============ 图片分享管理 ============
 
 // 图片分享 - 管理首页
-router.get('/image-share', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.get('/image-share', isAuthenticated, requireAnyImageAdminPerm, (req, res) => {
   const db = req.db;
   const config = getImageConfigs(db);
 
@@ -64,15 +75,19 @@ router.get('/image-share', isAuthenticated, hasPermission('image-share.manage'),
 });
 
 // 图片分享 - 图片管理
-router.get('/image-share/images', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.get('/image-share/images', isAuthenticated, requireAnyImageAdminPerm, (req, res) => {
   const db = req.db;
   const config = getImageConfigs(db);
   const status = req.query.status;
   const user = req.session.user;
-  const isAdmin = isAdminRole(user);
+  const perms = res.locals.userPermissions || [];
+  const canSeeAll = user.role === 'super_admin' ||
+    hasPermKey(perms, 'image-share.review') ||
+    hasPermKey(perms, 'image-share.edit.all') ||
+    hasPermKey(perms, 'image-share.delete.all');
 
   let images;
-  if (isAdmin) {
+  if (canSeeAll) {
     if (status !== undefined && status !== '') {
       images = queryAll(db, `
         SELECT i.*, u.username, u.nickname, c.name as cate_name
@@ -123,7 +138,7 @@ router.get('/image-share/images', isAuthenticated, hasPermission('image-share.ma
 });
 
 // 图片分享 - 审核图片
-router.post('/image-share/review', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/review', isAuthenticated, hasPermission('image-share.review'), (req, res) => {
   const db = req.db;
   const { id, action } = req.body;
   if (!id || !action) {
@@ -140,12 +155,13 @@ router.post('/image-share/review', isAuthenticated, hasPermission('image-share.m
   }
   addImageLog(db, req.session.user.id, '审核图片 #' + id + '：' + statusText);
   saveDatabase();
+  clearUploadDecisionCache();
 
   res.json({ success: true, message: '已' + statusText });
 });
 
 // 图片分享 - 删除图片
-router.post('/image-share/delete', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/delete', isAuthenticated, hasPermission('image-share.delete.all'), (req, res) => {
   const db = req.db;
   const { id } = req.body;
   if (!id) {
@@ -164,12 +180,13 @@ router.post('/image-share/delete', isAuthenticated, hasPermission('image-share.m
   db.run("DELETE FROM image_shares WHERE source_type = 'image' AND source_id = ?", [parseInt(id)]);
   addImageLog(db, req.session.user.id, '删除图片 #' + id + '：' + image.title);
   saveDatabase();
+  clearUploadDecisionCache();
 
   res.json({ success: true, message: '删除成功' });
 });
 
 // 图片分享 - 分类管理
-router.get('/image-share/categories', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.get('/image-share/categories', isAuthenticated, hasPermission('image-share.categories.manage'), (req, res) => {
   const db = req.db;
   const config = getImageConfigs(db);
   const categories = queryAll(db, 'SELECT * FROM image_categories ORDER BY sort ASC');
@@ -183,7 +200,7 @@ router.get('/image-share/categories', isAuthenticated, hasPermission('image-shar
 });
 
 // 图片分享 - 添加分类
-router.post('/image-share/categories/add', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/categories/add', isAuthenticated, hasPermission('image-share.categories.manage'), (req, res) => {
   const db = req.db;
   const { name, sort, is_guest } = req.body;
   if (!name) {
@@ -199,7 +216,7 @@ router.post('/image-share/categories/add', isAuthenticated, hasPermission('image
 });
 
 // 图片分享 - 编辑分类
-router.post('/image-share/categories/edit', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/categories/edit', isAuthenticated, hasPermission('image-share.categories.manage'), (req, res) => {
   const db = req.db;
   const { id, name, sort, status, is_guest } = req.body;
   if (!id || !name) {
@@ -215,7 +232,7 @@ router.post('/image-share/categories/edit', isAuthenticated, hasPermission('imag
 });
 
 // 图片分享 - 删除分类
-router.post('/image-share/categories/delete', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/categories/delete', isAuthenticated, hasPermission('image-share.categories.manage'), (req, res) => {
   const db = req.db;
   const { id } = req.body;
   if (!id) {
@@ -275,7 +292,7 @@ router.get('/image-share/logs', isAuthenticated, hasPermission('image-share.mana
 });
 
 // 功能1：图片分享 - 免审核用户管理页面
-router.get('/image-share/trusted-users', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.get('/image-share/trusted-users', isAuthenticated, hasPermission('image-share.users.manage'), (req, res) => {
   const db = req.db;
   const users = queryAll(db, "SELECT id, username, email, nickname, image_no_review, status, created_at FROM users WHERE username != 'admin' ORDER BY image_no_review DESC, created_at DESC");
 
@@ -287,7 +304,7 @@ router.get('/image-share/trusted-users', isAuthenticated, hasPermission('image-s
 });
 
 // 功能1：图片分享 - 切换用户免审核状态
-router.post('/image-share/trusted-users/toggle', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/trusted-users/toggle', isAuthenticated, hasPermission('image-share.users.manage'), (req, res) => {
   const db = req.db;
   const { id } = req.body;
   if (!id) {
@@ -308,7 +325,7 @@ router.post('/image-share/trusted-users/toggle', isAuthenticated, hasPermission(
 });
 
 // 功能2：图片分享 - 评论管理页面
-router.get('/image-share/comments', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.get('/image-share/comments', isAuthenticated, hasPermission('image-share.comments.manage'), (req, res) => {
   const db = req.db;
   const status = req.query.status;
   let comments;
@@ -349,7 +366,7 @@ router.get('/image-share/comments', isAuthenticated, hasPermission('image-share.
 });
 
 // 功能2：图片分享 - 审核评论
-router.post('/image-share/comments/review', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/comments/review', isAuthenticated, hasPermission('image-share.comments.manage'), (req, res) => {
   const db = req.db;
   const { id, action } = req.body;
   if (!id || !action) {
@@ -367,7 +384,7 @@ router.post('/image-share/comments/review', isAuthenticated, hasPermission('imag
 });
 
 // 功能2：图片分享 - 删除评论
-router.post('/image-share/comments/delete', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/comments/delete', isAuthenticated, hasPermission('image-share.comments.manage'), (req, res) => {
   const db = req.db;
   const { id } = req.body;
   if (!id) {
@@ -387,7 +404,7 @@ router.post('/image-share/comments/delete', isAuthenticated, hasPermission('imag
 });
 
 // 功能3：图片分享 - 设置图片可见性和可见用户
-router.post('/image-share/set-visibility', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/set-visibility', isAuthenticated, hasPermission('image-share.edit.all'), (req, res) => {
   const db = req.db;
   const { id, visibility, allowed_user_ids } = req.body;
 
@@ -401,8 +418,9 @@ router.post('/image-share/set-visibility', isAuthenticated, hasPermission('image
   }
 
   const user = req.session.user;
-  const isAdmin = isAdminRole(user);
-  if (!isAdmin && image.user_id !== user.id) {
+  const perms = res.locals.userPermissions || [];
+  const canEditAll = user.role === 'super_admin' || hasPermKey(perms, 'image-share.edit.all');
+  if (!canEditAll && image.user_id !== user.id) {
     return res.json({ success: false, message: '无权修改此图片的可见性' });
   }
 
@@ -424,12 +442,13 @@ router.post('/image-share/set-visibility', isAuthenticated, hasPermission('image
     [newVisibility, JSON.stringify(userIds), parseInt(id)]);
   addImageLog(db, req.session.user.id, '设置图片 #' + id + ' 可见性：' + newVisibility + (newVisibility === 'selected' ? '（已选' + userIds.length + '位用户）' : ''));
   saveDatabase();
+  clearUploadDecisionCache();
 
   res.json({ success: true, message: '可见性设置已更新' });
 });
 
 // 功能3：图片分享 - 获取所有非管理员用户列表（用于设置可见用户弹窗）
-router.get('/image-share/visible-users', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.get('/image-share/visible-users', isAuthenticated, hasAnyPermission(['image-share.edit.all', 'image-share.manage'], 'image-share.edit.all'), (req, res) => {
   const db = req.db;
   const search = req.query.search || '';
 
@@ -456,7 +475,7 @@ router.get('/image-share/visible-users', isAuthenticated, hasPermission('image-s
 });
 
 // 图片分享 - 禁用/启用用户
-router.post('/image-share/users/toggle', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/users/toggle', isAuthenticated, hasPermission('image-share.users.manage'), (req, res) => {
   const db = req.db;
   const { id, status } = req.body;
   if (!id) {
@@ -491,7 +510,7 @@ router.post('/image-share/users/toggle', isAuthenticated, hasPermission('image-s
 // ============ 批量操作 ============
 
 // 批量删除图片
-router.post('/image-share/batch-delete', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/batch-delete', isAuthenticated, hasPermission('image-share.delete.all'), (req, res) => {
   const db = req.db;
   const { ids } = req.body;
 
@@ -527,12 +546,13 @@ router.post('/image-share/batch-delete', isAuthenticated, hasPermission('image-s
 
   addImageLog(db, req.session.user.id, `批量删除 ${intIds.length} 张图片`);
   saveDatabase();
+  clearUploadDecisionCache();
 
   res.json({ success: true, message: `成功删除 ${intIds.length} 张图片` });
 });
 
 // 批量审核图片
-router.post('/image-share/batch-review', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/batch-review', isAuthenticated, hasPermission('image-share.review'), (req, res) => {
   const db = req.db;
   const { ids, action } = req.body;
 
@@ -562,12 +582,13 @@ router.post('/image-share/batch-review', isAuthenticated, hasPermission('image-s
 
   addImageLog(db, req.session.user.id, `批量${statusText} ${intIds.length} 张图片`);
   saveDatabase();
+  clearUploadDecisionCache();
 
   res.json({ success: true, message: `已${statusText} ${intIds.length} 张图片` });
 });
 
 // 批量删除分类（同时删除分类下的图片）
-router.post('/image-share/batch-delete-categories', isAuthenticated, hasPermission('image-share.manage'), (req, res) => {
+router.post('/image-share/batch-delete-categories', isAuthenticated, hasPermission('image-share.categories.manage'), (req, res) => {
   const db = req.db;
   const { ids } = req.body;
 

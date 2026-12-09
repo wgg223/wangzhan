@@ -9,13 +9,14 @@
 
 const express = require('express');
 const { queryOne, queryAll, getDb } = require('../../config/database');
+const { apiOptionalAuth, apiRequireFrontendPermission } = require('../../middlewares/api-auth');
 
 const router = express.Router();
 
 // ============ 小说列表 ============
 // 仅返回 status='published' 的小说，按更新时间倒序分页；
 // 每条附带章节数（子查询统计 novel_chapters）。
-router.get('/novels', (req, res) => {
+router.get('/novels', apiOptionalAuth, apiRequireFrontendPermission('novels.access'), (req, res) => {
   const db = getDb();
   // 分页参数防御：page 最小 1，limit 限制在 1~50
   const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -37,7 +38,7 @@ router.get('/novels', (req, res) => {
 
 // ============ 小说详情（含章节列表） ============
 // 只返回已发布小说；章节按 chapter_number 升序（阅读顺序）。
-router.get('/novels/:id', (req, res) => {
+router.get('/novels/:id', apiOptionalAuth, apiRequireFrontendPermission('novels.detail.access'), (req, res) => {
   const db = getDb();
   const id = parseInt(req.params.id);
   const novel = queryOne(db, `
@@ -56,7 +57,7 @@ router.get('/novels/:id', (req, res) => {
 
 // ============ 章节内容 ============
 // 先校验父级小说已发布，再按 (章节id, 小说id) 双重条件查章节，避免跨小说越权读取。
-router.get('/novels/:id/chapters/:chapterId', (req, res) => {
+router.get('/novels/:id/chapters/:chapterId', apiOptionalAuth, apiRequireFrontendPermission('novels.detail.access'), (req, res) => {
   const db = getDb();
   const novelId = parseInt(req.params.id);
   const chapterId = parseInt(req.params.chapterId);

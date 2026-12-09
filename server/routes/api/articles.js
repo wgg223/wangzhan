@@ -12,7 +12,7 @@
 
 const express = require('express');
 const { queryOne, queryAll, getDb, saveDatabase } = require('../../config/database');
-const { apiAuth } = require('../../middlewares/api-auth');
+const { apiAuth, apiOptionalAuth, apiRequireFrontendPermission, apiRequirePermission } = require('../../middlewares/api-auth');
 
 const router = express.Router();
 
@@ -48,7 +48,7 @@ function withIsLiked(rows, userId) {
 // ============ 文章列表 ============
 // 支持 q（标题/内容模糊搜索）、tag（标签筛选）、page/limit 分页；
 // 返回时把 content 置空（列表不需要正文，省流量）。
-router.get('/articles', (req, res) => {
+router.get('/articles', apiOptionalAuth, apiRequireFrontendPermission('articles.access'), (req, res) => {
   const db = getDb();
   const page = Math.max(1, parseInt(req.query.page) || 1);
   const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 10));
@@ -83,7 +83,7 @@ router.get('/articles', (req, res) => {
 });
 
 // ============ 文章详情 ============
-router.get('/articles/:id', (req, res) => {
+router.get('/articles/:id', apiOptionalAuth, apiRequireFrontendPermission('articles.detail.access'), (req, res) => {
   const db = getDb();
   const id = parseInt(req.params.id);
   const row = queryOne(db, `${ARTICLE_SELECT} WHERE a.id = ?`, [id]);
@@ -123,7 +123,7 @@ router.get('/articles/:id', (req, res) => {
 
 // ============ 文章评论 ============
 // 列表：只返回已审核（approved）的一级评论（parent_id=0），最多 50 条
-router.get('/articles/:id/comments', (req, res) => {
+router.get('/articles/:id/comments', apiOptionalAuth, apiRequireFrontendPermission('articles.detail.access'), (req, res) => {
   const db = getDb();
   const articleId = parseInt(req.params.id);
   const comments = queryAll(db,
@@ -137,8 +137,8 @@ router.get('/articles/:id/comments', (req, res) => {
   res.json({ comments: comments || [] });
 });
 
-// 发表评论（需登录；内容 1-1000 字；直接以 approved 状态入库）
-router.post('/articles/:id/comments', apiAuth, (req, res) => {
+// 发表评论（需登录 + articles.detail.access；内容 1-1000 字；直接以 approved 状态入库）
+router.post('/articles/:id/comments', apiAuth, apiRequirePermission('articles.detail.access'), (req, res) => {
   const db = getDb();
   const articleId = parseInt(req.params.id);
   const content = (req.body.content || '').trim();
@@ -158,7 +158,7 @@ router.post('/articles/:id/comments', apiAuth, (req, res) => {
 
 // ============ 文章点赞 ============
 // 切换式点赞：已点赞则取消，未点赞则新增；返回最新状态与点赞数
-router.post('/articles/:id/like', apiAuth, (req, res) => {
+router.post('/articles/:id/like', apiAuth, apiRequirePermission('articles.detail.access'), (req, res) => {
   const db = getDb();
   const articleId = parseInt(req.params.id);
   const userId = req.apiUser.id;

@@ -10,13 +10,22 @@
       <% } %>
     </div>
 
-    <!-- Tab 筛选 -->
+    <!-- Tab 筛选（仅展示当前用户有权查看的模块） -->
+    <% var _af = typeof allowedFilters !== 'undefined' && allowedFilters ? allowedFilters : { article: true, novel: true, image: true, dynamic: true }; %>
     <div class="community-tabs">
       <a href="/community?filter=all" class="tab-item <%= filter === 'all' ? 'active' : '' %>">全部</a>
-      <a href="/community?filter=article" class="tab-item <%= filter === 'article' ? 'active' : '' %>">文章</a>
-      <a href="/community?filter=novel" class="tab-item <%= filter === 'novel' ? 'active' : '' %>">小说</a>
-      <a href="/community?filter=image" class="tab-item <%= filter === 'image' ? 'active' : '' %>">图片</a>
-      <a href="/community?filter=dynamic" class="tab-item <%= filter === 'dynamic' ? 'active' : '' %>">动态</a>
+      <% if (_af.article) { %>
+        <a href="/community?filter=article" class="tab-item <%= filter === 'article' ? 'active' : '' %>">文章</a>
+      <% } %>
+      <% if (_af.novel) { %>
+        <a href="/community?filter=novel" class="tab-item <%= filter === 'novel' ? 'active' : '' %>">小说</a>
+      <% } %>
+      <% if (_af.image) { %>
+        <a href="/community?filter=image" class="tab-item <%= filter === 'image' ? 'active' : '' %>">图片</a>
+      <% } %>
+      <% if (_af.dynamic) { %>
+        <a href="/community?filter=dynamic" class="tab-item <%= filter === 'dynamic' ? 'active' : '' %>">动态</a>
+      <% } %>
     </div>
 
     <!-- 内容列表 -->
@@ -78,7 +87,9 @@
                   <span class="stat-item"><%= item.like_count || 0 %> 赞</span>
                   <span class="stat-item"><%= item.comment_count || 0 %> 评论</span>
                 </div>
-                <a href="/community/post/<%= item.id %>" class="feed-link">查看详情</a>
+                <% if (typeof canViewDynamicDetail === 'undefined' || canViewDynamicDetail) { %>
+                  <a href="/community/post/<%= item.id %>" class="feed-link">查看详情</a>
+                <% } %>
               <% } %>
             </div>
           </div>
@@ -89,6 +100,13 @@
             <a href="/community?page=<%= page + 1 %>&filter=<%= filter %>" class="btn btn-secondary">加载更多</a>
           </div>
         <% } %>
+      <% } else if (typeof deniedFilterPerm !== 'undefined' && deniedFilterPerm) { %>
+        <div class="empty-state">
+          <div class="empty-icon">🔒</div>
+          <h3>无权查看或预览「<%= deniedFilterPerm.label %>」内容</h3>
+          <p>您尚未获得对应的访问权限，无法查看或预览该子功能的动态</p>
+          <a href="/permissions/apply?perm=<%= encodeURIComponent(deniedFilterPerm.permKey) %>" class="btn btn-primary">前往申请权限</a>
+        </div>
       <% } else { %>
         <div class="empty-state">
           <div class="empty-icon">📱</div>

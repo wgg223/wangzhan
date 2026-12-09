@@ -19,7 +19,8 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const fs = require('fs');
-const { isAuthenticated, hasPermission } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, hasPermKey } = require('../../middlewares/auth');
+const { clearUploadDecisionCache } = require('../../middlewares/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { readTextFileContent } = require('../../utils/file-utils');
@@ -44,16 +45,30 @@ function csrfAfterUpload(uploadMiddleware) {
 
 // ============ 小说管理 ============
 
-// 小说列表（左连上传者用户名 + 子查询章节数）
-router.get('/novels', isAuthenticated, hasPermission('novels.manage'), (req, res) => {
+// 小说列表：拥有 novels.edit.all/delete.all（含 novels.manage）看全部，其余仅看自己上传的
+router.get('/novels', isAuthenticated, hasAnyPermission(['novels.view', 'novels.create', 'novels.edit.own', 'novels.edit.all', 'novels.delete.own', 'novels.delete.all', 'novels.chapters.manage', 'novels.manage'], 'novels.view'), (req, res) => {
   const db = req.db;
-  const novels = queryAll(db, `
-    SELECT n.*, u.username as uploader_name,
-    (SELECT COUNT(*) FROM novel_chapters WHERE novel_id = n.id) as chapter_count
-    FROM novels n
-    LEFT JOIN users u ON n.uploaded_by = u.id
-    ORDER BY n.created_at DESC
-  `);
+  const userPermKeys = res.locals.userPermissions || [];
+  const canSeeAll = req.session.user.role === 'super_admin' ||
+    hasPermKey(userPermKeys, 'novels.edit.all') ||
+    hasPermKey(userPermKeys, 'novels.delete.all') ||
+    hasPermKey(userPermKeys, 'novels.chapters.manage');
+  const novels = canSeeAll
+    ? queryAll(db, `
+        SELECT n.*, u.username as uploader_name,
+        (SELECT COUNT(*) FROM novel_chapters WHERE novel_id = n.id) as chapter_count
+        FROM novels n
+        LEFT JOIN users u ON n.uploaded_by = u.id
+        ORDER BY n.created_at DESC
+      `)
+    : queryAll(db, `
+        SELECT n.*, u.username as uploader_name,
+        (SELECT COUNT(*) FROM novel_chapters WHERE novel_id = n.id) as chapter_count
+        FROM novels n
+        LEFT JOIN users u ON n.uploaded_by = u.id
+        WHERE n.uploaded_by = ?
+        ORDER BY n.created_at DESC
+      `, [req.session.user.id]);
 
   res.render('admin/novels', {
     user: req.session.user,
@@ -63,7 +78,7 @@ router.get('/novels', isAuthenticated, hasPermission('novels.manage'), (req, res
 });
 
 // 新建小说页（novel=null 表示新建模式）
-router.get('/novels/new', isAuthenticated, hasPermission('novels.manage'), (req, res) => {
+router.get('/novels/new', isAuthenticated, hasPermission('novels.create'), (req, res) => {
   res.render('admin/novel-editor', {
     user: req.session.user,
     novel: null,
@@ -71,14 +86,22 @@ router.get('/novels/new', isAuthenticated, hasPermission('novels.manage'), (req,
   });
 });
 
-// 编辑小说页（带章节列表）
-router.get('/novels/edit/:id', isAuthenticated, hasPermission('novels.manage'), (req, res) => {
+// 编辑小说页（带章节列表；校验归属或 edit.all）
+router.get('/novels/edit/:id', isAuthenticated, hasAnyPermission(['novels.edit.own', 'novels.chapters.manage', 'novels.manage'], 'novels.edit.own'), (req, res) => {
   const db = req.db;
   const novel = queryOne(db, 'SELECT * FROM novels WHERE id = ?', [req.params.id]);
   const chapters = queryAll(db, 'SELECT * FROM novel_chapters WHERE novel_id = ? ORDER BY chapter_number ASC', [req.params.id]);
 
   if (!novel) {
     return renderError(res, 404, '小说不存在', req);
+  }
+
+  const userPermKeys = res.locals.userPermissions || [];
+  const canEditAny = req.session.user.role === 'super_admin' ||
+    hasPermKey(userPermKeys, 'novels.edit.all') ||
+    hasPermKey(userPermKeys, 'novels.chapters.manage');
+  if (!canEditAny && novel.uploaded_by !== req.session.user.id) {
+    return renderError(res, 403, '权限不足', req, '您只能编辑自己上传的小说');
   }
 
   res.render('admin/novel-editor', {
@@ -89,11 +112,13 @@ router.get('/novels/edit/:id', isAuthenticated, hasPermission('novels.manage'), 
   });
 });
 
-// 保存小说（有 id 则更新，否则新建；封面可选）
-router.post('/novels/save', isAuthenticated, hasPermission('novels.manage'), imageUpload.single('cover_image'), doubleSubmitCookie, (req, res) => {
+// 保存小说（有 id 则校验 novels.edit.own，否则校验 novels.create；封面可选上传）
+router.post('/novels/save', isAuthenticated, hasAnyPermission(['novels.create', 'novels.edit.own', 'novels.edit.all', 'novels.manage'], 'novels.create'), imageUpload.single('cover_image'), doubleSubmitCookie, (req, res) => {
   try {
     const db = req.db;
     const { id, title, author, description, status } = req.body;
+    const userPermKeys = res.locals.userPermissions || [];
+    const isSuper = req.session.user.role === 'super_admin';
 
     if (!title) {
       return res.status(400).json({ error: '小说标题不能为空' });
@@ -105,14 +130,25 @@ router.post('/novels/save', isAuthenticated, hasPermission('novels.manage'), ima
     }
 
     if (id) {
+      if (!isSuper && !hasPermKey(userPermKeys, 'novels.edit.own')) {
+        return res.status(403).json({ error: '您没有编辑小说的权限' });
+      }
+      const existing = queryOne(db, 'SELECT uploaded_by FROM novels WHERE id = ?', [id]);
+      if (existing && !isSuper && !hasPermKey(userPermKeys, 'novels.edit.all') && existing.uploaded_by !== req.session.user.id) {
+        return res.status(403).json({ error: '无权编辑此小说' });
+      }
       db.run('UPDATE novels SET title=?, author=?, description=?, cover_image=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
         [title, author || '', description || '', cover_image, status || 'published', id]);
     } else {
+      if (!isSuper && !hasPermKey(userPermKeys, 'novels.create')) {
+        return res.status(403).json({ error: '您没有创建小说的权限' });
+      }
       db.run('INSERT INTO novels (title, author, description, cover_image, status, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
         [title, author || '', description || '', cover_image, status || 'published', req.session.user.id]);
     }
 
     saveDatabase();
+    clearUploadDecisionCache();
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: id ? 'update' : 'create', target_type: 'novel', target_id: id || null, target_title: title, detail: (id ? '更新' : '创建') + '小说：' + title, ip: req.ip });
     res.redirect('/admin/novels');
   } catch (err) {
@@ -122,7 +158,7 @@ router.post('/novels/save', isAuthenticated, hasPermission('novels.manage'), ima
 });
 
 // 单文件上传章节：读取文本内容入库，章节号自动递增
-router.post('/novels/upload-chapter', isAuthenticated, hasPermission('novels.manage'), csrfAfterUpload(novelUpload.single('chapter_file')), (req, res) => {
+router.post('/novels/upload-chapter', isAuthenticated, hasPermission('novels.chapters.manage'), csrfAfterUpload(novelUpload.single('chapter_file')), (req, res) => {
   const db = req.db;
   const { novel_id, chapter_title } = req.body;
 
@@ -160,7 +196,7 @@ router.post('/novels/upload-chapter', isAuthenticated, hasPermission('novels.man
 });
 
 // 批量上传章节（≤100 个文件；自动从正文提取章节标题）
-router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('novels.manage'), function(req, res, next) {
+router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('novels.chapters.manage'), function(req, res, next) {
   novelUpload.array('chapter_files', 100)(req, res, function(err) {
     if (err) {
       console.error('❌ Multer batch upload error:', err);
@@ -244,7 +280,7 @@ router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('nov
 });
 
 // 删除单个章节（连同上传的文件）
-router.post('/novels/delete-chapter/:id', isAuthenticated, hasPermission('novels.manage'), (req, res) => {
+router.post('/novels/delete-chapter/:id', isAuthenticated, hasPermission('novels.chapters.manage'), (req, res) => {
   const db = req.db;
   const chapter = queryOne(db, 'SELECT * FROM novel_chapters WHERE id = ?', [req.params.id]);
 
@@ -262,7 +298,7 @@ router.post('/novels/delete-chapter/:id', isAuthenticated, hasPermission('novels
 });
 
 // 批量删除章节（逐个校验存在性；失败计数）
-router.post('/novels/batch-delete-chapters', isAuthenticated, hasPermission('novels.manage'), (req, res) => {
+router.post('/novels/batch-delete-chapters', isAuthenticated, hasPermission('novels.chapters.manage'), (req, res) => {
   const db = req.db;
   const { ids, novel_id } = req.body;
 
@@ -307,7 +343,7 @@ router.post('/novels/batch-delete-chapters', isAuthenticated, hasPermission('nov
 });
 
 // 重新上传章节内容（替换文件与正文）
-router.post('/novels/reupload-chapter/:id', isAuthenticated, hasPermission('novels.manage'), csrfAfterUpload(novelUpload.single('chapter_file')), (req, res) => {
+router.post('/novels/reupload-chapter/:id', isAuthenticated, hasPermission('novels.chapters.manage'), csrfAfterUpload(novelUpload.single('chapter_file')), (req, res) => {
   const db = req.db;
   const chapterId = req.params.id;
   const chapter = queryOne(db, 'SELECT * FROM novel_chapters WHERE id = ?', [chapterId]);
@@ -341,10 +377,16 @@ router.post('/novels/reupload-chapter/:id', isAuthenticated, hasPermission('nove
   res.redirect('/admin/novels/edit/' + chapter.novel_id);
 });
 
-// 删除整本小说（先删所有章节文件，再删记录）
-router.post('/novels/delete/:id', isAuthenticated, hasPermission('novels.manage'), (req, res) => {
+// 删除整本小说（需 novels.delete.own 且校验归属，或 novels.delete.all）
+router.post('/novels/delete/:id', isAuthenticated, hasPermission('novels.delete.own'), (req, res) => {
   const db = req.db;
-  const novelInfo = queryOne(db, 'SELECT title FROM novels WHERE id = ?', [req.params.id]);
+  const novelInfo = queryOne(db, 'SELECT title, uploaded_by FROM novels WHERE id = ?', [req.params.id]);
+  if (novelInfo && req.session.user.role !== 'super_admin') {
+    const userPermKeys = res.locals.userPermissions || [];
+    if (!hasPermKey(userPermKeys, 'novels.delete.all') && novelInfo.uploaded_by !== req.session.user.id) {
+      return res.status(403).json({ error: '无权删除此小说' });
+    }
+  }
 
   const chapters = queryAll(db, 'SELECT file_path FROM novel_chapters WHERE novel_id = ?', [req.params.id]);
   chapters.forEach(ch => {

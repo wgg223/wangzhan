@@ -13,7 +13,17 @@ const express = require('express');
 const path = require('path');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
-const { isAuthenticated, canEditArticle, hasPermission, hasFrontendPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
+const {
+  isAuthenticated,
+  canEditArticle,
+  hasPermission,
+  hasFrontendPermission,
+  getUserPermKeys,
+  resolveUserPermKeys,
+  userCanAccess,
+  hasPermKey
+} = require('../middlewares/auth');
+const { clearUploadDecisionCache } = require('../middlewares/upload-protect');
 const { queryCache } = require('../config/cache');
 const { createNotification } = require('./community');
 const { notifyAdmins } = require('../services/notify');
@@ -51,13 +61,16 @@ function cachedQuery(cacheKey, db, sql, params = []) {
   return result;
 }
 
-// 首页根路径 - 直接渲染项目首页
+// 首页根路径 - 未登录游客可直接浏览；已登录用户按文章权限控制文章预览
 router.get('/', (req, res) => {
   const db = req.db;
 
   const settings = getSettings(db);
-  const articles = cachedQuery('home_articles', db,
-    "SELECT * FROM articles WHERE status = 'published' AND (location = 'home' OR location = 'both') ORDER BY created_at DESC LIMIT 10");
+  const canViewArticles = userCanAccess(req, 'articles.access');
+  const articles = canViewArticles
+    ? cachedQuery('home_articles', db,
+      "SELECT * FROM articles WHERE status = 'published' AND (location = 'home' OR location = 'both') ORDER BY created_at DESC LIMIT 10")
+    : [];
   const pages = cachedQuery('nav_pages', db,
     "SELECT * FROM pages WHERE status = 'published' AND parent_id = 0 ORDER BY sort_order ASC");
 
@@ -254,6 +267,9 @@ router.post('/articles/save', isAuthenticated, doubleSubmitCookie, (req, res) =>
   const me = req.session.user;
   const isSuperAdmin = me.role === 'super_admin';
   const userPermKeys = isSuperAdmin ? [] : getUserPermKeys(db, me.id);
+  const canPublish = isSuperAdmin || hasPermKey(userPermKeys, 'articles.publish');
+  const requestedStatus = status || 'published';
+  const finalStatus = (requestedStatus === 'published' && !canPublish) ? 'draft' : requestedStatus;
 
   // 净化富文本，防止存储型 XSS（article-detail 页面原样输出正文）
   const safeContent = sanitize(content);
@@ -271,14 +287,17 @@ router.post('/articles/save', isAuthenticated, doubleSubmitCookie, (req, res) =>
     if (!isSuperAdmin && !hasPermKey(userPermKeys, 'articles.edit.all') && article.author_id !== me.id) {
       return res.status(403).json({ error: '无权编辑此文章' });
     }
+    const updateStatus = (requestedStatus === 'published' && !canPublish && article.status !== 'published')
+      ? 'draft'
+      : finalStatus;
     db.run('UPDATE articles SET title=?, content=?, category=?, location=?, status=?, cover_image=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-      [title, safeContent, category || '', location || 'home', status || 'published', cover_image || '', id]);
+      [title, safeContent, category || '', location || 'home', updateStatus, cover_image || '', id]);
   } else {
     if (!isSuperAdmin && !hasPermKey(userPermKeys, 'articles.create')) {
       return res.status(403).json({ error: '您没有创建文章的权限' });
     }
     db.run('INSERT INTO articles (title, content, category, location, status, cover_image, author_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [title, safeContent, category || '', location || 'home', status || 'published', cover_image || '', me.id]);
+      [title, safeContent, category || '', location || 'home', finalStatus, cover_image || '', me.id]);
     const newArticle = queryOne(db, 'SELECT id FROM articles WHERE title = ? AND author_id = ? ORDER BY id DESC LIMIT 1',
       [title, me.id]);
     if (newArticle) articleId = newArticle.id;
@@ -289,6 +308,7 @@ router.post('/articles/save', isAuthenticated, doubleSubmitCookie, (req, res) =>
   queryCache.deleteByPrefix('articles_list:');
 
   saveDatabase();
+  clearUploadDecisionCache();
 
   // AJAX请求返回JSON（用于附件关联）
   if (req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest') {
@@ -386,8 +406,8 @@ router.get('/articles/:id/edit', isAuthenticated, canEditArticle, (req, res) => 
   });
 });
 
-// 文章列表（登录用户可看到自己的文章在前面）
-router.get('/articles', (req, res) => {
+// 文章列表（未登录游客可直接查询；已登录用户按 articles.access 校验）
+router.get('/articles', hasFrontendPermission('articles.access'), (req, res) => {
   const db = req.db;
 
   const settings = getSettings(db);
@@ -471,8 +491,8 @@ router.get('/articles/:id', hasFrontendPermission('articles.detail.access'), (re
   });
 });
 
-// 提交评论
-router.post('/articles/:id/comment', doubleSubmitCookie, (req, res) => {
+// 提交评论（未登录游客与有权用户均可对已发布文章发表评论）
+router.post('/articles/:id/comment', hasFrontendPermission('articles.detail.access'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const articleId = req.params.id;
   const { content, visitor_name, visitor_email, parent_id } = req.body;
@@ -785,14 +805,14 @@ router.post('/messages/delete/:id', isAuthenticated, doubleSubmitCookie, (req, r
   res.redirect('/messages');
 });
 
-// ============ 搜索功能（所有用户均可使用，包括未注册用户） ============
-router.get('/search', (req, res) => {
+// ============ 搜索功能（未登录游客与拥有文章浏览权的用户可使用） ============
+router.get('/search', hasFrontendPermission('articles.access'), (req, res) => {
   const db = req.db;
   const settings = getSettings(db);
   const keyword = (req.query.q || '').trim();
 
   let articles = [];
-  if (keyword) {
+  if (keyword && userCanAccess(req, 'articles.access')) {
     articles = queryAll(db, `
       SELECT a.*, u.username as author_name
       FROM articles a
@@ -812,7 +832,7 @@ router.get('/search', (req, res) => {
 });
 
 // ============ 文章附件下载 ============
-router.get('/attachments/download/:id', (req, res) => {
+router.get('/attachments/download/:id', hasFrontendPermission('articles.detail.access'), (req, res) => {
   const db = req.db;
   const att = queryOne(db, 'SELECT * FROM article_attachments WHERE id = ?', [req.params.id]);
 
@@ -866,29 +886,26 @@ router.get('/attachments/download/:id', (req, res) => {
 });
 
 // ============ 社区主页 ============
-router.get('/community', (req, res) => {
+router.get('/community', hasFrontendPermission('community.access'), (req, res) => {
   const db = req.db;
   const settings = getSettings(db);
-  const page = parseInt(req.query.page) || 1;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
   const limit = 20;
   const offset = (page - 1) * limit;
   const filter = req.query.filter || 'all';
 
   const user = req.session && req.session.user ? req.session.user : null;
+  const userKeys = resolveUserPermKeys(req);
+  const isSuper = Boolean(user && user.role === 'super_admin');
 
-  // 检查发布动态权限
-  let canPublish = false;
-  if (user) {
-    if (user.role === 'super_admin') {
-      canPublish = true;
-    } else {
-      const keys = getUserPermKeys(db, user.id);
-      canPublish = hasPermKey(keys, 'community.posts.create');
-    }
-  }
-
-  // 构建 UNION ALL 查询
-  let feedItems = [];
+  // 各子模块权限精确判定：没有对应权限的用户无法查看且无法在社区流中预览该子功能内容
+  const canViewArticles = userCanAccess(req, 'articles.access');
+  const canViewNovels = userCanAccess(req, 'novels.access');
+  const canViewImages = userCanAccess(req, 'image-share.access');
+  const canViewDynamics = userCanAccess(req, 'community.access');
+  const canViewDynamicDetail = userCanAccess(req, 'community.detail.access');
+  const canPublish = Boolean(user) && (isSuper || hasPermKey(userKeys, 'community.posts.create'));
+  const canReviewImages = Boolean(user) && (isSuper || hasPermKey(userKeys, 'image-share.review'));
 
   const articleQuery = `
     SELECT 'article' as type, a.id, a.title as content, a.cover_image, a.created_at,
@@ -906,15 +923,24 @@ router.get('/community', (req, res) => {
     JOIN users u ON n.uploaded_by = u.id
     WHERE n.status = 'published'`;
 
+  // 修复图片可见性泄漏：私密/仅指定用户可见图片绝不在社区流中向无关用户展示预览
+  let imageVisClause = '';
+  const imageParams = [];
+  if (!canReviewImages) {
+    if (user) {
+      imageVisClause = " AND (i.visibility IS NULL OR i.visibility = '' OR i.visibility = 'public' OR i.user_id = ? OR (i.visibility = 'selected' AND EXISTS (SELECT 1 FROM json_each(i.allowed_user_ids) WHERE CAST(value AS TEXT) = ?)))";
+      imageParams.push(user.id, String(user.id));
+    } else {
+      imageVisClause = " AND (i.visibility IS NULL OR i.visibility = '' OR i.visibility = 'public')";
+    }
+  }
   const imageQuery = `
     SELECT 'image' as type, i.id, i.title as content, i.url as cover_image, i.created_at,
       NULL as images, 0 as like_count, 0 as comment_count,
       u.id as user_id, u.uid as user_uid, u.username, u.nickname, u.avatar
     FROM images i
     JOIN users u ON i.user_id = u.id
-    WHERE i.status = 1${user ? '' : `
-      AND (i.visibility IS NULL OR i.visibility = '' OR i.visibility = 'public')
-      AND i.cate_id IN (SELECT id FROM image_categories WHERE is_guest = 1 AND status = 1)`}`;
+    WHERE i.status = 1${imageVisClause}`;
 
   const postQuery = `
     SELECT 'dynamic' as type, p.id, substr(p.content, 1, 200) as content, NULL as cover_image, p.created_at,
@@ -924,29 +950,57 @@ router.get('/community', (req, res) => {
     JOIN users u ON p.user_id = u.id
     WHERE p.status = 'published'`;
 
-  let unionSQL = '';
-  let queryParams = [];
+  const branches = [];
+  const queryParams = [];
+  let deniedFilterPerm = null;
 
   if (filter === 'article') {
-    unionSQL = articleQuery;
+    if (canViewArticles) {
+      branches.push(articleQuery);
+    } else {
+      deniedFilterPerm = { permKey: 'articles.access', label: '文章' };
+    }
   } else if (filter === 'novel') {
-    unionSQL = novelQuery;
+    if (canViewNovels) {
+      branches.push(novelQuery);
+    } else {
+      deniedFilterPerm = { permKey: 'novels.access', label: '小说' };
+    }
   } else if (filter === 'image') {
-    unionSQL = imageQuery;
+    if (canViewImages) {
+      branches.push(imageQuery);
+      queryParams.push(...imageParams);
+    } else {
+      deniedFilterPerm = { permKey: 'image-share.access', label: '图片分享' };
+    }
   } else if (filter === 'dynamic') {
-    unionSQL = postQuery;
+    if (canViewDynamics) {
+      branches.push(postQuery);
+    } else {
+      deniedFilterPerm = { permKey: 'community.access', label: '社区动态' };
+    }
   } else {
-    unionSQL = [articleQuery, novelQuery, imageQuery, postQuery].join(' UNION ALL ');
+    if (canViewArticles) branches.push(articleQuery);
+    if (canViewNovels) branches.push(novelQuery);
+    if (canViewImages) {
+      branches.push(imageQuery);
+      queryParams.push(...imageParams);
+    }
+    if (canViewDynamics) branches.push(postQuery);
   }
 
-  try {
-    feedItems = queryAll(db,
-      `SELECT * FROM (${unionSQL}) ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-      [...queryParams, limit, offset]
-    );
-  } catch (err) {
-    console.error('[社区] 查询失败:', err.message);
-    feedItems = [];
+  let feedItems = [];
+  if (branches.length > 0) {
+    const unionSQL = branches.join(' UNION ALL ');
+    try {
+      feedItems = queryAll(db,
+        `SELECT * FROM (${unionSQL}) ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        [...queryParams, limit, offset]
+      );
+    } catch (err) {
+      console.error('[社区] 查询失败:', err.message);
+      feedItems = [];
+    }
   }
 
   res.render('frontend/community', {
@@ -956,7 +1010,15 @@ router.get('/community', (req, res) => {
     page: page,
     hasMore: (feedItems || []).length === limit,
     filter: filter,
-    canPublish: canPublish
+    canPublish: canPublish,
+    canViewDynamicDetail: canViewDynamicDetail,
+    allowedFilters: {
+      article: canViewArticles,
+      novel: canViewNovels,
+      image: canViewImages,
+      dynamic: canViewDynamics
+    },
+    deniedFilterPerm: deniedFilterPerm
   });
 });
 
@@ -976,7 +1038,14 @@ router.get('/community/post/:id', hasFrontendPermission('community.detail.access
       [postId]
     );
 
-    if (!post) {
+    const userKeys = resolveUserPermKeys(req);
+    const canViewNonPublished = Boolean(user && (
+      user.role === 'super_admin' ||
+      (post && post.user_id === user.id) ||
+      hasPermKey(userKeys, 'comments.manage') ||
+      hasPermKey(userKeys, 'community.notifications.manage')
+    ));
+    if (!post || (post.status !== 'published' && !canViewNonPublished)) {
       return res.status(404).render('frontend/error', {
         message: '动态不存在',
         error: '您查看的动态已被删除或不存在',
@@ -1067,10 +1136,15 @@ router.get('/user/:id', (req, res) => {
     'SELECT COUNT(*) as count FROM user_follows WHERE follower_id = ?', [profileUserId]
   ) ? queryOne(db, 'SELECT COUNT(*) as count FROM user_follows WHERE follower_id = ?', [profileUserId]).count : 0;
 
-  const articles = queryAll(db,
-    'SELECT id, title, created_at FROM articles WHERE author_id = ? AND status = ? ORDER BY created_at DESC LIMIT 10',
-    [profileUserId, 'published']
+  const canViewProfileArticles = Boolean(
+    userCanAccess(req, 'articles.access') || (currentUserId && currentUserId === profileUserId)
   );
+  const articles = canViewProfileArticles
+    ? queryAll(db,
+      'SELECT id, title, created_at FROM articles WHERE author_id = ? AND status = ? ORDER BY created_at DESC LIMIT 10',
+      [profileUserId, 'published']
+    )
+    : [];
 
   res.render('frontend/user-profile', {
     user: req.session ? req.session.user : null,
@@ -1079,7 +1153,8 @@ router.get('/user/:id', (req, res) => {
     isFollowing: isFollowing,
     followerCount: followerCount,
     followingCount: followingCount,
-    articles: articles
+    articles: articles,
+    canViewProfileArticles: canViewProfileArticles
   });
 });
 

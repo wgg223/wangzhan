@@ -40,8 +40,8 @@ const { sanitize } = require('../../utils/html-sanitizer');
 
 // ============ 网站设置 ============
 
-// 设置页：读取全部设置 + 当前用户权限点（admin/super_admin 默认全量）
-router.get('/settings', isAuthenticated, isSuperAdmin, (req, res) => {
+// 设置页：读取全部设置 + 当前用户权限点（需 settings.manage）
+router.get('/settings', isAuthenticated, hasPermission('settings.manage'), (req, res) => {
   const db = req.db;
   const settingsObj = getSettings(db);
 
@@ -62,7 +62,7 @@ router.get('/settings', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // 保存全部基础设置（幂等 upsert；SMTP 密码单独加密处理）
-router.post('/settings', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/settings', isAuthenticated, hasPermission('settings.manage'), (req, res) => {
   const db = req.db;
   const { site_name, site_description, icp_number, icp_link, footer_text, logo, user_agreement, privacy_policy, delete_account_agreement, welcome_popup_enabled, welcome_popup_title, welcome_popup_content } = req.body;
 
@@ -127,7 +127,7 @@ router.post('/settings', isAuthenticated, isSuperAdmin, (req, res) => {
 // ============ SMTP 配置测试 ============
 
 // 测试SMTP连接（用表单即时值，不落库）
-router.post('/settings/test-smtp', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/settings/test-smtp', isAuthenticated, hasPermission('settings.manage'), async (req, res) => {
   const { smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass, smtp_tls_insecure } = req.body;
   const host = normalizeSmtpHost(smtp_host);
 
@@ -154,7 +154,7 @@ router.post('/settings/test-smtp', isAuthenticated, isSuperAdmin, async (req, re
 
 // 测试CDN连接：请求 {cdn_base_url}/css/style.css?v={版本} 检查响应头（识别 Cloudflare 与缓存状态）
 // 增强：带上版本参数模拟真实资源请求；测响应耗时；区分资源不可用/超时/DNS失败等错误并给出排查提示
-router.post('/settings/test-cdn', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/settings/test-cdn', isAuthenticated, hasPermission('settings.manage'), async (req, res) => {
   const { cdn_base_url } = req.body;
 
   if (!cdn_base_url) {
@@ -228,7 +228,7 @@ router.post('/settings/test-cdn', isAuthenticated, isSuperAdmin, async (req, res
 // ============ CDN 缓存版本刷新 ============
 
 // 一键刷新CDN缓存版本：将 cdn_version 更新为时间戳，所有静态资源 URL 立即换版本号，强制 CDN/浏览器回源拉新
-router.post('/settings/cdn-refresh-version', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/settings/cdn-refresh-version', isAuthenticated, hasPermission('settings.manage'), (req, res) => {
   const db = req.db;
   // yyyyMMddHHmmss 时间戳版本号（如 20260920153000）
   const newVersion = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -253,7 +253,7 @@ router.post('/settings/cdn-refresh-version', isAuthenticated, isSuperAdmin, (req
 });
 
 // 上传背景图（写入 settings.background_image）
-router.post('/upload-background', isAuthenticated, isSuperAdmin, upload.single('background'), (req, res) => {
+router.post('/upload-background', isAuthenticated, hasPermission('settings.manage'), upload.single('background'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: '没有上传文件' });
   }
@@ -268,7 +268,7 @@ router.post('/upload-background', isAuthenticated, isSuperAdmin, upload.single('
 });
 
 // 上传 Logo（写入 settings.logo）
-router.post('/upload-logo', isAuthenticated, isSuperAdmin, upload.single('logo'), (req, res) => {
+router.post('/upload-logo', isAuthenticated, hasPermission('settings.manage'), upload.single('logo'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: '没有上传文件' });
   }
@@ -299,7 +299,7 @@ function isSensitiveSettingKey(key) {
 }
 
 // 导出配置备份为 JSON（剔除敏感字段，防泄露凭据）
-router.get('/settings/backup', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/settings/backup', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   const db = req.db;
   try {
     const allSettings = queryAll(db, 'SELECT * FROM settings');
@@ -338,7 +338,7 @@ router.get('/settings/backup', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // 备份文件列表（按创建时间倒序）
-router.get('/settings/backup/list', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/settings/backup/list', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   const backupDir = require('../../config/app-root').backupDir;
   try {
     if (!fs.existsSync(backupDir)) {
@@ -363,7 +363,7 @@ router.get('/settings/backup/list', isAuthenticated, isSuperAdmin, (req, res) =>
 });
 
 // 从备份恢复配置（事务内执行；敏感项跳过；恢复后清设置缓存）
-router.post('/settings/backup/restore', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/settings/backup/restore', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   const db = req.db;
   const { filename } = req.body;
 
@@ -431,7 +431,7 @@ router.post('/settings/backup/restore', isAuthenticated, isSuperAdmin, (req, res
 });
 
 // 删除备份文件（同样校验路径）
-router.delete('/settings/backup/:filename', isAuthenticated, isSuperAdmin, (req, res) => {
+router.delete('/settings/backup/:filename', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   const backupDir = path.resolve(require('../../config/app-root').backupDir);
   const filename = req.params.filename;
   const filepath = path.resolve(backupDir, String(filename));
@@ -455,7 +455,7 @@ router.delete('/settings/backup/:filename', isAuthenticated, isSuperAdmin, (req,
 // ============ 第三方登录设置 ============
 
 // OAuth 配置页：client_secret 解密后掩码回显（避免页面源码暴露明文）
-router.get('/settings/oauth', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/settings/oauth', isAuthenticated, hasPermission('settings.manage'), (req, res) => {
   const db = req.db;
   const { initDefaultProviders } = require('../../routes/oauth');
   const { decrypt } = require('../../config/crypto-secure');
@@ -483,7 +483,7 @@ router.get('/settings/oauth', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // 保存 OAuth 配置（支持多 provider 批量提交；掩码值不覆盖原 secret）
-router.post('/settings/oauth', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/settings/oauth', isAuthenticated, hasPermission('settings.manage'), (req, res) => {
   const db = req.db;
   const { encrypt } = require('../../config/crypto-secure');
   const { provider_id, client_id, client_secret, redirect_uri, is_enabled } = req.body;
@@ -533,7 +533,7 @@ router.post('/settings/oauth', isAuthenticated, isSuperAdmin, (req, res) => {
 // ============ 数据库维护 ============
 
 // 数据库优化：VACUUM（回收空间+整理）+ ANALYZE（更新统计信息）
-router.post('/settings/vacuum', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/settings/vacuum', isAuthenticated, hasPermission('data.manage'), (req, res) => {
   const db = req.db;
 
   try {

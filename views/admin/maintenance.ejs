@@ -127,8 +127,59 @@
           </button>
         </div>
       </div>
+
+      <div class="tool-card">
+        <div class="tool-header">
+          <span class="tool-icon">🧹</span>
+          <div>
+            <h3>数据库去重</h3>
+            <p>扫描并安全清理全库重复数据并重建唯一索引</p>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="scrollToDedupAndScan(this)">
+          <span class="btn-text">扫描重复数据</span>
+          <span class="btn-loading" style="display: none;">扫描中...</span>
+        </button>
+      </div>
     </div>
     <div id="toolStatus" class="status-msg" style="display: none; margin-top: 16px;"></div>
+  </div>
+
+  <div class="settings-section" id="dedupSection">
+    <h2>🧹 数据库去重与防重校验</h2>
+    <div class="card">
+      <div class="dedup-toolbar">
+        <div class="dedup-controls">
+          <select id="dedupStrategy" class="form-control" style="width:auto;">
+            <option value="default">保留策略：各表推荐默认（配置取最新/内容保首发）</option>
+            <option value="keep_oldest">统一保留最早记录（keep_oldest）</option>
+            <option value="keep_newest">统一保留最新记录（keep_newest）</option>
+          </select>
+          <label class="checkbox-label">
+            <input type="checkbox" id="dedupAutoBackup" checked> 执行前自动备份数据库（推荐）
+          </label>
+        </div>
+        <div class="dedup-actions">
+          <button type="button" class="btn btn-info btn-sm" id="scanDedupBtn" onclick="scanDedup(this)">
+            <span class="btn-text">🔍 立即扫描</span>
+            <span class="btn-loading" style="display: none;">扫描中...</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="selectDedupGroup('relation')">仅选低风险关联/配置表</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="selectDedupGroup('affected')">全选有重复表</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="selectDedupGroup('none')">清空选择</button>
+          <button type="button" class="btn btn-danger btn-sm" id="execDedupBtn" onclick="executeDedup(this)">
+            <span class="btn-text">🧹 执行去重</span>
+            <span class="btn-loading" style="display: none;">执行中...</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="dedupSummary" class="dedup-summary" style="display:none;"></div>
+      <div id="dedupStatus" class="status-msg" style="display:none;margin-top:12px;"></div>
+      <div id="dedupTableContainer" style="margin-top:16px;overflow-x:auto;">
+        <p class="text-muted">点击「立即扫描」检查全库 20 张重点表的重复数据情况，支持安全迁移外键关联并重建唯一索引。</p>
+      </div>
+    </div>
   </div>
 
   <div class="settings-section">
@@ -776,4 +827,166 @@ function formatUptime(seconds) {
 // 初始化
 loadScheduledBackup();
 loadSystemInfo();
+
+// ===== 数据库去重前端交互 =====
+function escDedupHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+async function scrollToDedupAndScan(btn) {
+  const sec = document.getElementById('dedupSection');
+  if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  await scanDedup(btn || document.getElementById('scanDedupBtn'));
+}
+
+async function scanDedup(btn) {
+  const statusEl = document.getElementById('dedupStatus');
+  const summaryEl = document.getElementById('dedupSummary');
+  const container = document.getElementById('dedupTableContainer');
+  const strategy = document.getElementById('dedupStrategy').value;
+
+  if (btn) setBtnLoading(btn, true);
+  container.innerHTML = '<div class="info-loading">正在扫描数据表，请稍候...</div>';
+
+  try {
+    const res = await fetch('/admin/maintenance/dedup/scan?strategy=' + encodeURIComponent(strategy), {
+      headers: { 'CSRF-Token': getCsrfToken(), 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    const payload = await res.json();
+    if (!payload.success) {
+      showStatus(statusEl, 'error', payload.error || '扫描失败');
+      return;
+    }
+
+    const report = payload.data;
+    summaryEl.style.display = 'flex';
+    summaryEl.innerHTML =
+      '<span>已检查 <strong>' + report.totalTables + '</strong> 张表</span>' +
+      '<span>存在重复的表：<strong>' + report.affectedTables + '</strong> 张</span>' +
+      '<span>重复分组：<strong>' + report.totalDuplicateGroups + '</strong> 组</span>' +
+      '<span style="color:#dc2626;">可安全清理冗余：<strong>' + report.totalRemovableRows + '</strong> 条</span>';
+
+    let rowsHtml = '<table class="admin-table"><thead><tr>' +
+      '<th>选择</th><th>数据表</th><th>风险分类</th><th>去重依据</th><th>总行数</th><th>重复组数</th><th>可清理数</th><th>样本预览</th>' +
+      '</tr></thead><tbody>';
+
+    report.results.forEach(function(item) {
+      const checked = (item.removableRows > 0 && item.group === 'relation') ? 'checked' : '';
+      const groupBadge = item.group === 'relation'
+        ? '<span class="badge" style="background:#dcfce7;color:#166534;">低风险关联/配置</span>'
+        : '<span class="badge" style="background:#fef3c7;color:#92400e;">业务内容(迁移外键)</span>';
+      const sampleHtml = item.samples && item.samples.length > 0
+        ? item.samples.map(function(sp) {
+            return '<div style="font-size:12px;color:#475569;">保留#' + sp.keepId + '，删[' + sp.removeIds.join(',') + '] (' + escDedupHtml(sp.keySummary) + ')</div>';
+          }).join('')
+        : '<span class="text-muted">无重复</span>';
+
+      rowsHtml += '<tr>' +
+        '<td><input type="checkbox" class="dedup-table-cb" value="' + escDedupHtml(item.id) + '" data-group="' + escDedupHtml(item.group) + '" data-dup="' + item.removableRows + '" ' + checked + (item.removableRows === 0 ? ' disabled' : '') + '></td>' +
+        '<td><strong>' + escDedupHtml(item.label) + '</strong><div style="font-size:12px;color:#64748b;">' + escDedupHtml(item.table) + '</div></td>' +
+        '<td>' + groupBadge + '</td>' +
+        '<td style="font-size:12px;max-width:220px;"><code>' + escDedupHtml(item.uniqueDesc) + '</code><div style="color:#64748b;">' + escDedupHtml(item.description) + '</div></td>' +
+        '<td>' + item.totalRows + '</td>' +
+        '<td>' + item.duplicateGroups + '</td>' +
+        '<td><strong style="color:' + (item.removableRows > 0 ? '#dc2626' : '#16a34a') + ';">' + item.removableRows + '</strong></td>' +
+        '<td style="max-width:260px;">' + sampleHtml + '</td>' +
+        '</tr>';
+    });
+
+    rowsHtml += '</tbody></table>';
+    container.innerHTML = rowsHtml;
+    if (report.totalRemovableRows === 0) {
+      showStatus(statusEl, 'success', '全库检查完成，未发现任何重复数据！');
+    } else {
+      statusEl.style.display = 'none';
+    }
+  } catch (err) {
+    showStatus(statusEl, 'error', '扫描请求失败: ' + err.message);
+  } finally {
+    if (btn) setBtnLoading(btn, false);
+  }
+}
+
+function selectDedupGroup(mode) {
+  document.querySelectorAll('.dedup-table-cb').forEach(function(cb) {
+    if (cb.disabled) { cb.checked = false; return; }
+    if (mode === 'none') cb.checked = false;
+    else if (mode === 'affected') cb.checked = Number(cb.getAttribute('data-dup') || 0) > 0;
+    else if (mode === 'relation') cb.checked = cb.getAttribute('data-group') === 'relation' && Number(cb.getAttribute('data-dup') || 0) > 0;
+  });
+}
+
+async function executeDedup(btn) {
+  const statusEl = document.getElementById('dedupStatus');
+  const selected = [];
+  document.querySelectorAll('.dedup-table-cb:checked').forEach(function(cb) {
+    selected.push(cb.value);
+  });
+  if (selected.length === 0) {
+    showStatus(statusEl, 'error', '请先扫描并勾选至少一张存在重复数据的表');
+    return;
+  }
+
+  const strategy = document.getElementById('dedupStrategy').value;
+  const autoBackup = document.getElementById('dedupAutoBackup').checked;
+  if (!confirm('确定要对选中的 ' + selected.length + ' 张表执行数据库去重吗？\n' +
+    (autoBackup ? '系统将在执行前自动创建数据库备份。' : '注意：当前未勾选自动备份！'))) {
+    return;
+  }
+
+  setBtnLoading(btn, true);
+  showStatus(statusEl, 'info', autoBackup ? '正在创建自动备份并执行事务去重...' : '正在执行事务去重...');
+
+  try {
+    const res = await fetch('/admin/maintenance/dedup/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CSRF-Token': getCsrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
+      body: JSON.stringify({ tables: selected, strategy, autoBackup, dryRun: false })
+    });
+    const payload = await res.json();
+    if (!payload.success) {
+      showStatus(statusEl, 'error', payload.error || '去重失败');
+      return;
+    }
+
+    const msg = payload.message + (payload.backupName ? '（备份：' + escDedupHtml(payload.backupName) + '，可点击上方「优化数据库」压缩体积）' : '');
+    showStatus(statusEl, 'success', msg);
+    await scanDedup(document.getElementById('scanDedupBtn'));
+    loadSystemInfo();
+  } catch (err) {
+    showStatus(statusEl, 'error', '执行去重失败: ' + err.message);
+  } finally {
+    setBtnLoading(btn, false);
+  }
+}
 </script>
+
+<style>
+.dedup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color, #e2e8f0);
+}
+.dedup-controls, .dedup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dedup-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-radius: 8px;
+  font-size: 14px;
+}
+</style>

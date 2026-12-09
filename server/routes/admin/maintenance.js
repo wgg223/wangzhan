@@ -26,6 +26,8 @@ const { sendMail } = require('../../config/mailer');
 const { formatBytes } = require('../../utils/format');
 const { getDirSize, copyDir } = require('../../utils/fs-helpers');
 const { broadcastToAllUsers } = require('../../services/notify');
+const { scanDuplicates, executeDeduplication, getDedupRulesMeta } = require('../../services/db-dedup');
+const { clearUploadDecisionCache } = require('../../middlewares/upload-protect');
 
 const projectRoot = require('../../config/app-root').projectRoot;
 const backupDir = path.join(projectRoot, 'backups');
@@ -256,7 +258,8 @@ router.get('/maintenance', isAuthenticated, isSuperAdmin, (req, res) => {
   res.render('admin/maintenance', {
     user: req.session.user,
     userPermissions: res.locals.userPermissions || [],
-    settings
+    settings,
+    dedupRules: getDedupRulesMeta()
   });
 });
 
@@ -636,6 +639,95 @@ router.post('/maintenance/optimize-db', isAuthenticated, isSuperAdmin, (req, res
   } catch (err) {
     console.error('[maintenance] Optimize DB error:', err);
     res.status(500).json({ success: false, error: '优化数据库失败: ' + err.message });
+  }
+});
+
+// GET - 扫描数据库重复记录（只读）
+router.get('/maintenance/dedup/scan', isAuthenticated, isSuperAdmin, (req, res) => {
+  try {
+    const db = req.db;
+    const rawTables = typeof req.query.tables === 'string' && req.query.tables.trim()
+      ? req.query.tables.split(',').map(s => s.trim()).filter(Boolean)
+      : null;
+    const strategy = ['default', 'keep_oldest', 'keep_newest'].includes(req.query.strategy)
+      ? req.query.strategy
+      : 'default';
+
+    const report = scanDuplicates(db, { tables: rawTables, strategy });
+    res.json({ success: true, data: report });
+  } catch (err) {
+    console.error('[maintenance] Dedup scan error:', err);
+    res.status(500).json({ success: false, error: '扫描重复数据失败: ' + err.message });
+  }
+});
+
+// POST - 执行数据库去重（默认先自动备份，单事务安全迁移外键并删除冗余记录）
+router.post('/maintenance/dedup/execute', isAuthenticated, isSuperAdmin, async (req, res) => {
+  try {
+    const db = req.db;
+    const body = req.body || {};
+    const tables = Array.isArray(body.tables) && body.tables.length > 0
+      ? body.tables.map(t => String(t).trim()).filter(Boolean)
+      : null;
+    const strategy = ['default', 'keep_oldest', 'keep_newest'].includes(body.strategy)
+      ? body.strategy
+      : 'default';
+    const dryRun = Boolean(body.dryRun);
+    const autoBackup = body.autoBackup !== false;
+
+    let backupName = '';
+    if (!dryRun && autoBackup) {
+      const backupRes = await performScheduledBackup(db, 'database', '');
+      if (!backupRes.success) {
+        return res.status(500).json({
+          success: false,
+          error: '去重前自动备份数据库失败，已安全中止操作: ' + (backupRes.error || '未知错误')
+        });
+      }
+      backupName = backupRes.backupName;
+    }
+
+    const result = executeDeduplication(db, { tables, strategy, dryRun });
+
+    if (!dryRun) {
+      settingsCache.flush();
+      queryCache.flush();
+      pageCache.flush();
+      clearUploadDecisionCache();
+
+      try {
+        const touched = result.tableReports
+          .filter(r => r.deletedRows > 0)
+          .map(r => `${r.table}(-${r.deletedRows})`)
+          .join(', ');
+        logActivity(db, {
+          user_id: req.session.user.id,
+          username: req.session.user.username,
+          action: 'dedup_db',
+          target_type: 'system',
+          target_title: '数据库去重',
+          detail: `清理重复组 ${result.totalGroupsMerged} 组，删除冗余 ${result.totalDeletedRows} 条，迁移关联 ${result.totalReboundRows} 条` +
+            (touched ? ` [${touched}]` : '') +
+            (backupName ? `，自动备份：${backupName}` : ''),
+          ip: req.ip
+        });
+      } catch (logErr) {
+        console.error('[maintenance] dedup logActivity error:', logErr.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      backupName,
+      data: result,
+      message: dryRun
+        ? `演练完成：可合并 ${result.totalGroupsMerged} 组，预计清理 ${result.totalDeletedRows} 条重复记录`
+        : `去重完成：合并 ${result.totalGroupsMerged} 组，清理 ${result.totalDeletedRows} 条重复记录` +
+          (result.totalReboundRows > 0 ? `，安全迁移关联 ${result.totalReboundRows} 条` : '')
+    });
+  } catch (err) {
+    console.error('[maintenance] Dedup execute error:', err);
+    res.status(500).json({ success: false, error: '执行数据库去重失败: ' + err.message });
   }
 });
 

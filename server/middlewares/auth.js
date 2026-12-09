@@ -98,13 +98,26 @@ function isAdmin(req, res, next) {
   res.redirect('/');
 }
 
+// 未登录游客可直接访问的公开前端权限（主页与文章直查）
+const GUEST_PUBLIC_PERMS = new Set([
+  'homepage.access',
+  'articles.access',
+  'articles.detail.access'
+]);
+
+// 模块前缀别名映射：使跨前缀管理权限（如 image-share.manage）自动覆盖对应子权限（如 images.detail.access）
+const MODULE_ALIAS_MAP = {
+  images: 'image-share'
+};
+
 /**
- * 权限匹配核心（v2）——供中间件与业务函数统一复用。
+ * 权限匹配核心（v3）——供中间件与业务函数统一复用。
  * 用户拥有的权限集合 userPermKeys 与请求权限 permKey 的匹配规则：
  *  1. 精确匹配：userPermKey === permKey
- *  2. 通配符匹配：userPermKey === 模块前缀 + '.*'（如 articles.* 覆盖 articles.xxx）
- *  3. 模块全权匹配：userPermKey 以 .manage 结尾，且其前缀段与 permKey 前缀段相同
+ *  2. 通配符匹配：userPermKey === 模块前缀 + '.*'（含别名模块，如 image-share.* 覆盖 images.detail.access）
+ *  3. 模块全权匹配：userPermKey 以 .manage 结尾，且其前缀段与 permKey 前缀段（或别名模块）相同
  *     （如 articles.manage 覆盖 articles.view/create/edit.own 等模块内全部子权限；
+ *       image-share.manage 覆盖 images.detail.access；
  *       novels.chapters.manage 覆盖 novels.chapters.create 等章节级子权限）
  *  4. 层级匹配：userPermKey 以 .all 结尾，覆盖同一前缀下的子权限
  *     （如 articles.edit.all 覆盖 articles.edit.own）
@@ -115,12 +128,20 @@ function isAdmin(req, res, next) {
 function hasPermKey(userPermKeys, permKey) {
   if (!Array.isArray(userPermKeys) || typeof permKey !== 'string') return false;
   if (userPermKeys.indexOf(permKey) !== -1) return true;
-  const modulePrefix = permKey.split('.')[0];
+  const rawModulePrefix = permKey.split('.')[0];
+  const aliasPrefix = MODULE_ALIAS_MAP[rawModulePrefix] || null;
   for (const up of userPermKeys) {
     if (typeof up !== 'string') continue;
-    if (up === modulePrefix + '.*') return true;              // 通配符
-    const manageMatch = up.match(/^(.*)\.manage$/);           // 模块全权
-    if (manageMatch && permKey.startsWith(manageMatch[1] + '.')) return true;
+    if (up === rawModulePrefix + '.*' || (aliasPrefix && up === aliasPrefix + '.*')) {
+      return true; // 通配符
+    }
+    const manageMatch = up.match(/^(.*)\.manage$/); // 模块全权
+    if (manageMatch) {
+      const mod = manageMatch[1];
+      if (permKey.startsWith(mod + '.') || (aliasPrefix && mod === aliasPrefix)) {
+        return true;
+      }
+    }
     if (up.endsWith('.all') && permKey.startsWith(up.slice(0, -4))) return true; // .all 层级
   }
   return false;
@@ -134,6 +155,65 @@ function getUserPermKeys(db, userId) {
   return (rows || []).map(r => r.perm_key);
 }
 
+/**
+ * 解析并请求级缓存当前用户的有效权限键数组。
+ * super_admin 返回全量权限键；已登录普通用户/管理员查 user_permissions 并缓存于 req._userPermKeys；
+ * 游客返回空数组。
+ * @param {object} req Express 请求对象
+ * @returns {string[]}
+ */
+function resolveUserPermKeys(req) {
+  if (!req || !req.session || !req.session.user) return [];
+  const user = req.session.user;
+  if (Array.isArray(req._userPermKeys) && req._userPermCacheUserId === user.id) {
+    return req._userPermKeys;
+  }
+  const db = req.db || getDb();
+  if (!db) return [];
+  let keys;
+  if (user.role === 'super_admin') {
+    const allPerms = queryAll(db, 'SELECT perm_key FROM permissions');
+    keys = (allPerms || []).map(p => p.perm_key);
+  } else {
+    keys = getUserPermKeys(db, user.id);
+  }
+  req._userPermKeys = keys;
+  req._userPermCacheUserId = user.id;
+  return keys;
+}
+
+/**
+ * 判断当前请求（含游客公开集 / super_admin / 已授予权限）是否可访问某前台权限。
+ * @param {object} req Express 请求对象
+ * @param {string} permKey 权限键
+ * @returns {boolean}
+ */
+function userCanAccess(req, permKey) {
+  if (!req || !req.session || !req.session.user) {
+    return GUEST_PUBLIC_PERMS.has(permKey);
+  }
+  if (req.session.user.role === 'super_admin') return true;
+  return hasPermKey(resolveUserPermKeys(req), permKey);
+}
+
+function isJsonRequest(req) {
+  const accept = String((req && req.headers && req.headers.accept) || '');
+  const orig = String((req && req.originalUrl) || '');
+  return Boolean(req && (req.xhr || accept.includes('json') || orig.startsWith('/api/') || orig.includes('/api/')));
+}
+
+function renderNoPermission(req, res, permKey, db) {
+  const permInfo = db ? queryOne(db, 'SELECT perm_name, description FROM permissions WHERE perm_key = ?', [permKey]) : null;
+  return res.status(403).render('frontend/no-permission', {
+    user: (req.session && req.session.user) || null,
+    permKey: permKey,
+    permName: permInfo ? permInfo.perm_name : permKey,
+    permDesc: permInfo ? permInfo.description : '',
+    returnPath: req.originalUrl || '',
+    settings: res.locals.settings || {}
+  });
+}
+
 // 检查用户是否拥有特定权限（基于 permissions 表）
 // super_admin 拥有所有权限；admin 和普通用户只拥有被授予的权限
 // 匹配规则见 hasPermKey（精确 / 通配 / 模块全权 manage 包含 / .all 层级）
@@ -141,7 +221,10 @@ function getUserPermKeys(db, userId) {
 function hasPermission(permKey) {
   return (req, res, next) => {
     if (!req.session || !req.session.user) {
-      return res.redirect('/auth/frontend/login');
+      if (isJsonRequest(req)) {
+        return res.status(401).json({ error: '请先登录', required_permission: permKey });
+      }
+      return redirectToLogin(req, res);
     }
 
     const db = getDb();
@@ -149,38 +232,61 @@ function hasPermission(permKey) {
       return res.status(500).send('数据库未初始化');
     }
 
-    // super_admin 拥有所有权限
-    if (req.session.user.role === 'super_admin') {
-      const allPerms = queryAll(db, 'SELECT perm_key FROM permissions');
-      res.locals.userPermissions = allPerms.map(p => p.perm_key);
-      return next();
-    }
-
-    // 获取用户所有有效权限（自动过滤已过期）
-    const userPermKeys = getUserPermKeys(db, req.session.user.id);
+    const userPermKeys = resolveUserPermKeys(req);
     res.locals.userPermissions = userPermKeys;
 
-    // 统一匹配（精确 + 通配 + manage 全权 + .all 层级）
-    if (hasPermKey(userPermKeys, permKey)) {
+    if (req.session.user.role === 'super_admin' || hasPermKey(userPermKeys, permKey)) {
       return next();
     }
 
-    // 对于AJAX/JSON请求返回JSON错误
-    if (req.xhr || req.headers.accept?.includes('json')) {
-      return res.status(403).json({ error: '非法操作：您没有执行此操作的权限' });
+    if (isJsonRequest(req)) {
+      return res.status(403).json({
+        error: '权限不足：您没有执行此操作的权限',
+        required_permission: permKey
+      });
     }
 
-    // 获取权限信息
-    const permInfo = queryOne(db, 'SELECT perm_name, description FROM permissions WHERE perm_key = ?', [permKey]);
+    return renderNoPermission(req, res, permKey, db);
+  };
+}
 
-    // 无权限时显示友好的提示页面
-    res.status(403).render('frontend/no-permission', {
-      user: req.session.user,
-      permKey: permKey,
-      permName: permInfo ? permInfo.perm_name : permKey,
-      permDesc: permInfo ? permInfo.description : '',
-      settings: res.locals.settings || {}
-    });
+/**
+ * 任一权限满足即放行（适用于多个细粒度权限共享同一入口页，如列表或管理主页）。
+ * @param {string[]} permKeys 允许的权限键列表
+ * @param {string} [displayPermKey] 无权限时提示的主权限键（默认取 permKeys[0]）
+ * @returns {Function} Express 中间件
+ */
+function hasAnyPermission(permKeys, displayPermKey) {
+  const list = Array.isArray(permKeys) ? permKeys : [permKeys];
+  const fallbackKey = displayPermKey || list[0] || '';
+  return (req, res, next) => {
+    if (!req.session || !req.session.user) {
+      if (isJsonRequest(req)) {
+        return res.status(401).json({ error: '请先登录', required_permission: fallbackKey });
+      }
+      return redirectToLogin(req, res);
+    }
+
+    const db = getDb();
+    if (!db) {
+      return res.status(500).send('数据库未初始化');
+    }
+
+    const userPermKeys = resolveUserPermKeys(req);
+    res.locals.userPermissions = userPermKeys;
+
+    if (req.session.user.role === 'super_admin' || list.some(pk => hasPermKey(userPermKeys, pk))) {
+      return next();
+    }
+
+    if (isJsonRequest(req)) {
+      return res.status(403).json({
+        error: '权限不足：您没有执行此操作的权限',
+        required_permission: fallbackKey
+      });
+    }
+
+    return renderNoPermission(req, res, fallbackKey, db);
   };
 }
 
@@ -310,14 +416,20 @@ function getUserPermissions(userId) {
 }
 
 // 检查用户是否拥有前端页面访问权限
+// 未登录用户可直接访问主页与文章（GUEST_PUBLIC_PERMS）；其余页面需登录并持权限
 // super_admin 拥有所有前端权限；admin 与普通用户一样需要被授予对应权限
-// 匹配规则与有效期处理同 hasPermission
 function hasFrontendPermission(permKey) {
   return (req, res, next) => {
     if (!req.session || !req.session.user) {
-      // 未登录用户可以访问主页，其他页面需要登录
-      if (permKey === 'homepage.access') {
+      if (GUEST_PUBLIC_PERMS.has(permKey)) {
+        res.locals.userPermissions = [];
         return next();
+      }
+      if (isJsonRequest(req)) {
+        return res.status(401).json({
+          error: '请先登录后再访问此功能',
+          required_permission: permKey
+        });
       }
       return redirectToLogin(req, res);
     }
@@ -327,38 +439,21 @@ function hasFrontendPermission(permKey) {
       return res.status(500).send('数据库未初始化');
     }
 
-    // super_admin 拥有所有权限
-    if (req.session.user.role === 'super_admin') {
-      const allPerms = queryAll(db, 'SELECT perm_key FROM permissions');
-      res.locals.userPermissions = allPerms.map(p => p.perm_key);
-      return next();
-    }
-
-    // 普通用户（含 admin）：检查 user_permissions 表（自动过滤过期）
-    const userPermKeys = getUserPermKeys(db, req.session.user.id);
+    const userPermKeys = resolveUserPermKeys(req);
     res.locals.userPermissions = userPermKeys;
 
-    // 统一匹配（精确 + 通配 + manage 全权 + .all 层级）
-    if (hasPermKey(userPermKeys, permKey)) {
+    if (req.session.user.role === 'super_admin' || hasPermKey(userPermKeys, permKey)) {
       return next();
     }
 
-    // 对于AJAX/JSON请求返回JSON错误
-    if (req.xhr || req.headers.accept?.includes('json')) {
-      return res.status(403).json({ error: '您没有访问此功能的权限，请先申请权限' });
+    if (isJsonRequest(req)) {
+      return res.status(403).json({
+        error: '您没有访问此功能的权限，请先申请权限',
+        required_permission: permKey
+      });
     }
 
-    // 获取权限信息
-    const permInfo = queryOne(db, 'SELECT perm_name, description FROM permissions WHERE perm_key = ?', [permKey]);
-
-    // 无权限时显示友好的提示页面
-    res.status(403).render('frontend/no-permission', {
-      user: req.session.user,
-      permKey: permKey,
-      permName: permInfo ? permInfo.perm_name : permKey,
-      permDesc: permInfo ? permInfo.description : '',
-      settings: res.locals.settings || {}
-    });
+    return renderNoPermission(req, res, permKey, db);
   };
 }
 
@@ -396,8 +491,9 @@ function validatePassword(password) {
 }
 
 module.exports = {
-  isAuthenticated, isSuperAdmin, isAdmin, hasPermission, canAccessAdmin,
-  getUserPermissions, getUserPermKeys, canEditArticle, ROLE_HIERARCHY, ROLE_WHITELIST,
+  isAuthenticated, isSuperAdmin, isAdmin, hasPermission, hasAnyPermission, canAccessAdmin,
+  getUserPermissions, getUserPermKeys, resolveUserPermKeys, userCanAccess, GUEST_PUBLIC_PERMS,
+  canEditArticle, ROLE_HIERARCHY, ROLE_WHITELIST,
   canOperateUser, ensureAtLeastOneActiveSuperAdmin,
   isAdminRole, canManageArticle, canManageMedia, hasFrontendPermission,
   hasPermKey, validatePassword

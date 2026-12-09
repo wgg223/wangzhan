@@ -67,19 +67,15 @@
 </head>
 <body>
 <%
-  // 辅助函数：检查用户是否拥有某个权限（精确匹配 + 通配符 xxx.* + 层级 xxx.edit.all 覆盖 xxx.edit.own）
-  function hasPerm(permissions, permKey) {
-    if (!permissions || !Array.isArray(permissions)) return false;
-    if (permissions.indexOf(permKey) !== -1) return true;
-    var wildcard = permKey.split('.')[0] + '.*';
-    if (permissions.indexOf(wildcard) !== -1) return true;
-    return permissions.some(function(key) {
-      var kp = key.split('.');
-      var pp = permKey.split('.');
-      // 层级匹配：articles.edit.all 覆盖 articles.edit.own
-      if (kp.length === 3 && kp[2] === 'all' && kp[0] === pp[0] && kp[1] === pp[1]) return true;
-      return false;
-    });
+  // 辅助函数：直接复用全局注入的 hasPermKey（支持精确 / 通配 / .manage / .all / 模块别名）
+  var hasPerm = typeof hasPermKey === 'function'
+    ? hasPermKey
+    : function (permissions, permKey) {
+        if (!permissions || !Array.isArray(permissions)) return false;
+        return permissions.indexOf(permKey) !== -1;
+      };
+  function hasAnyPerm(permissions, permKeys) {
+    return (permKeys || []).some(function (k) { return hasPerm(permissions, k); });
   }
   // 辅助函数：判断当前菜单是否处于激活状态
   var _cur = typeof currentPath !== 'undefined' ? currentPath : '';
@@ -89,8 +85,18 @@
     return _cur.indexOf(path) === 0;
   }
   var _isSuper = user && user.role === 'super_admin';
+  var _permsList = typeof userPermissions !== 'undefined' && Array.isArray(userPermissions) ? userPermissions : [];
   var _roleName = _isSuper ? '超级管理员' : (user.role === 'admin' ? '管理员' : (user.role === 'visitor' ? '访客' : '普通用户'));
   var _roleIcon = _isSuper ? '👑' : (user.role === 'admin' ? '🛡️' : (user.role === 'visitor' ? '👁️' : '👤'));
+  var _showArticlesMenu = hasAnyPerm(_permsList, ['articles.view', 'articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.delete.own', 'articles.delete.all', 'articles.publish', 'articles.category', 'articles.comment.moderate', 'articles.manage']);
+  var _showNovelsMenu = hasAnyPerm(_permsList, ['novels.view', 'novels.create', 'novels.edit.own', 'novels.edit.all', 'novels.delete.own', 'novels.delete.all', 'novels.chapters.manage', 'novels.manage']);
+  var _showCommentsMenu = hasAnyPerm(_permsList, ['comments.manage', 'articles.comment.moderate']);
+  var _showImageShareMenu = hasAnyPerm(_permsList, ['image-share.review', 'image-share.categories.manage', 'image-share.users.manage', 'image-share.comments.manage', 'image-share.edit.all', 'image-share.delete.all', 'image-share.manage']);
+  var _showUsersMenu = hasAnyPerm(_permsList, ['users.view', 'users.create', 'users.edit', 'users.delete', 'users.disable', 'users.role.manage', 'users.manage']);
+  var _showPermissionsMenu = hasAnyPerm(_permsList, ['permissions.view', 'permissions.grant', 'permissions.revoke', 'permissions.manage']);
+  var _showApprovalsMenu = _isSuper || hasPerm(_permsList, 'permissions.approve');
+  var _showSettingsMenu = _isSuper || hasPerm(_permsList, 'settings.manage');
+  var _showBackupMenu = _isSuper || hasPerm(_permsList, 'data.manage');
 %>
 <div class="admin-container">
     <aside class="sidebar">
@@ -120,48 +126,48 @@
           </ul>
         </div>
         <% } %>
-        <% if (typeof userPermissions !== 'undefined' && (hasPerm(userPermissions, 'pages.manage') || hasPerm(userPermissions, 'articles.manage') || hasPerm(userPermissions, 'novels.manage') || hasPerm(userPermissions, 'comments.manage') || hasPerm(userPermissions, 'prompts.view') || hasPerm(userPermissions, 'prompts.manage') || hasPerm(userPermissions, 'imagegen.manage') || hasPerm(userPermissions, 'aichat.manage') || hasPerm(userPermissions, 'spreadsheet.manage'))) { %>
+        <% if (hasPerm(_permsList, 'pages.manage') || _showArticlesMenu || _showNovelsMenu || _showCommentsMenu || hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage') || hasPerm(_permsList, 'imagegen.manage') || hasPerm(_permsList, 'aichat.manage') || hasPerm(_permsList, 'spreadsheet.manage')) { %>
         <div class="nav-group">
           <p class="nav-group-title">内容管理</p>
           <ul>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'pages.manage')) { %>
+            <% if (hasPerm(_permsList, 'pages.manage')) { %>
             <li><a href="/admin/pages" class="<%= isActive('/admin/pages') ? 'active' : '' %>">📄 页面管理</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'articles.manage')) { %>
+            <% if (_showArticlesMenu) { %>
             <li><a href="/admin/articles" class="<%= isActive('/admin/articles') ? 'active' : '' %>">📝 文章管理</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && (hasPerm(userPermissions, 'prompts.view') || hasPerm(userPermissions, 'prompts.manage'))) { %>
+            <% if (hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage')) { %>
             <li><a href="/admin/prompts" class="<%= isActive('/admin/prompts') ? 'active' : '' %>">🤖 AI提示词</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'imagegen.manage')) { %>
+            <% if (hasPerm(_permsList, 'imagegen.manage')) { %>
             <li><a href="/admin/ai-image" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>">🎨 AI生图</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'aichat.manage')) { %>
+            <% if (hasPerm(_permsList, 'aichat.manage')) { %>
             <li><a href="/admin/ai-chat" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>">🤖 AI聊天</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'novels.manage')) { %>
+            <% if (_showNovelsMenu) { %>
             <li><a href="/admin/novels" class="<%= isActive('/admin/novels') ? 'active' : '' %>">📚 小说管理</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'comments.manage')) { %>
+            <% if (_showCommentsMenu) { %>
             <li><a href="/admin/comments" class="<%= isActive('/admin/comments') ? 'active' : '' %>">💬 评论管理</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'spreadsheet.manage')) { %>
+            <% if (hasPerm(_permsList, 'spreadsheet.manage')) { %>
             <li><a href="/admin/spreadsheets" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>">📂 在线Office</a></li>
             <% } %>
           </ul>
         </div>
         <% } %>
-        <% if (typeof userPermissions !== 'undefined' && (hasPerm(userPermissions, 'messages.manage') || hasPerm(userPermissions, 'image-share.manage') || hasPerm(userPermissions, 'shares.manage'))) { %>
+        <% if (hasPerm(_permsList, 'messages.manage') || _showImageShareMenu || hasPerm(_permsList, 'shares.manage')) { %>
         <div class="nav-group">
           <p class="nav-group-title">社区互动</p>
           <ul>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'messages.manage')) { %>
+            <% if (hasPerm(_permsList, 'messages.manage')) { %>
             <li><a href="/admin/messages" class="<%= isActive('/admin/messages') ? 'active' : '' %>">📬 站内信</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'image-share.manage')) { %>
+            <% if (_showImageShareMenu) { %>
             <li><a href="/admin/image-share" class="<%= isActive('/admin/image-share') ? 'active' : '' %>">🖼️ 图片分享</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'shares.manage')) { %>
+            <% if (hasPerm(_permsList, 'shares.manage')) { %>
             <li><a href="/admin/shares" class="<%= isActive('/admin/shares') ? 'active' : '' %>">🔗 分享管理</a></li>
             <% } %>
           </ul>
@@ -170,19 +176,19 @@
         <div class="nav-group">
           <p class="nav-group-title">用户与权限</p>
           <ul>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'users.manage')) { %>
+            <% if (_showUsersMenu) { %>
             <li><a href="/admin/users" class="<%= isActive('/admin/users') ? 'active' : '' %>">👥 用户管理</a></li>
             <% } %>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'permissions.manage')) { %>
+            <% if (_showPermissionsMenu) { %>
             <li><a href="/admin/permissions" class="<%= isActive('/admin/permissions') ? 'active' : '' %>">🔐 权限管理</a></li>
             <% } %>
-            <% if (user.role === 'admin' || user.role === 'super_admin') { %>
+            <% if (_showApprovalsMenu) { %>
             <li><a href="/admin/my-approvals" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>">📝 我的审批</a></li>
             <% } %>
             <li><a href="/permissions/apply" class="<%= isActive('/permissions/apply') ? 'active' : '' %>">🔑 权限申请</a></li>
           </ul>
         </div>
-        <% if (user.role === 'super_admin') { %>
+        <% if (_showSettingsMenu) { %>
         <div class="nav-group">
           <p class="nav-group-title">网站设置</p>
           <ul>
@@ -191,20 +197,30 @@
             <li><a href="/admin/settings/oauth" class="<%= isActive('/admin/settings/oauth') ? 'active' : '' %>">🔗 第三方登录</a></li>
             <li><a href="/admin/settings/agreement" class="<%= isActive('/admin/settings/agreement') ? 'active' : '' %>">📄 协议设置</a></li>
             <li><a href="/admin/settings/popup" class="<%= isActive('/admin/settings/popup') ? 'active' : '' %>">🪟 弹窗设置</a></li>
+            <% if (_isSuper) { %>
             <li><a href="/admin/music" class="<%= isActive('/admin/music') ? 'active' : '' %>">🎵 音乐播放</a></li>
+            <% } %>
           </ul>
         </div>
         <% } %>
-        <% if (user.role === 'super_admin') { %>
+        <% if (_showSettingsMenu || _showBackupMenu || _isSuper) { %>
         <div class="nav-group">
           <p class="nav-group-title">服务器设置</p>
           <ul>
+            <% if (_showSettingsMenu) { %>
             <li><a href="/admin/settings" class="<%= isActive('/admin/settings') && !isActive('/admin/settings/basic') && !isActive('/admin/settings/smtp') && !isActive('/admin/settings/oauth') && !isActive('/admin/settings/agreement') && !isActive('/admin/settings/popup') ? 'active' : '' %>">🚀 CDN设置</a></li>
+            <% } %>
+            <% if (_isSuper) { %>
             <li><a href="/admin/system-update" class="<%= isActive('/admin/system-update') ? 'active' : '' %>">🔄 系统更新</a></li>
+            <% } %>
+            <% if (_showBackupMenu) { %>
             <li><a href="/admin/backup" class="<%= isActive('/admin/backup') ? 'active' : '' %>">💾 备份管理</a></li>
+            <% } %>
+            <% if (_isSuper) { %>
             <li><a href="/admin/maintenance" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>">🔧 服务器维护</a></li>
             <li><a href="/admin/projects" class="<%= isActive('/admin/projects') ? 'active' : '' %>">📦 项目管理</a></li>
             <li><a href="/admin/reset" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>">⚠️ 重置服务器</a></li>
+            <% } %>
           </ul>
         </div>
         <% } %>

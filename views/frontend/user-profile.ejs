@@ -82,7 +82,11 @@
 
     <div class="profile-content">
       <h2>发布的文章</h2>
-      <% if (articles && articles.length > 0) { %>
+      <% if (typeof canViewProfileArticles !== 'undefined' && !canViewProfileArticles) { %>
+        <div class="empty-state">
+          <p>您暂无文章浏览权限，无法查看或预览文章列表 <a href="/permissions/apply?perm=articles.access">申请权限</a></p>
+        </div>
+      <% } else if (articles && articles.length > 0) { %>
         <div class="articles-list">
           <% articles.forEach(function(article) { %>
             <div class="article-item">

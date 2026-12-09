@@ -11,7 +11,7 @@
 const { queryOne, queryAll, getDb } = require('../config/database');
 const { findTokenRecord, touchToken } = require('../config/tokens');
 const { logActivity } = require('../config/activity');
-const { hasPermKey } = require('./auth');
+const { hasPermKey, getUserPermKeys, GUEST_PUBLIC_PERMS } = require('./auth');
 
 /**
  * API Token 鉴权中间件（给原生 App 使用）
@@ -72,6 +72,61 @@ function apiAuth(req, res, next) {
   }
 }
 
+/**
+ * 可选 API Token 鉴权中间件：
+ * 请求带有效 Bearer Token 时注入 req.apiUser；不带 Token 时作为游客放行；
+ * 若携带了无效/过期 Token 则拒绝 401，防止携带错误凭证静默降级为游客。
+ */
+function apiOptionalAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) {
+    req.apiUser = null;
+    return next();
+  }
+  return apiAuth(req, res, next);
+}
+
+/**
+ * API 前台权限校验中间件（对齐 Web 端 hasFrontendPermission）：
+ * - 未登录（!req.apiUser）：仅 GUEST_PUBLIC_PERMS 放行，其余返回 401
+ * - super_admin：放行
+ * - 已登录用户：校验 user_permissions 中对应 permKey
+ */
+function apiRequireFrontendPermission(permKey) {
+  return (req, res, next) => {
+    const user = req.apiUser || null;
+    if (!user) {
+      if (GUEST_PUBLIC_PERMS.has(permKey)) {
+        return next();
+      }
+      return res.status(401).json({ error: '请先登录后再访问此功能', required_permission: permKey });
+    }
+    if (user.role === 'super_admin') {
+      return next();
+    }
+    const db = getDb();
+    if (!db) {
+      return res.status(503).json({ error: '数据库暂时不可用' });
+    }
+    const keys = getUserPermKeys(db, user.id);
+    if (hasPermKey(keys, permKey)) {
+      return next();
+    }
+    return res.status(403).json({ error: '权限不足：需要 ' + permKey, required_permission: permKey });
+  };
+}
+
+/**
+ * 判断 API 调用方（含游客）是否拥有某个前台权限
+ */
+function apiUserCanAccess(req, permKey) {
+  const user = req && req.apiUser ? req.apiUser : null;
+  if (!user) return GUEST_PUBLIC_PERMS.has(permKey);
+  if (user.role === 'super_admin') return true;
+  const db = getDb();
+  if (!db) return false;
+  return hasPermKey(getUserPermKeys(db, user.id), permKey);
+}
 /**
  * 管理员权限校验（API 版，失败返回 JSON 403 而非重定向）
  * @returns {Function} Express 中间件
@@ -222,4 +277,13 @@ function apiAdminAudit(req, res, next) {
   next();
 }
 
-module.exports = { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit };
+module.exports = {
+  apiAuth,
+  apiOptionalAuth,
+  apiRequireAdmin,
+  apiRequirePermission,
+  apiRequireFrontendPermission,
+  apiUserCanAccess,
+  apiRequireSuperAdmin,
+  apiAdminAudit
+};

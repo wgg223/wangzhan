@@ -42,6 +42,7 @@ const cdnConfig = require('../cdn-config');
 // 设置读取工具（settings 表 → 键值对象）
 const { getSettings } = require('./utils/settings');
 const { resolveBeianInfo } = require('./utils/beian');
+const { resolveUserPermKeys, userCanAccess, hasPermKey } = require('./middlewares/auth');
 const securityChallengeRoutes = require('./routes/security-challenge');
 
 // 创建 Express 应用实例；默认监听端口 3000（可用 PORT 环境变量覆盖）
@@ -318,6 +319,9 @@ app.use((req, res, next) => {
   res.locals.settings = getSettings(req.db);    // 站点设置对象
   res.locals.beian = resolveBeianInfo(res.locals.settings); // 统一备案信息与合规跳转链接
   res.locals.navPages = getCachedNavPages(req.db); // 导航菜单页面
+  res.locals.userPermKeys = resolveUserPermKeys(req);
+  res.locals.canAccess = (permKey) => userCanAccess(req, permKey);
+  res.locals.hasPermKey = hasPermKey;
   // CSRF 双提交令牌：必须在这里就生成并暴露给模板。
   // 原先是 '' 占位，只有 /admin 与少数 POST 路由会跑 doubleSubmitCookie 去填充，
   // 于是前台页面 meta[name="csrf-token"] 恒为空 —— 个人主页改头像/简介等写操作一律 403「CSRF 验证失败」。

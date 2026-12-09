@@ -548,7 +548,7 @@
 <div class="dashboard">
   <h1>📊 仪表盘</h1>
   <% const perms = typeof userPermissions !== "undefined" ? userPermissions : []; %>
-  <% const hasPerm = (key) => perms.indexOf(key) !== -1; %>
+  <% const hasPerm = (key) => (typeof hasPermKey === 'function' ? hasPermKey(perms, key) : perms.indexOf(key) !== -1); %>
 
   <!-- ===== 1. 统计卡片区域 ===== -->
   <div class="stats-grid">
@@ -603,7 +603,7 @@
       <span class="stat-label">媒体文件</span>
     </div>
 
-    <% if (hasPerm("image_share.manage")) { %>
+    <% if (hasPerm("image-share.manage")) { %>
     <div class="stat-card card-teal">
       <span class="stat-icon">🖼️</span>
       <p class="stat-number"><%= stats.imageCount %></p>
@@ -858,7 +858,7 @@
   <% } %>
 
   <!-- ===== 4.5 图片分享站操作日志 ===== -->
-  <% if (hasPerm("image_share.manage") && imageShareLogs && imageShareLogs.length > 0) { %>
+  <% if (hasPerm("image-share.manage") && imageShareLogs && imageShareLogs.length > 0) { %>
   <div class="activity-section">
     <div class="activity-header">
       <h2>🖼️ 图片分享站操作日志</h2>
@@ -1030,7 +1030,7 @@
       <% if (hasPerm("novels.manage")) { %>
       <a href="/admin/novels/new" class="btn btn-primary">📚 新建小说</a>
       <% } %>
-      <% if (hasPerm("image_share.manage")) { %>
+      <% if (hasPerm("image-share.manage")) { %>
       <a href="/admin/image-share" class="btn btn-primary">🖼️ 图片管理</a>
       <a href="/image-share" class="btn btn-primary" target="_blank" style="background: linear-gradient(135deg, var(--primary), var(--accent));">🌐 访问图片分享站</a>
       <% } %>

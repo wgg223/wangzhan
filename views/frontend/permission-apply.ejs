@@ -8,11 +8,41 @@
     <div class="superior-notice">
       <% if (mySuperiorName) { %>
         <span class="superior-icon">🧑‍💼</span>
-        <span>您的对应管理员：<strong><%= mySuperiorName %></strong>。基础权限经其批准后系统自动确认生效；高危权限（用户 / 权限 / 设置 / 数据管理类）需再经其上级管理员终审；超高危权限（账号 / 权限 / 设置 / 数据核心治理类，☣ 标记）需三级审批：对应管理员 → 上级管理员 → 超级管理员终审。</span>
+        <span>您的对应管理员：<strong><%= mySuperiorName %></strong>。基础权限经其批准后系统自动确认生效；高危权限（🔴）需再经其上级管理员终审；超高危权限（☣）需三级审批：对应管理员 → 上级管理员 → 超级管理员终审。</span>
       <% } else { %>
         <span class="superior-icon">ℹ️</span>
         <span>您尚未被指定对应管理员，权限申请将由<strong>超级管理员</strong>直接审批。</span>
       <% } %>
+    </div>
+
+    <% if (typeof returnPath !== 'undefined' && returnPath) { %>
+      <div class="superior-notice" style="background:#fdf2f8;border-color:#fbcfe8;color:#9d174d;">
+        <span>🔗</span>
+        <span>您从受限页面跳转至此，获批后可返回：<a href="<%= returnPath %>" style="font-weight:600;text-decoration:underline;"><%= returnPath %></a></span>
+      </div>
+    <% } %>
+
+    <!-- 快捷搜索、筛选与批量申请工具栏 -->
+    <div class="perm-toolbar">
+      <input type="text" id="permSearchInput" class="perm-search-input" placeholder="🔍 搜索权限名称、权限键 (perm_key) 或说明...">
+      <select id="permCatFilter" class="perm-filter-select">
+        <option value="all">全部分类</option>
+        <% Object.entries(permissionsByCategory).forEach(function([catKey, category]) { %>
+          <option value="<%= catKey %>"><%= category.name %></option>
+        <% }); %>
+      </select>
+      <select id="permRiskFilter" class="perm-filter-select">
+        <option value="all">全部等级</option>
+        <option value="basic">🟢 基础权限</option>
+        <option value="high">🔴 高危权限</option>
+        <option value="ultra">☣ 超高危权限</option>
+      </select>
+      <select id="permStatusFilter" class="perm-filter-select">
+        <option value="all">全部状态</option>
+        <option value="available">可申请</option>
+        <option value="owned">已拥有/已覆盖</option>
+        <option value="pending">审核中</option>
+      </select>
     </div>
 
     <% if (rateLimitInfo && rateLimitInfo.remaining <= 2) { %>
@@ -49,7 +79,7 @@
     </div>
 
     <% Object.entries(permissionsByCategory).forEach(function([catKey, category]) { %>
-      <div class="apply-section">
+      <div class="apply-section" data-cat-section="<%= catKey %>">
         <h2>
           <%
             var CAT_ICONS = { basic: '📌', content: '📝', community: '💬', image: '🖼️', media: '🖼️', ai: '🤖', spreadsheet: '📊', admin: '⚙️', system: '⚙️' };
@@ -59,11 +89,20 @@
         <p class="section-desc"><%= category.description %></p>
         <div class="perms-grid">
           <% category.permissions.forEach(function(perm) { %>
-            <%- renderPermCard(perm) %>
+            <%- renderPermCard(perm, catKey) %>
           <% }); %>
         </div>
       </div>
     <% }); %>
+
+    <!-- 批量申请悬浮栏 -->
+    <div id="batchApplyBar" class="batch-apply-bar" style="display: none;">
+      <span>已选择 <strong id="batchSelectedCount">0</strong> 项权限（单次最多 10 项）</span>
+      <div class="batch-apply-actions">
+        <button type="button" class="btn btn-small btn-secondary" onclick="clearBatchSelection()">清空选择</button>
+        <button type="button" class="btn btn-small btn-primary" onclick="openBatchApplyModal()">批量提交申请</button>
+      </div>
+    </div>
 
     <div class="history-section">
       <h2>📋 申请记录</h2>
@@ -128,17 +167,37 @@
   </div>
 </div>
 
-<% function renderPermCard(perm) { %>
-  <div class="perm-card <%= perm.isOwned ? 'owned' : (perm.isPending ? 'pending' : 'available') %> <%= perm.high_risk == 1 ? 'high-risk' : '' %> <%= perm.ultra_high_risk == 1 ? 'ultra-high-risk' : '' %>">
-    <span class="perm-name"><%= perm.perm_name %>
-      <% if (perm.ultra_high_risk == 1) { %><span class="risk-tag risk-ultra" title="超高危权限：需对应管理员→上级管理员→超级管理员三级审批">☣ 超高危</span><% } else if (perm.high_risk == 1) { %><span class="risk-tag" title="高危权限：需对应管理员及其上级两级审批">🔴 高危</span><% } %>
-    </span>
+<% function renderPermCard(perm, catKey) { %>
+  <%
+    var riskKind = perm.ultra_high_risk == 1 ? 'ultra' : (perm.high_risk == 1 ? 'high' : 'basic');
+    var statusKind = (perm.isOwned || perm.isCovered) ? 'owned' : (perm.isPending ? 'pending' : 'available');
+  %>
+  <div class="perm-card <%= perm.isOwned || perm.isCovered ? 'owned' : (perm.isPending ? 'pending' : 'available') %> <%= perm.high_risk == 1 ? 'high-risk' : '' %> <%= perm.ultra_high_risk == 1 ? 'ultra-high-risk' : '' %>"
+       data-perm-key="<%= perm.perm_key %>"
+       data-perm-name="<%= perm.perm_name %>"
+       data-perm-desc="<%= perm.description || '' %>"
+       data-cat="<%= catKey %>"
+       data-risk="<%= riskKind %>"
+       data-status="<%= statusKind %>">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+      <span class="perm-name"><%= perm.perm_name %>
+        <% if (perm.ultra_high_risk == 1) { %><span class="risk-tag risk-ultra" title="超高危权限：需对应管理员→上级管理员→超级管理员三级审批">☣ 超高危</span><% } else if (perm.high_risk == 1) { %><span class="risk-tag" title="高危权限：需对应管理员及其上级两级审批">🔴 高危</span><% } %>
+      </span>
+      <% if (!perm.isOwned && !perm.isCovered && !perm.isPending) { %>
+        <label class="batch-check-label" title="勾选加入批量申请">
+          <input type="checkbox" class="batch-perm-checkbox" value="<%= perm.perm_key %>" onchange="updateBatchBar()">
+        </label>
+      <% } %>
+    </div>
     <% if (perm.description) { %>
       <span class="perm-desc"><%= perm.description %></span>
     <% } %>
     <span class="perm-key"><%= perm.perm_key %></span>
+    <span class="perm-flow-hint"><%= perm.approvalFlowLabel %></span>
     <% if (perm.isOwned) { %>
       <span class="status-badge owned">已拥有</span>
+    <% } else if (perm.isCovered) { %>
+      <span class="status-badge owned" title="已被上位权限覆盖">已由「<%= perm.coveredBy %>」覆盖</span>
     <% } else if (perm.isPending) { %>
       <span class="status-badge pending">审核中</span>
       <button class="btn btn-small btn-cancel" onclick="cancelApplication('<%= perm.perm_key %>')">取消申请</button>
@@ -147,6 +206,27 @@
     <% } %>
   </div>
 <% } %>
+
+<!-- 批量申请弹窗 -->
+<div id="batchApplyModal" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3>批量申请权限 (<span id="batchModalCount">0</span> 项)</h3>
+      <button class="modal-close" onclick="closeBatchApplyModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="batchSelectedList" style="margin-bottom:12px;font-size:13px;color:#475569;max-height:140px;overflow-y:auto;"></div>
+      <div class="form-group">
+        <label>统一申请理由（可选）</label>
+        <textarea id="batchApplyReason" rows="4" placeholder="请说明您申请这些权限的用途..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-primary" onclick="submitBatchApplication()">确认批量提交</button>
+      <button class="btn btn-secondary" onclick="closeBatchApplyModal()">取消</button>
+    </div>
+  </div>
+</div>
 
 <!-- 申请弹窗 -->
 <div id="applyModal" class="modal-overlay" style="display: none;">
@@ -550,6 +630,69 @@ h2 {
     padding: 10px;
   }
 }
+
+.perm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 24px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.perm-search-input {
+  flex: 1 1 240px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.perm-filter-select {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  background: #fff;
+}
+
+.perm-flow-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.perm-card.focus-highlight {
+  outline: 3px solid #ec4899;
+  box-shadow: 0 0 0 4px rgba(236, 72, 153, 0.2);
+}
+
+.batch-check-label {
+  cursor: pointer;
+  padding: 2px;
+}
+
+.batch-apply-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  margin-bottom: 24px;
+  background: #1e293b;
+  color: #fff;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
+}
+
+.batch-apply-actions {
+  display: flex;
+  gap: 8px;
+}
 </style>
 
 <script>
@@ -657,4 +800,142 @@ function cancelApplicationById(appId) {
 document.getElementById('applyModal').addEventListener('click', function(e) {
   if (e.target === this) closeApplyModal();
 });
+document.getElementById('batchApplyModal').addEventListener('click', function(e) {
+  if (e.target === this) closeBatchApplyModal();
+});
+
+// 搜索与筛选联动
+function applyPermFilters() {
+  var kw = (document.getElementById('permSearchInput').value || '').trim().toLowerCase();
+  var catVal = document.getElementById('permCatFilter').value;
+  var riskVal = document.getElementById('permRiskFilter').value;
+  var statusVal = document.getElementById('permStatusFilter').value;
+
+  document.querySelectorAll('.apply-section').forEach(function(section) {
+    var secCat = section.getAttribute('data-cat-section');
+    var catMatch = (catVal === 'all' || catVal === secCat);
+    var visibleCards = 0;
+
+    section.querySelectorAll('.perm-card').forEach(function(card) {
+      var key = (card.getAttribute('data-perm-key') || '').toLowerCase();
+      var name = (card.getAttribute('data-perm-name') || '').toLowerCase();
+      var desc = (card.getAttribute('data-perm-desc') || '').toLowerCase();
+      var risk = card.getAttribute('data-risk');
+      var status = card.getAttribute('data-status');
+
+      var kwOk = !kw || key.indexOf(kw) !== -1 || name.indexOf(kw) !== -1 || desc.indexOf(kw) !== -1;
+      var riskOk = riskVal === 'all' || risk === riskVal;
+      var statusOk = statusVal === 'all' || status === statusVal;
+
+      var show = catMatch && kwOk && riskOk && statusOk;
+      card.style.display = show ? '' : 'none';
+      if (show) visibleCards++;
+    });
+
+    section.style.display = visibleCards > 0 ? '' : 'none';
+  });
+}
+
+['permSearchInput', 'permCatFilter', 'permRiskFilter', 'permStatusFilter'].forEach(function(id) {
+  var el = document.getElementById(id);
+  if (el) {
+    el.addEventListener(id === 'permSearchInput' ? 'input' : 'change', applyPermFilters);
+  }
+});
+
+// 批量勾选栏更新
+function getCheckedPermKeys() {
+  var list = [];
+  document.querySelectorAll('.batch-perm-checkbox:checked').forEach(function(cb) {
+    list.push(cb.value);
+  });
+  return list;
+}
+
+function updateBatchBar() {
+  var checked = getCheckedPermKeys();
+  if (checked.length > 10) {
+    alert('单次批量申请最多选择 10 项权限');
+    var boxes = document.querySelectorAll('.batch-perm-checkbox:checked');
+    if (boxes.length > 0) boxes[boxes.length - 1].checked = false;
+    checked = getCheckedPermKeys();
+  }
+  document.getElementById('batchSelectedCount').textContent = checked.length;
+  document.getElementById('batchApplyBar').style.display = checked.length > 0 ? 'flex' : 'none';
+}
+
+function clearBatchSelection() {
+  document.querySelectorAll('.batch-perm-checkbox:checked').forEach(function(cb) {
+    cb.checked = false;
+  });
+  updateBatchBar();
+}
+
+function openBatchApplyModal() {
+  var keys = getCheckedPermKeys();
+  if (keys.length === 0) return;
+  document.getElementById('batchModalCount').textContent = keys.length;
+  var html = keys.map(function(pk) {
+    var card = document.querySelector('.perm-card[data-perm-key="' + pk + '"]');
+    var pname = card ? card.getAttribute('data-perm-name') : pk;
+    return '<div>• <strong>' + escapeHtmlLocal(pname) + '</strong> <code>' + escapeHtmlLocal(pk) + '</code></div>';
+  }).join('');
+  document.getElementById('batchSelectedList').innerHTML = html;
+  document.getElementById('batchApplyReason').value = '';
+  document.getElementById('batchApplyModal').style.display = 'flex';
+}
+
+function closeBatchApplyModal() {
+  document.getElementById('batchApplyModal').style.display = 'none';
+}
+
+function submitBatchApplication() {
+  var keys = getCheckedPermKeys();
+  var reason = document.getElementById('batchApplyReason').value;
+  if (keys.length === 0) return;
+  if (reason && reason.length > 500) {
+    alert('申请原因不能超过500字');
+    return;
+  }
+  fetch('/permissions/apply/batch', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
+    },
+    body: JSON.stringify({ perm_keys: keys, reason: reason })
+  })
+  .then(function(res) { return res.json(); })
+  .then(function(data) {
+    if (data.success) {
+      alert(data.message);
+      location.reload();
+    } else {
+      alert(data.error || '批量申请失败');
+    }
+  })
+  .catch(function(err) {
+    alert('请求失败: ' + err.message);
+  });
+}
+
+function escapeHtmlLocal(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// 来自无权限页 ?perm=... 直达聚焦并弹出申请框
+(function() {
+  var focusKey = <%- jsJson(typeof focusPermKey !== 'undefined' ? focusPermKey : '') %>;
+  if (!focusKey) return;
+  var card = document.querySelector('.perm-card[data-perm-key="' + focusKey + '"]');
+  if (!card) return;
+  card.classList.add('focus-highlight');
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (card.getAttribute('data-status') === 'available') {
+    var pname = card.getAttribute('data-perm-name') || focusKey;
+    showApplyModal(focusKey, pname);
+  }
+})();
 </script>

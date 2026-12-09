@@ -176,17 +176,16 @@ function generateUid(db) {
 
 /**
  * 为新用户授予默认权限（注册 / 后台创建 / 批量导入 / OAuth 登录统一入口）
- * 默认集（3 项基础访问，与 db-seed 收窄迁移一致）：
- *   - 主页访问 / 文章访问 / 图片分享访问
- * 不含：小说访问、详情/社区访问（如需由管理员在权限页授予）；
- * 不含 site_stats.view（站点统计仅授予管理员及以上，见 db-seed 回收迁移）。
+ * 默认集（3 项基础访问，与未登录直查主页与文章保持一致）：
+ *   - homepage.access / articles.access / articles.detail.access
+ * 其余子模块（社区 / 小说 / 图片分享 / AI / 表格等）默认隔离，需经申请或授权后访问。
  * @param {Object} db - 数据库实例
  * @param {number} userId - 用户ID
  * @param {number} grantedBy - 授权者ID
  */
 function grantDefaultPermissions(db, userId, grantedBy) {
   const defaultPerms = [
-    'homepage.access', 'articles.access', 'image-share.access'
+    'homepage.access', 'articles.access', 'articles.detail.access'
   ];
   // 使用事务包裹批量插入，减少 WAL 检查点开销
   if (useNativeSql && db.transaction) {
@@ -206,16 +205,16 @@ function grantDefaultPermissions(db, userId, grantedBy) {
 }
 
 /**
- * 管理员最小权限集：自动创建 / 晋升管理员时授予（最小化原则）
- * - 基础访问 3 项（与普通用户一致）：主页 / 文章 / 图片分享
- * - users.manage：用户管理核心职责（在行级数据范围内管理下级树）
- * - site_stats.view：站点统计（后台管理入口默认落点）
- * 其余权限（含高危 / 超高危）一律由管理员本人走权限申请流程（三级审批）。
+ * 管理员最小权限集：自动创建 / 晋升管理员时授予（严格最小化原则）
+ * - 基础访问（与普通用户一致）：homepage.access / articles.access / articles.detail.access
+ * - permissions.approve：权限审批职责（仅默认拥有审批权，访问后台「我的审批」处理下级申请）
+ * 注意：原默认授予的 users.manage 与 site_stats.view 等其余管理权限不再自动授予，
+ *       均需管理员本人在权限申请通道自行申请并走审批链。
  */
 function grantAdminDefaultPermissions(db, userId, grantedBy) {
   const adminDefaultPerms = [
-    'homepage.access', 'articles.access', 'image-share.access',
-    'users.manage', 'site_stats.view'
+    'homepage.access', 'articles.access', 'articles.detail.access',
+    'permissions.approve'
   ];
   // 使用事务包裹批量插入
   if (useNativeSql && db.transaction) {

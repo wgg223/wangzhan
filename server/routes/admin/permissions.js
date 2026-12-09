@@ -19,7 +19,8 @@
 
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, hasPermission, canOperateUser } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, canOperateUser, hasPermKey } = require('../../middlewares/auth');
+const { clearUploadDecisionCache } = require('../../middlewares/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { createNotification } = require('../community');
@@ -33,18 +34,13 @@ const {
   notifyApplicant
 } = require('../../utils/permission-flow');
 
-// 审批为审批链职责（canApproveApplication 做细粒度校验），不依赖 permissions.manage——
-// v8.7.5 起新晋升管理员仅持最小权限集（不含该超高危权限），审批不应被权限门禁拦截
-function isApproverRole(req, res, next) {
-  const role = req.session && req.session.user && req.session.user.role;
-  if (role === 'admin' || role === 'super_admin') return next();
-  return res.status(403).json({ error: '仅管理员可审批权限申请' });
-}
+// 审批由细粒度权限 permissions.approve 驱动（晋升 admin 时默认授予，permissions.manage / super_admin 均覆盖）
+const requireApprovePerm = hasPermission('permissions.approve');
 
 // ============ 权限管理 ============
 
 // 权限管理页：权限点 + 全部用户权限矩阵 + 待审/全部申请
-router.get('/permissions', isAuthenticated, hasPermission('permissions.manage'), (req, res) => {
+router.get('/permissions', isAuthenticated, hasAnyPermission(['permissions.view', 'permissions.grant', 'permissions.revoke', 'permissions.manage'], 'permissions.view'), (req, res) => {
   const db = req.db;
 
   // 行级数据权限：非超管仅可见自己 + 下级树用户（用户矩阵与申请记录同范围）
@@ -120,6 +116,8 @@ router.get('/permissions', isAuthenticated, hasPermission('permissions.manage'),
     }
   });
 
+  const userPermsList = res.locals.userPermissions || [];
+  const isSuper = req.session.user.role === 'super_admin';
   res.render('admin/permissions', {
     user: req.session.user,
     permissions: allPermissions,
@@ -127,13 +125,16 @@ router.get('/permissions', isAuthenticated, hasPermission('permissions.manage'),
     userPerms: userPerms,
     pendingApplications: pendingApplications,
     allApplications: allApplications,
+    canGrant: isSuper || hasPermKey(userPermsList, 'permissions.grant'),
+    canRevoke: isSuper || hasPermKey(userPermsList, 'permissions.revoke'),
+    canApproveHere: isSuper || hasPermKey(userPermsList, 'permissions.approve'),
     highlightUserId: parseInt(req.query.user, 10) || 0,
     settings: res.locals.settings || {}
   });
 });
 
-// 我的审批页：当前用户作为指定审批人的待办申请（admin / super_admin 角色可访问）
-router.get('/my-approvals', isAuthenticated, (req, res) => {
+// 我的审批页：当前用户作为指定审批人的待办申请（需 permissions.approve 或 super_admin）
+router.get('/my-approvals', isAuthenticated, requireApprovePerm, (req, res) => {
   const db = req.db;
 
   // 行级数据权限：与用户管理同范围（仅见自己 + 下级树用户的申请），超管全量
@@ -142,10 +143,6 @@ router.get('/my-approvals', isAuthenticated, (req, res) => {
     ? ' AND u.id IN (' + Array.from(visibleIds).map(function () { return '?'; }).join(',') + ')'
     : '';
   const scopeParams = visibleIds ? Array.from(visibleIds) : [];
-
-  if (req.session.user.role !== 'admin' && req.session.user.role !== 'super_admin') {
-    return res.redirect('/');
-  }
 
   const pending = queryAll(db,
     `SELECT pa.*, u.username, u.email, p.perm_name, p.description, p.ultra_high_risk AS perm_ultra_high_risk
@@ -171,8 +168,8 @@ router.get('/my-approvals', isAuthenticated, (req, res) => {
   });
 });
 
-// 授予权限（分级：基础权限需 permissions.manage 即可授予；高危权限仅超级管理员可授予）
-router.post('/permissions/grant', isAuthenticated, hasPermission('permissions.manage'), (req, res) => {
+// 授予权限（分级：基础权限需 permissions.grant 即可授予；高危权限仅超级管理员可授予）
+router.post('/permissions/grant', isAuthenticated, hasPermission('permissions.grant'), (req, res) => {
   const db = req.db;
   const { user_id, perm_key } = req.body;
 
@@ -186,7 +183,7 @@ router.post('/permissions/grant', isAuthenticated, hasPermission('permissions.ma
     return res.status(400).json({ error: '非法的权限项' });
   }
   // 高危权限（账号/权限/设置/数据/批量删除类）仅超级管理员可授予；
-  // 普通管理员（持 permissions.manage）可授予基础权限。
+  // 普通管理员（持 permissions.grant）可授予基础权限。
   if (permRow.high_risk === 1 && req.session.user.role !== 'super_admin') {
     return res.status(403).json({ error: '高危权限仅超级管理员可授予' });
   }
@@ -207,16 +204,81 @@ router.post('/permissions/grant', isAuthenticated, hasPermission('permissions.ma
     db.run('INSERT INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
       [user_id, perm_key, req.session.user.id]);
     saveDatabase();
+    clearUploadDecisionCache(user_id);
     if (targetUser) {
       logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'grant', target_type: 'permission', target_id: parseInt(user_id), target_title: targetUser.username, detail: '授予权限 ' + perm_key + ' 给用户：' + targetUser.username + (permRow.ultra_high_risk === 1 ? '（超高危权限）' : (permRow.high_risk === 1 ? '（高危权限）' : '')), ip: req.ip });
     }
   }
 
+  if (req.xhr || (req.headers.accept && req.headers.accept.includes('json'))) {
+    return res.json({ success: true, message: '授予权限成功' });
+  }
   res.redirect('/admin/permissions');
 });
 
+// 批量授予权限
+router.post('/permissions/batch-grant', isAuthenticated, hasPermission('permissions.grant'), (req, res) => {
+  const db = req.db;
+  const userId = parseInt(req.body.user_id, 10);
+  const permKeys = Array.isArray(req.body.perm_keys) ? req.body.perm_keys : [];
+
+  if (!userId || permKeys.length === 0) {
+    return res.status(400).json({ error: '参数不完整：请选择目标用户与权限项' });
+  }
+  if (permKeys.length > 100) {
+    return res.status(400).json({ error: '单次最多批量授予 100 项权限' });
+  }
+
+  const targetUser = queryOne(db, 'SELECT id, role, username FROM users WHERE id = ?', [userId]);
+  if (!targetUser) return res.status(404).json({ error: '用户不存在' });
+
+  const check = canOperateUser(req.session.user, targetUser);
+  if (!check.ok) return res.status(403).json({ error: check.reason });
+
+  const isSuper = req.session.user.role === 'super_admin';
+  const granted = [];
+  const skipped = [];
+
+  for (const pk of permKeys) {
+    const permRow = queryOne(db, 'SELECT id, high_risk FROM permissions WHERE perm_key = ?', [pk]);
+    if (!permRow) {
+      skipped.push({ perm_key: pk, reason: '权限不存在' });
+      continue;
+    }
+    if (permRow.high_risk === 1 && !isSuper) {
+      skipped.push({ perm_key: pk, reason: '高危权限仅超级管理员可授予' });
+      continue;
+    }
+    const existing = queryOne(db, 'SELECT id FROM user_permissions WHERE user_id = ? AND perm_key = ?', [userId, pk]);
+    if (existing) {
+      skipped.push({ perm_key: pk, reason: '已拥有' });
+      continue;
+    }
+    db.run('INSERT INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
+      [userId, pk, req.session.user.id]);
+    granted.push(pk);
+  }
+
+  if (granted.length > 0) {
+    saveDatabase();
+    clearUploadDecisionCache(userId);
+    logActivity(db, {
+      user_id: req.session.user.id,
+      username: req.session.user.username,
+      action: 'grant',
+      target_type: 'permission',
+      target_id: userId,
+      target_title: targetUser.username,
+      detail: '批量授予权限 (' + granted.length + ' 项): ' + granted.join(', '),
+      ip: req.ip
+    });
+  }
+
+  res.json({ success: true, granted, skipped, message: `成功授予 ${granted.length} 项权限` });
+});
+
 // 撤销权限（分级：与 grant 对称，高危权限仅超级管理员可撤销）
-router.post('/permissions/revoke', isAuthenticated, hasPermission('permissions.manage'), (req, res) => {
+router.post('/permissions/revoke', isAuthenticated, hasPermission('permissions.revoke'), (req, res) => {
   const db = req.db;
   const { user_id, perm_key } = req.body;
 
@@ -246,14 +308,66 @@ router.post('/permissions/revoke', isAuthenticated, hasPermission('permissions.m
 
   db.run('DELETE FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user_id, perm_key]);
   saveDatabase();
+  clearUploadDecisionCache(user_id);
   if (targetUser) {
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'revoke', target_type: 'permission', target_id: parseInt(user_id), target_title: targetUser.username, detail: '撤销权限 ' + perm_key + ' 从用户：' + targetUser.username + (permRow.ultra_high_risk === 1 ? '（超高危权限）' : (permRow.high_risk === 1 ? '（高危权限）' : '')), ip: req.ip });
+  }
+  if (req.xhr || (req.headers.accept && req.headers.accept.includes('json'))) {
+    return res.json({ success: true, message: '撤销权限成功' });
   }
   res.redirect('/admin/permissions');
 });
 
+// 批量撤销权限
+router.post('/permissions/batch-revoke', isAuthenticated, hasPermission('permissions.revoke'), (req, res) => {
+  const db = req.db;
+  const userId = parseInt(req.body.user_id, 10);
+  const permKeys = Array.isArray(req.body.perm_keys) ? req.body.perm_keys : [];
+
+  if (!userId || permKeys.length === 0) {
+    return res.status(400).json({ error: '参数不完整：请选择目标用户与权限项' });
+  }
+
+  const targetUser = queryOne(db, 'SELECT id, role, username FROM users WHERE id = ?', [userId]);
+  if (!targetUser) return res.status(404).json({ error: '用户不存在' });
+
+  const check = canOperateUser(req.session.user, targetUser);
+  if (!check.ok) return res.status(403).json({ error: check.reason });
+
+  const isSuper = req.session.user.role === 'super_admin';
+  const revoked = [];
+  const skipped = [];
+
+  for (const pk of permKeys) {
+    const permRow = queryOne(db, 'SELECT id, high_risk FROM permissions WHERE perm_key = ?', [pk]);
+    if (permRow && permRow.high_risk === 1 && !isSuper) {
+      skipped.push({ perm_key: pk, reason: '高危权限仅超级管理员可撤销' });
+      continue;
+    }
+    db.run('DELETE FROM user_permissions WHERE user_id = ? AND perm_key = ?', [userId, pk]);
+    revoked.push(pk);
+  }
+
+  if (revoked.length > 0) {
+    saveDatabase();
+    clearUploadDecisionCache(userId);
+    logActivity(db, {
+      user_id: req.session.user.id,
+      username: req.session.user.username,
+      action: 'revoke',
+      target_type: 'permission',
+      target_id: userId,
+      target_title: targetUser.username,
+      detail: '批量撤销权限 (' + revoked.length + ' 项): ' + revoked.join(', '),
+      ip: req.ip
+    });
+  }
+
+  res.json({ success: true, revoked, skipped, message: `成功撤销 ${revoked.length} 项权限` });
+});
+
 // 批准权限申请（按审批链推进：基础=管理员批准后系统确认生效；高危=管理员批准后转其上级终审）
-router.post('/permissions/approve', isAuthenticated, isApproverRole, (req, res) => {
+router.post('/permissions/approve', isAuthenticated, requireApprovePerm, (req, res) => {
   const db = req.db;
   const { application_id } = req.body;
 
@@ -358,6 +472,7 @@ router.post('/permissions/approve', isAuthenticated, isApproverRole, (req, res) 
       [req.session.user.id, req.session.user.id, application_id]);
   }
   saveDatabase();
+  clearUploadDecisionCache(application.user_id);
 
   // 通知申请人审批通过
   if (applicant) {
@@ -380,7 +495,7 @@ router.post('/permissions/approve', isAuthenticated, isApproverRole, (req, res) 
 });
 
 // 拒绝权限申请（按审批链授权；记录驳回原因并通知申请人）
-router.post('/permissions/reject', isAuthenticated, isApproverRole, (req, res) => {
+router.post('/permissions/reject', isAuthenticated, requireApprovePerm, (req, res) => {
   const db = req.db;
   const { application_id, reason } = req.body;
 

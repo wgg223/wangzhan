@@ -12,7 +12,16 @@
 const express = require('express');
 const router = express.Router();
 const { queryOne, queryAll, getDb } = require('../config/database');
-const { isAuthenticated, hasPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
+const {
+  isAuthenticated,
+  hasPermission,
+  hasFrontendPermission,
+  getUserPermKeys,
+  resolveUserPermKeys,
+  userCanAccess,
+  hasPermKey
+} = require('../middlewares/auth');
+const { clearUploadDecisionCache } = require('../middlewares/upload-protect');
 const { doubleSubmitCookie } = require('../middlewares/security');
 const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
 const { consumeVerifiedToken } = require('../services/captcha-challenge');
@@ -355,9 +364,75 @@ router.get('/api/notifications/unread-count', isAuthenticated, (req, res) => {
 
 // ==================== 点赞/感谢功能 ====================
 
+// 统一校验点赞/查询目标权限，防止越权窥探无权子模块或私密内容
+function canAccessLikeTarget(db, req, targetType, targetId) {
+  const user = req.session && req.session.user ? req.session.user : null;
+  const keys = resolveUserPermKeys(req);
+  const isSuper = Boolean(user && user.role === 'super_admin');
+
+  if (targetType === 'article') {
+    const a = queryOne(db, 'SELECT id, status, author_id FROM articles WHERE id = ?', [targetId]);
+    if (!a) return { exists: false, allowed: false };
+    if (isSuper || (user && a.author_id === user.id)) return { exists: true, allowed: true };
+    if (a.status !== 'published') return { exists: true, allowed: false };
+    return { exists: true, allowed: userCanAccess(req, 'articles.detail.access') || userCanAccess(req, 'articles.access') };
+  }
+
+  if (targetType === 'comment') {
+    const c = queryOne(db, 'SELECT c.id, c.status, a.status AS article_status, a.author_id FROM comments c LEFT JOIN articles a ON c.article_id = a.id WHERE c.id = ?', [targetId]);
+    if (!c) return { exists: false, allowed: false };
+    if (isSuper || (user && c.author_id === user.id)) return { exists: true, allowed: true };
+    if (c.status !== 'approved' || c.article_status !== 'published') return { exists: true, allowed: false };
+    return { exists: true, allowed: userCanAccess(req, 'articles.detail.access') || userCanAccess(req, 'articles.access') };
+  }
+
+  if (targetType === 'image') {
+    const img = queryOne(db, 'SELECT id, user_id, status, visibility, allowed_user_ids FROM images WHERE id = ?', [targetId]);
+    if (!img) return { exists: false, allowed: false };
+    if (isSuper || (user && img.user_id === user.id) || hasPermKey(keys, 'image-share.review')) return { exists: true, allowed: true };
+    if (!user || img.status !== 1) return { exists: true, allowed: false };
+    if (!hasPermKey(keys, 'images.detail.access') && !hasPermKey(keys, 'image-share.access')) return { exists: true, allowed: false };
+    if (!img.visibility || img.visibility === 'public') return { exists: true, allowed: true };
+    if (img.visibility === 'selected') {
+      try {
+        const list = JSON.parse(img.allowed_user_ids || '[]');
+        return { exists: true, allowed: Array.isArray(list) && list.some(id => Number(id) === user.id) };
+      } catch (e) {
+        return { exists: true, allowed: false };
+      }
+    }
+    return { exists: true, allowed: false };
+  }
+
+  if (targetType === 'image_comment') {
+    const ic = queryOne(db, 'SELECT ic.id, ic.image_id, ic.status FROM image_comments ic WHERE ic.id = ?', [targetId]);
+    if (!ic) return { exists: false, allowed: false };
+    if (!isSuper && ic.status !== 'approved') return { exists: true, allowed: false };
+    return canAccessLikeTarget(db, req, 'image', ic.image_id);
+  }
+
+  if (targetType === 'novel_chapter') {
+    const ch = queryOne(db, 'SELECT c.id, n.status, n.uploaded_by FROM novel_chapters c JOIN novels n ON c.novel_id = n.id WHERE c.id = ?', [targetId]);
+    if (!ch) return { exists: false, allowed: false };
+    if (isSuper || (user && ch.uploaded_by === user.id) || hasPermKey(keys, 'novels.view')) return { exists: true, allowed: true };
+    if (!user || ch.status !== 'published') return { exists: true, allowed: false };
+    return { exists: true, allowed: hasPermKey(keys, 'novels.detail.access') };
+  }
+
+  if (targetType === 'community_post') {
+    const p = queryOne(db, 'SELECT id, user_id, status FROM community_posts WHERE id = ?', [targetId]);
+    if (!p) return { exists: false, allowed: false };
+    if (isSuper || (user && p.user_id === user.id)) return { exists: true, allowed: true };
+    if (!user || p.status !== 'published') return { exists: true, allowed: false };
+    return { exists: true, allowed: hasPermKey(keys, 'community.detail.access') || hasPermKey(keys, 'community.access') };
+  }
+
+  return { exists: false, allowed: false };
+}
+
 /**
  * 点赞/取消点赞内容
- * target_type: 'article', 'comment', 'image', 'image_comment', 'novel_chapter'
+ * target_type: 'article', 'comment', 'image', 'image_comment', 'novel_chapter', 'community_post'
  */
 router.post('/api/like/:targetType/:targetId', isAuthenticated, (req, res) => {
   const db = getDb();
@@ -371,24 +446,13 @@ router.post('/api/like/:targetType/:targetId', isAuthenticated, (req, res) => {
     return res.status(400).json({ success: false, error: '不支持的点赞类型' });
   }
 
-  // 检查目标是否存在
-  let targetExists = false;
-  if (targetType === 'article') {
-    targetExists = Boolean(queryOne(db, 'SELECT id FROM articles WHERE id = ?', [targetId]));
-  } else if (targetType === 'comment') {
-    targetExists = Boolean(queryOne(db, 'SELECT id FROM comments WHERE id = ?', [targetId]));
-  } else if (targetType === 'image') {
-    targetExists = Boolean(queryOne(db, 'SELECT id FROM images WHERE id = ?', [targetId]));
-  } else if (targetType === 'image_comment') {
-    targetExists = Boolean(queryOne(db, 'SELECT id FROM image_comments WHERE id = ?', [targetId]));
-  } else if (targetType === 'novel_chapter') {
-    targetExists = Boolean(queryOne(db, 'SELECT id FROM novel_chapters WHERE id = ?', [targetId]));
-  } else if (targetType === 'community_post') {
-    targetExists = Boolean(queryOne(db, 'SELECT id FROM community_posts WHERE id = ?', [targetId]));
-  }
-
-  if (!targetExists) {
+  // 检查目标是否存在且当前用户具备访问/预览权限
+  const targetCheck = canAccessLikeTarget(db, req, targetType, targetId);
+  if (!targetCheck.exists) {
     return res.status(404).json({ success: false, error: '目标不存在' });
+  }
+  if (!targetCheck.allowed) {
+    return res.status(403).json({ success: false, error: '您没有操作该内容的权限' });
   }
 
   // 检查是否已点赞
@@ -483,6 +547,11 @@ router.get('/api/like/:targetType/:targetId/status', isAuthenticated, (req, res)
   const targetType = req.params.targetType;
   const targetId = parseInt(req.params.targetId);
 
+  const targetCheck = canAccessLikeTarget(db, req, targetType, targetId);
+  if (!targetCheck.allowed) {
+    return res.status(403).json({ success: false, error: '无权查看此内容点赞状态' });
+  }
+
   const existing = queryOne(db,
     'SELECT id, like_type FROM content_likes WHERE user_id = ? AND target_type = ? AND target_id = ?',
     [userId, targetType, targetId]
@@ -512,6 +581,11 @@ router.get('/api/like/:targetType/:targetId/users', (req, res) => {
   const targetId = parseInt(req.params.targetId);
   const limit = Math.min(parseInt(req.query.limit) || 10, 50);
 
+  const targetCheck = canAccessLikeTarget(db, req, targetType, targetId);
+  if (!targetCheck.allowed) {
+    return res.status(403).json({ success: false, error: '无权查看此内容点赞用户' });
+  }
+
   const users = queryAll(db,
     `SELECT u.id, u.username, u.nickname, u.avatar, l.created_at as liked_at
      FROM content_likes l
@@ -528,24 +602,26 @@ router.get('/api/like/:targetType/:targetId/users', (req, res) => {
 // ==================== 社区动态 ====================
 
 /**
- * 发布动态
+ * 发布动态（需 community.posts.create 权限，先鉴权后落盘，带 60 秒防重提交）
  */
-router.post('/api/community/posts', isAuthenticated, dynamicsUpload.array('images', 9), (req, res) => {
+router.post('/api/community/posts', hasFrontendPermission('community.posts.create'), dynamicsUpload.array('images', 9), (req, res) => {
   const db = getDb();
   const userId = req.session.user.id;
   const { content } = req.body;
 
-  if (!content || !content.trim()) {
+  const cleanupUploaded = () => {
     if (req.files && req.files.length > 0) {
       req.files.forEach(f => { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } });
     }
+  };
+
+  if (!content || !content.trim()) {
+    cleanupUploaded();
     return res.status(400).json({ success: false, error: '动态内容不能为空' });
   }
 
   if (content.length > 2000) {
-    if (req.files && req.files.length > 0) {
-      req.files.forEach(f => { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } });
-    }
+    cleanupUploaded();
     return res.status(400).json({ success: false, error: '动态内容不能超过2000字' });
   }
 
@@ -554,16 +630,32 @@ router.post('/api/community/posts', isAuthenticated, dynamicsUpload.array('image
     if (req.files && req.files.length > 0) {
       for (const file of req.files) {
         if (!validateMagicBytesFile(file.path, file.mimetype)) {
-          req.files.forEach(f => { try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ } });
+          cleanupUploaded();
           return res.status(400).json({ success: false, error: '上传的图片文件校验失败，请上传真实图片' });
         }
         imagePaths.push('/uploads/dynamics/' + file.filename);
       }
     }
 
+    const trimmed = content.trim();
+    const imagesJson = JSON.stringify(imagePaths);
+    // 写入防重：60 秒内禁止同一用户重复发布完全一致的动态
+    const dupPost = queryOne(
+      db,
+      `SELECT id FROM community_posts
+       WHERE user_id = ? AND TRIM(content) = ? AND images = ?
+         AND status != 'deleted'
+         AND created_at >= datetime('now', '-60 seconds')`,
+      [userId, trimmed, imagesJson]
+    );
+    if (dupPost) {
+      cleanupUploaded();
+      return res.status(409).json({ success: false, error: '请勿重复发布相同内容的动态' });
+    }
+
     const result = db.run(
       'INSERT INTO community_posts (user_id, content, images) VALUES (?, ?, ?)',
-      [userId, content.trim(), JSON.stringify(imagePaths)]
+      [userId, trimmed, imagesJson]
     );
 
     res.json({
@@ -571,14 +663,15 @@ router.post('/api/community/posts', isAuthenticated, dynamicsUpload.array('image
       data: { id: result.lastInsertRowid, message: '动态发布成功' }
     });
   } catch (err) {
+    cleanupUploaded();
     res.status(500).json({ success: false, error: `发布失败: ${err.message}` });
   }
 });
 
 /**
- * 获取动态列表（分页，公开接口）
+ * 获取动态列表（需 community.access 权限）
  */
-router.get('/api/community/posts', (req, res) => {
+router.get('/api/community/posts', hasFrontendPermission('community.access'), (req, res) => {
   const db = getDb();
   const page = parseInt(req.query.page) || 1;
   const limit = Math.min(parseInt(req.query.limit) || 20, 50);
@@ -622,11 +715,12 @@ router.get('/api/community/posts', (req, res) => {
 });
 
 /**
- * 获取动态详情
+ * 获取动态详情（需 community.detail.access 权限）
  */
-router.get('/api/community/posts/:id', (req, res) => {
+router.get('/api/community/posts/:id', hasFrontendPermission('community.detail.access'), (req, res) => {
   const db = getDb();
   const postId = parseInt(req.params.id);
+  const me = req.session.user;
 
   try {
     const post = queryOne(db,
@@ -637,7 +731,9 @@ router.get('/api/community/posts/:id', (req, res) => {
       [postId]
     );
 
-    if (!post) {
+    const keys = resolveUserPermKeys(req);
+    const canSeeNonPublished = me && (me.role === 'super_admin' || (post && post.user_id === me.id) || hasPermKey(keys, 'comments.manage'));
+    if (!post || (post.status !== 'published' && !canSeeNonPublished)) {
       return res.status(404).json({ success: false, error: '动态不存在' });
     }
 
@@ -691,6 +787,7 @@ router.delete('/api/community/posts/:id', isAuthenticated, (req, res) => {
     } catch (e) { /* 忽略 */ }
 
     db.run('DELETE FROM community_posts WHERE id = ?', [postId]);
+    clearUploadDecisionCache();
     res.json({ success: true, message: '动态已删除' });
   } catch (err) {
     res.status(500).json({ success: false, error: `删除失败: ${err.message}` });
@@ -698,9 +795,9 @@ router.delete('/api/community/posts/:id', isAuthenticated, (req, res) => {
 });
 
 /**
- * 发表动态评论
+ * 发表动态评论（需 community.detail.access 权限）
  */
-router.post('/api/community/posts/:id/comments', isAuthenticated, (req, res) => {
+router.post('/api/community/posts/:id/comments', hasFrontendPermission('community.detail.access'), (req, res) => {
   const db = getDb();
   const userId = req.session.user.id;
   const postId = parseInt(req.params.id);
@@ -758,14 +855,19 @@ router.post('/api/community/posts/:id/comments', isAuthenticated, (req, res) => 
 });
 
 /**
- * 获取动态评论列表
+ * 获取动态评论列表（需 community.detail.access 权限）
  */
-router.get('/api/community/posts/:id/comments', (req, res) => {
+router.get('/api/community/posts/:id/comments', hasFrontendPermission('community.detail.access'), (req, res) => {
   const db = getDb();
   const postId = parseInt(req.params.id);
   const page = parseInt(req.query.page) || 1;
   const limit = Math.min(parseInt(req.query.limit) || 20, 50);
   const offset = (page - 1) * limit;
+
+  const post = queryOne(db, "SELECT id FROM community_posts WHERE id = ? AND status = 'published'", [postId]);
+  if (!post) {
+    return res.status(404).json({ success: false, error: '动态不存在' });
+  }
 
   try {
     const total = queryOne(db,

@@ -70,11 +70,13 @@
                 <td><%= app.reason || '无' %></td>
                 <td><%= new Date(app.created_at).toLocaleString('zh-CN') %></td>
                 <td class="actions">
-                  <% if (app.canApprove) { %>
+                  <% if (app.canApprove && (typeof canApproveHere === 'undefined' || canApproveHere)) { %>
                     <button class="btn btn-small btn-success" onclick="approveApplication(<%= app.id %>)">✓ 批准</button>
                     <button class="btn btn-small btn-danger" onclick="rejectApplication(<%= app.id %>)">✗ 拒绝</button>
-                  <% } else { %>
+                  <% } else if (!app.canApprove) { %>
                     <span class="cannot-approve" title="<%= app.canApproveReason %>"><%= app.canApproveReason %></span>
+                  <% } else { %>
+                    <span class="cannot-approve">仅限只读查看</span>
                   <% } %>
                 </td>
               </tr>
@@ -97,9 +99,12 @@
     </div>
     <div class="section-body">
       <div class="alert alert-warning">
-        <span>⚠️</span> 提示：高危权限（🔴）仅超级管理员可授予/撤销；超高危权限（☣）同样仅超管可操作且申请需三级审批；普通管理员仅可授予/撤销基础权限。授予的权限立即生效并写入审计日志。
+        <span>⚠️</span> 提示：高危权限（🔴）仅超级管理员可授予/撤销；超高危权限（☣）同样仅超管可操作且申请需三级审批；持有授权/撤销权限的管理员仅可操作基础权限。授予的权限立即生效并写入审计日志。
       </div>
-      <table class="admin-table">
+      <div style="margin-bottom:12px;display:flex;gap:10px;flex-wrap:wrap;">
+        <input type="text" id="adminUserSearchInput" class="form-control" style="max-width:300px;" placeholder="🔍 搜索用户名或邮箱...">
+      </div>
+      <table class="admin-table" id="adminUsersPermTable">
         <thead>
           <tr>
             <th>用户</th>
@@ -162,23 +167,30 @@
                 <td class="actions">
                   <% if (u.role !== 'super_admin') { %>
                     <% var _pMap2 = typeof userPerms !== 'undefined' ? userPerms : {}; var _perms2 = _pMap2[u.id] || [] %>
-                    <button class="btn btn-small btn-primary" onclick="showGrantModal(<%= u.id %>, this)"
-                      data-username="<%= u.username %>"
-                      data-owned="<%- encodeURIComponent(JSON.stringify(_perms2)) %>">授予权限</button>
-                    <% if (_perms2.length > 0) { %>
-                      <% 
-                        var permNamesMap = {};
-                        _perms2.forEach(function(pk) {
-                          var pInfo = permissions.find(function(p) { return p.perm_key === pk; });
-                          permNamesMap[pk] = pInfo ? pInfo.perm_name : pk;
-                        });
-                      %>
-                      <button class="btn btn-small btn-danger" onclick="showRevokeModal(<%= u.id %>, this)" 
-                        data-username="<%= u.username %>" 
-                        data-perms="<%- encodeURIComponent(JSON.stringify(_perms2)) %>"
-                        data-perm-names="<%- encodeURIComponent(JSON.stringify(permNamesMap)) %>">撤销权限</button>
-                    <% } else { %>
-                      <span style="color: var(--gray-400); font-size: var(--text-xs);">无权限可撤销</span>
+                    <% if (typeof canGrant === 'undefined' || canGrant) { %>
+                      <button class="btn btn-small btn-primary" onclick="showGrantModal(<%= u.id %>, this)"
+                        data-username="<%= u.username %>"
+                        data-owned="<%- encodeURIComponent(JSON.stringify(_perms2)) %>">授予权限</button>
+                    <% } %>
+                    <% if (typeof canRevoke === 'undefined' || canRevoke) { %>
+                      <% if (_perms2.length > 0) { %>
+                        <%
+                          var permNamesMap = {};
+                          _perms2.forEach(function(pk) {
+                            var pInfo = permissions.find(function(p) { return p.perm_key === pk; });
+                            permNamesMap[pk] = pInfo ? pInfo.perm_name : pk;
+                          });
+                        %>
+                        <button class="btn btn-small btn-danger" onclick="showRevokeModal(<%= u.id %>, this)"
+                          data-username="<%= u.username %>"
+                          data-perms="<%- encodeURIComponent(JSON.stringify(_perms2)) %>"
+                          data-perm-names="<%- encodeURIComponent(JSON.stringify(permNamesMap)) %>">撤销权限</button>
+                      <% } else { %>
+                        <span style="color: var(--gray-400); font-size: var(--text-xs);">无权限可撤销</span>
+                      <% } %>
+                    <% } %>
+                    <% if (typeof canGrant !== 'undefined' && !canGrant && !canRevoke) { %>
+                      <span style="color: var(--gray-400); font-size: var(--text-xs);">仅查看</span>
                     <% } %>
                   <% } else { %>
                     <span style="color: var(--gray-400); font-size: var(--text-xs);">超级管理员</span>
@@ -205,6 +217,15 @@
       </h2>
     </div>
     <div class="section-body">
+      <div style="margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;">
+        <input type="text" id="adminPermSearchInput" class="form-control" style="max-width:300px;" placeholder="🔍 搜索权限名、perm_key 或说明...">
+        <select id="adminPermRiskFilter" class="form-control" style="width:auto;">
+          <option value="all">全部风险等级</option>
+          <option value="basic">基础权限</option>
+          <option value="high">🔴 高危</option>
+          <option value="ultra">☣ 超高危</option>
+        </select>
+      </div>
       <%# 分类元数据：key → 名称/图标/说明；旧库无 category 列时按 perm_key 推断 %>
       <%
         var CATEGORY_META = [
@@ -311,7 +332,6 @@
                     <div style="font-size:var(--text-xs);color:var(--gray-400);">
                       一级：<%= app.admin_approver_name || (app.superior_name || '超管兜底') %>
                       <% if (app.approved_by_admin_at) { %><div style="font-size:var(--text-xs);color:var(--gray-400);">一级通过：<%= new Date(app.approved_by_admin_at).toLocaleString('zh-CN') %></div><% } %>
-                      <% if (app.approved_by_admin_at) { %><div style="font-size:var(--text-xs);color:var(--gray-400);">一级通过：<%= new Date(app.approved_by_admin_at).toLocaleString('zh-CN') %></div><% } %>
                     </div>
                   <% } else if (app.status === 'approved') { %>
                     <div style="font-size:var(--text-sm);">一级：<%= app.admin_approver_name || '-' %> <% if (app.approved_by_admin_at) { %>· <%= new Date(app.approved_by_admin_at).toLocaleString('zh-CN') %><% } %></div>
@@ -353,6 +373,7 @@
     <div class="modal-body">
       <input type="hidden" id="grantUserId">
       <p>请选择要授予的权限（高危🔴 / 超高危☣ 权限仅超级管理员可授予）：</p>
+      <input type="text" id="grantModalSearch" class="form-control" style="margin-bottom:8px;" placeholder="🔍 过滤权限...">
       <div id="grantPermList" class="perm-checkboxes"></div>
     </div>
     <div class="modal-footer">
@@ -372,6 +393,7 @@
     <div class="modal-body">
       <input type="hidden" id="revokeUserId">
       <p>请选择要撤销的权限：</p>
+      <input type="text" id="revokeModalSearch" class="form-control" style="margin-bottom:8px;" placeholder="🔍 过滤权限...">
       <div id="revokePermList" class="perm-checkboxes"></div>
     </div>
     <div class="modal-footer">
@@ -404,7 +426,7 @@
 
 <script>
 // 全量权限点（服务端渲染注入）与当前操作者角色（用于高危权限分级展示）
-var ALL_PERMS = <%- JSON.stringify(permissions).replace(/</g, '\\u003c') %>;
+var ALL_PERMS = <%- jsJson(permissions) %>;
 var CURRENT_USER_ROLE = '<%= user.role %>';
 
 function getCsrfToken() {
@@ -472,31 +494,31 @@ function confirmGrant() {
     return;
   }
 
-  var requests = [];
-  checkboxes.forEach(function(cb) {
-    requests.push(
-      fetch('/admin/permissions/grant', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': getCsrfToken()
-        },
-        body: JSON.stringify({
-          user_id: userId,
-          perm_key: cb.value,
-          _csrf: getCsrfToken()
-        })
-      })
-    );
-  });
-
-  Promise.all(requests).then(function(responses) {
-    var denied = responses.filter(function(r) { return r.status === 403 || r.status === 400; });
-    if (denied.length > 0) {
-      alert('部分权限授予被拒绝（可能为高危权限或参数错误），请刷新后重试');
+  var permKeys = Array.prototype.map.call(checkboxes, function(cb) { return cb.value; });
+  fetch('/admin/permissions/batch-grant', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
+    },
+    body: JSON.stringify({
+      user_id: userId,
+      perm_keys: permKeys,
+      _csrf: getCsrfToken()
+    })
+  })
+  .then(function(res) { return res.json(); })
+  .then(function(data) {
+    if (!data.success) {
+      alert(data.error || '授予权限失败');
+      return;
+    }
+    if (data.skipped && data.skipped.length > 0 && data.granted.length === 0) {
+      alert(data.skipped[0].reason || '未授予任何权限');
     }
     location.reload();
-  }).catch(function(err) {
+  })
+  .catch(function(err) {
     alert('授予权限失败: ' + err.message);
   });
 }
@@ -556,40 +578,94 @@ function closeRevokeModal() {
 function confirmRevoke() {
   var userId = document.getElementById('revokeUserId').value;
   var checkboxes = document.querySelectorAll('input[name="revoke_perms"]:checked');
-  
+
   if (checkboxes.length === 0) {
     alert('请选择要撤销的权限');
     return;
   }
-  
+
   if (!confirm('确定要撤销选中的 ' + checkboxes.length + ' 个权限吗？')) {
     return;
   }
-  
-  var requests = [];
-  checkboxes.forEach(function(cb) {
-    requests.push(
-      fetch('/admin/permissions/revoke', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': getCsrfToken()
-        },
-        body: JSON.stringify({
-          user_id: userId,
-          perm_key: cb.value,
-          _csrf: getCsrfToken()
-        })
-      })
-    );
-  });
-  
-  Promise.all(requests).then(function() {
+
+  var permKeys = Array.prototype.map.call(checkboxes, function(cb) { return cb.value; });
+  fetch('/admin/permissions/batch-revoke', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': getCsrfToken()
+    },
+    body: JSON.stringify({
+      user_id: userId,
+      perm_keys: permKeys,
+      _csrf: getCsrfToken()
+    })
+  })
+  .then(function(res) { return res.json(); })
+  .then(function(data) {
+    if (!data.success) {
+      alert(data.error || '撤销权限失败');
+      return;
+    }
     location.reload();
-  }).catch(function(err) {
+  })
+  .catch(function(err) {
     alert('撤销权限失败: ' + err.message);
   });
 }
+
+// 用户矩阵搜索 & 权限列表筛选 & 弹窗内权限搜索
+(function() {
+  var uSearch = document.getElementById('adminUserSearchInput');
+  if (uSearch) {
+    uSearch.addEventListener('input', function() {
+      var kw = this.value.trim().toLowerCase();
+      document.querySelectorAll('#adminUsersPermTable tbody tr[data-uid]').forEach(function(tr) {
+        var txt = tr.textContent.toLowerCase();
+        tr.style.display = (!kw || txt.indexOf(kw) !== -1) ? '' : 'none';
+      });
+    });
+  }
+
+  function filterSystemPermTree() {
+    var kw = ((document.getElementById('adminPermSearchInput') || {}).value || '').trim().toLowerCase();
+    var risk = ((document.getElementById('adminPermRiskFilter') || {}).value || 'all');
+    document.querySelectorAll('.perm-group').forEach(function(group) {
+      var shown = 0;
+      group.querySelectorAll('.perm-tree-item').forEach(function(item) {
+        var txt = item.textContent.toLowerCase();
+        var isUltra = Boolean(item.querySelector('.risk-ultra'));
+        var isHigh = !isUltra && Boolean(item.querySelector('.risk-high'));
+        var itemRisk = isUltra ? 'ultra' : (isHigh ? 'high' : 'basic');
+        var ok = (!kw || txt.indexOf(kw) !== -1) && (risk === 'all' || itemRisk === risk);
+        item.style.display = ok ? '' : 'none';
+        if (ok) shown++;
+      });
+      group.style.display = shown > 0 ? '' : 'none';
+    });
+  }
+
+  var pSearch = document.getElementById('adminPermSearchInput');
+  var pRisk = document.getElementById('adminPermRiskFilter');
+  if (pSearch) pSearch.addEventListener('input', filterSystemPermTree);
+  if (pRisk) pRisk.addEventListener('change', filterSystemPermTree);
+
+  function bindModalSearch(inputId, listId) {
+    var inp = document.getElementById(inputId);
+    if (!inp) return;
+    inp.addEventListener('input', function() {
+      var kw = this.value.trim().toLowerCase();
+      var list = document.getElementById(listId);
+      if (!list) return;
+      list.querySelectorAll('.perm-item').forEach(function(item) {
+        var txt = item.textContent.toLowerCase();
+        item.style.display = (!kw || txt.indexOf(kw) !== -1) ? '' : 'none';
+      });
+    });
+  }
+  bindModalSearch('grantModalSearch', 'grantPermList');
+  bindModalSearch('revokeModalSearch', 'revokePermList');
+})();
 
 document.getElementById('grantModal').addEventListener('click', function(e) {
   if (e.target === this) closeGrantModal();

@@ -20,7 +20,8 @@ const router = express.Router();
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { isAuthenticated, hasPermission, getUserPermKeys, hasPermKey } = require('../../middlewares/auth');
+const { isAuthenticated, hasAnyPermission, getUserPermKeys, hasPermKey } = require('../../middlewares/auth');
+const requireArticleWritePerm = hasAnyPermission(['articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.manage'], 'articles.create');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { formatBytes } = require('../../utils/format');
@@ -104,7 +105,7 @@ function safeDownloadName(name) {
 }
 
 // POST /admin/attachments/upload/init - Initialize resumable upload
-router.post('/upload/init', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/upload/init', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const { fileName, fileSize, totalChunks } = req.body;
 
   if (!fileName || !fileSize || !totalChunks) {
@@ -150,7 +151,7 @@ router.post('/upload/init', isAuthenticated, hasPermission('articles.manage'), (
 });
 
 // POST /admin/attachments/upload/chunk - Upload a single chunk
-router.post('/upload/chunk', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/upload/chunk', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const uploadId = req.headers['x-upload-id'];
   const chunkIndex = parseInt(req.headers['x-chunk-index'], 10);
 
@@ -212,7 +213,7 @@ router.post('/upload/chunk', isAuthenticated, hasPermission('articles.manage'), 
 });
 
 // GET /admin/attachments/upload/status/:uploadId - Check upload progress
-router.get('/upload/status/:uploadId', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.get('/upload/status/:uploadId', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const session = uploadSessions.get(req.params.uploadId);
   if (!session) {
     return res.json({ exists: false });
@@ -233,7 +234,7 @@ router.get('/upload/status/:uploadId', isAuthenticated, hasPermission('articles.
 });
 
 // POST /admin/attachments/upload/merge - Merge chunks into final file
-router.post('/upload/merge', isAuthenticated, hasPermission('articles.manage'), async (req, res) => {
+router.post('/upload/merge', isAuthenticated, requireArticleWritePerm, async (req, res) => {
   const { uploadId } = req.body;
 
   if (!uploadId) {
@@ -331,7 +332,7 @@ router.post('/upload/cancel', isAuthenticated, (req, res) => {
 });
 
 // POST /admin/attachments/save - Save attachment record
-router.post('/save', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/save', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const db = req.db;
   const { article_id, original_name, file_name, file_path, file_size } = req.body;
 
@@ -371,7 +372,7 @@ router.post('/save', isAuthenticated, hasPermission('articles.manage'), (req, re
 });
 
 // POST /admin/attachments/batch-save - Save multiple attachment records
-router.post('/batch-save', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/batch-save', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const db = req.db;
   const { article_id, attachments } = req.body;
 
@@ -400,7 +401,7 @@ router.post('/batch-save', isAuthenticated, hasPermission('articles.manage'), (r
 });
 
 // GET /admin/attachments/list/:articleId - List attachments for an article
-router.get('/list/:articleId', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.get('/list/:articleId', isAuthenticated, hasAnyPermission(['articles.view', 'articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.manage'], 'articles.view'), (req, res) => {
   const db = req.db;
   const attachments = queryAll(db,
     'SELECT * FROM article_attachments WHERE article_id = ? ORDER BY created_at ASC',
@@ -410,12 +411,21 @@ router.get('/list/:articleId', isAuthenticated, hasPermission('articles.manage')
 });
 
 // POST /admin/attachments/delete/:id - Delete attachment
-router.post('/delete/:id', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/delete/:id', isAuthenticated, hasAnyPermission(['articles.edit.own', 'articles.edit.all', 'articles.delete.own', 'articles.delete.all', 'articles.manage'], 'articles.edit.own'), (req, res) => {
   const db = req.db;
   const att = queryOne(db, 'SELECT * FROM article_attachments WHERE id = ?', [req.params.id]);
 
   if (!att) {
     return res.status(404).json({ error: '附件不存在' });
+  }
+
+  const user = req.session.user;
+  const keys = res.locals.userPermissions || [];
+  if (user.role !== 'super_admin' && !hasPermKey(keys, 'articles.edit.all') && !hasPermKey(keys, 'articles.delete.all')) {
+    const art = att.article_id ? queryOne(db, 'SELECT author_id FROM articles WHERE id = ?', [att.article_id]) : null;
+    if (att.uploaded_by !== user.id && (!art || art.author_id !== user.id)) {
+      return res.status(403).json({ error: '无权删除他人附件' });
+    }
   }
 
   const filePath = safeResolveAttachment(att.file_path);
@@ -480,7 +490,7 @@ router.get('/download/:id', isAuthenticated, (req, res) => {
 });
 
 // POST /admin/attachments/update-article - Update article_id for orphan attachments
-router.post('/update-article', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/update-article', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const db = req.db;
   const { attachment_ids, article_id } = req.body;
 
@@ -502,7 +512,7 @@ router.post('/update-article', isAuthenticated, hasPermission('articles.manage')
 });
 
 // POST /admin/attachments/cleanup - Remove attachments not in provided list for an article
-router.post('/cleanup', isAuthenticated, hasPermission('articles.manage'), (req, res) => {
+router.post('/cleanup', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const db = req.db;
   const { article_id, keep_ids } = req.body;
 

@@ -13,14 +13,14 @@
 
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, hasPermission } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission } = require('../../middlewares/auth');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 
 // ============ 评论管理 ============
 
 // 评论列表页：同时查询文章评论与媒体（图片）评论，前端分两个标签展示
-router.get('/comments', isAuthenticated, hasPermission('comments.manage'), (req, res) => {
+router.get('/comments', isAuthenticated, hasAnyPermission(['comments.manage', 'articles.comment.moderate'], 'comments.manage'), (req, res) => {
   const db = req.db;
   // 文章评论（关联文章标题与评论者用户名，标记 comment_type='article'）
   const comments = queryAll(db, `
@@ -51,7 +51,7 @@ router.get('/comments', isAuthenticated, hasPermission('comments.manage'), (req,
 // ===== 文章评论操作 =====
 
 // 批准文章评论：状态置 approved
-router.post('/comments/approve/:id', isAuthenticated, hasPermission('comments.manage'), (req, res) => {
+router.post('/comments/approve/:id', isAuthenticated, hasAnyPermission(['comments.manage', 'articles.comment.moderate'], 'articles.comment.moderate'), (req, res) => {
   const db = req.db;
   const comment = queryOne(db, 'SELECT c.id, c.content, a.title as article_title FROM comments c LEFT JOIN articles a ON c.article_id = a.id WHERE c.id = ?', [req.params.id]);
   db.run("UPDATE comments SET status = 'approved' WHERE id = ?", [req.params.id]);
@@ -63,7 +63,7 @@ router.post('/comments/approve/:id', isAuthenticated, hasPermission('comments.ma
 });
 
 // 驳回文章评论：状态置 rejected
-router.post('/comments/reject/:id', isAuthenticated, hasPermission('comments.manage'), (req, res) => {
+router.post('/comments/reject/:id', isAuthenticated, hasAnyPermission(['comments.manage', 'articles.comment.moderate'], 'articles.comment.moderate'), (req, res) => {
   const db = req.db;
   const comment = queryOne(db, 'SELECT c.id, c.content, a.title as article_title FROM comments c LEFT JOIN articles a ON c.article_id = a.id WHERE c.id = ?', [req.params.id]);
   db.run("UPDATE comments SET status = 'rejected' WHERE id = ?", [req.params.id]);

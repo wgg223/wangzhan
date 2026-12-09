@@ -19,7 +19,7 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const { isAuthenticated, hasPermission, isSuperAdmin, ROLE_HIERARCHY, ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin, validatePassword } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, isSuperAdmin, ROLE_HIERARCHY, ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin, validatePassword } = require('../../middlewares/auth');
 const { saveDatabase, queryAll, queryOne, generateUid } = require('../../config/database');
 const { grantDefaultPermissions, grantAdminDefaultPermissions } = require('../../config/db-helpers');
 const { logActivity } = require('../../config/activity');
@@ -32,9 +32,14 @@ const { runBatchUserAction, MAX_ERRORS } = require('../../services/batch-user-op
 
 // ============ 用户管理 ============
 
-// 用户列表页（非超管只读：前端按 readOnly 隐藏操作按钮）
-// 支持关键词（用户名/邮箱）、角色、状态过滤与分页（每页 50 条）
-router.get('/users', isAuthenticated, hasPermission('users.manage'), (req, res) => {
+function isUserInVisibleScope(db, actor, targetId) {
+  const visibleIds = getVisibleUserIds(db, actor);
+  if (!visibleIds) return true;
+  return visibleIds.has(Number(targetId));
+}
+
+// 用户列表页（支持关键词/角色/状态过滤与分页，每页 50 条）
+router.get('/users', isAuthenticated, hasAnyPermission(['users.view', 'users.create', 'users.edit', 'users.delete', 'users.disable', 'users.role.manage', 'users.manage'], 'users.view'), (req, res) => {
   const db = req.db;
 
   const keyword = (req.query.keyword || '').trim();
@@ -104,9 +109,8 @@ router.get('/users', isAuthenticated, hasPermission('users.manage'), (req, res) 
   });
 });
 
-// 手动创建账户（仅超管）
-// 密码哈希使用异步 bcrypt，避免 hashSync 同步计算阻塞事件循环（单次约 60~100ms CPU）
-router.post('/users/create', isAuthenticated, isSuperAdmin, async (req, res) => {
+// 手动创建账户（需 users.create，超高危权限；super_admin 自动放行）
+router.post('/users/create', isAuthenticated, hasPermission('users.create'), async (req, res) => {
   try {
     const db = req.db;
     const { username, email, password, role } = req.body;
@@ -148,10 +152,14 @@ router.post('/users/create', isAuthenticated, isSuperAdmin, async (req, res) => 
     db.run("INSERT INTO users (uid, username, password, email, role, status) VALUES (?, ?, ?, ?, ?, 'active')",
       [newUid, username, hashedPassword, email || '', userRole]);
 
-    // 为新用户授予默认权限
+    // 为新用户授予默认权限（若创建为 admin 则按管理员最小权限集仅授审批权+公开基础访问）
     const newUser = queryOne(db, 'SELECT id FROM users WHERE username = ?', [username]);
     if (newUser) {
-      grantDefaultPermissions(db, newUser.id, req.session.user.id);
+      if (userRole === 'admin') {
+        grantAdminDefaultPermissions(db, newUser.id, req.session.user.id);
+      } else {
+        grantDefaultPermissions(db, newUser.id, req.session.user.id);
+      }
     }
 
     saveDatabase();
@@ -165,9 +173,16 @@ router.post('/users/create', isAuthenticated, isSuperAdmin, async (req, res) => 
 
 // 批准账户（pending→active 或重新启用），并发送站内通知
 // 已自行注销的账号（deactivated_at 非空）禁止重新启用，仅可删除
-router.post('/users/approve/:id', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/users/approve/:id', isAuthenticated, hasPermission('users.disable'), (req, res) => {
   const db = req.db;
-  const targetUser = queryOne(db, 'SELECT username, status, deactivated_at FROM users WHERE id = ?', [req.params.id]);
+  if (!isUserInVisibleScope(db, req.session.user, req.params.id)) {
+    return res.status(403).json({ error: '无权操作下级树之外的用户' });
+  }
+  const targetUser = queryOne(db, 'SELECT id, role, username, status, deactivated_at FROM users WHERE id = ?', [req.params.id]);
+  if (targetUser && req.session.user.role !== 'super_admin') {
+    const check = canOperateUser(req.session.user, targetUser);
+    if (!check.ok) return res.status(403).json({ error: check.reason });
+  }
 
   if (targetUser && targetUser.deactivated_at) {
     return res.redirect('/admin/users?error=' + encodeURIComponent('该账号已由用户自行注销，无法重新启用。如需移除，请直接删除该账号。'));
@@ -195,8 +210,11 @@ router.post('/users/approve/:id', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // 禁用账户（多重保护：不能禁自己、不能禁同级/更高、不能禁最后一名超管）
-router.post('/users/disable/:id', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/users/disable/:id', isAuthenticated, hasPermission('users.disable'), (req, res) => {
   const db = req.db;
+  if (!isUserInVisibleScope(db, req.session.user, req.params.id)) {
+    return res.status(403).json({ error: '无权操作下级树之外的用户' });
+  }
 
   if (parseInt(req.params.id) === req.session.user.id) {
     return res.status(400).json({ error: '不能禁用当前登录的管理员账户' });
@@ -242,14 +260,15 @@ router.post('/users/disable/:id', isAuthenticated, isSuperAdmin, (req, res) => {
   res.redirect('/admin/users');
 });
 
-// 修改用户角色（仅超管；白名单 + 可操作校验 + 锁死保护 + 高危二次确认）
-// P0-2 修复：改角色属于高危提权操作，要求操作者输入本人密码二次确认，
-//           防止账号被他人登入后单点篡改角色；审计 detail 记录确认状态。
-router.post('/users/role/:id', isAuthenticated, isSuperAdmin, (req, res) => {
+// 修改用户角色（需 users.role.manage；白名单 + 可操作校验 + 锁死保护 + 高危二次确认）
+router.post('/users/role/:id', isAuthenticated, hasPermission('users.role.manage'), (req, res) => {
   const db = req.db;
+  if (!isUserInVisibleScope(db, req.session.user, req.params.id)) {
+    return res.status(403).json({ error: '无权操作下级树之外的用户' });
+  }
   const { role, confirm_password } = req.body;
 
-  const targetUser = queryOne(db, 'SELECT username, role FROM users WHERE id = ?', [req.params.id]);
+  const targetUser = queryOne(db, 'SELECT id, username, role FROM users WHERE id = ?', [req.params.id]);
   if (!targetUser) {
     return res.status(404).json({ error: '用户不存在' });
   }
@@ -281,8 +300,8 @@ router.post('/users/role/:id', isAuthenticated, isSuperAdmin, (req, res) => {
   }
 
   db.run('UPDATE users SET role = ? WHERE id = ?', [role, req.params.id]);
-  // 最小权限原则：晋升 admin 仅授予管理员最小权限集（基础访问 + 用户管理 + 站点统计），
-  // 其余权限（含高危/超高危）由本人走权限申请流程（三级审批）
+  // 最小权限原则：晋升 admin 仅默认授予审批权限与公开基础访问，
+  // 其余管理权限（含原 users.manage / site_stats.view）需本人走权限申请流程
   if (role === 'admin') {
     grantAdminDefaultPermissions(db, req.params.id, req.session.user.id);
   }
@@ -293,15 +312,18 @@ router.post('/users/role/:id', isAuthenticated, isSuperAdmin, (req, res) => {
   res.redirect('/admin/users');
 });
 
-// 删除用户（与禁用同样的保护逻辑）
-router.post('/users/delete/:id', isAuthenticated, isSuperAdmin, (req, res) => {
+// 删除用户（需 users.delete；与禁用同样的保护逻辑）
+router.post('/users/delete/:id', isAuthenticated, hasPermission('users.delete'), (req, res) => {
   const db = req.db;
+  if (!isUserInVisibleScope(db, req.session.user, req.params.id)) {
+    return res.status(403).json({ error: '无权操作下级树之外的用户' });
+  }
 
   if (parseInt(req.params.id) === req.session.user.id) {
     return res.status(400).json({ error: '不能删除当前登录的管理员账户' });
   }
 
-  const targetUser = queryOne(db, 'SELECT username, role FROM users WHERE id = ?', [req.params.id]);
+  const targetUser = queryOne(db, 'SELECT id, username, role FROM users WHERE id = ?', [req.params.id]);
   if (!targetUser) {
     return res.status(404).json({ error: '用户不存在' });
   }
@@ -531,7 +553,7 @@ function mapImportHeaders(headers) {
 }
 
 // 导入模板下载（?format=csv|xlsx，默认 csv；CSV 带 UTF-8 BOM 便于 Excel 中文直开）
-router.get('/users/import-template', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/users/import-template', isAuthenticated, hasPermission('users.create'), (req, res) => {
   const format = (req.query.format || 'csv').toLowerCase();
   const headers = ['username', 'password', 'email', 'role', 'superior', 'permissions'];
   const rows = [
@@ -562,10 +584,8 @@ router.get('/users/import-template', isAuthenticated, isSuperAdmin, (req, res) =
   res.send(csv);
 });
 
-// 批量导入用户（仅超管）：支持 CSV（UTF-8/GBK 自动识别）/ Excel；
-// 表头必含 username/password，可选 email/role/superior（对应上级管理员用户名）/permissions（权限键，逗号或分号分隔，如 articles.view, image-share.upload）。
-// 采用两段式写入：先创建全部用户（支持同文件内互相指定上级），再统一解析并校验上级链。
-router.post('/users/import', isAuthenticated, isSuperAdmin, importUpload.single('file'), async (req, res) => {
+// 批量导入用户（需 users.create）：支持 CSV（UTF-8/GBK 自动识别）/ Excel；
+router.post('/users/import', isAuthenticated, hasPermission('users.create'), importUpload.single('file'), async (req, res) => {
   const db = req.db;
   if (!req.file) {
     return res.status(400).json({ error: '请选择要导入的 CSV 或 Excel 文件' });

@@ -13,6 +13,14 @@
  * 全部索引用 IF NOT EXISTS 包裹，重复执行安全。
  */
 
+function createUniqueIndexSafe(db, sql, label) {
+  try {
+    db.run(sql);
+  } catch (err) {
+    console.warn(`[数据库索引] ${label || sql} 未立即生效（存量库可能存在重复数据，请前往后台「服务器维护 → 数据库去重」清理）:`, err.message);
+  }
+}
+
 function createIndexes(db) {
   if (!db) return;
 
@@ -116,9 +124,16 @@ function createIndexes(db) {
     db.run('CREATE INDEX IF NOT EXISTS idx_conversations_users ON conversations(user1_id, user2_id)');
     db.run('CREATE INDEX IF NOT EXISTS idx_private_messages_read ON private_messages(conversation_id, is_read)');
 
+    // 防重唯一索引（安全创建：存量库如有重复仅告警不阻断启动，由后台「数据库去重」工具清理并重建）
+    createUniqueIndexSafe(db, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_settings_key_unique ON ai_settings(setting_key)', 'ai_settings(setting_key)');
+    createUniqueIndexSafe(db, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_article_drafts_user_article_unique ON article_drafts(user_id, article_id) WHERE article_id IS NOT NULL', 'article_drafts(user_id, article_id)');
+    createUniqueIndexSafe(db, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_pair_unique ON conversations((CASE WHEN user1_id < user2_id THEN user1_id ELSE user2_id END), (CASE WHEN user1_id < user2_id THEN user2_id ELSE user1_id END))', 'conversations(无序用户对)');
+    createUniqueIndexSafe(db, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_music_tracks_src_unique ON music_tracks(src)', 'music_tracks(src)');
+    createUniqueIndexSafe(db, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_image_categories_name_unique ON image_categories(LOWER(TRIM(name)))', 'image_categories(name)');
+
   } catch (err) {
     console.error('创建索引失败:', err.message);   // 失败不阻断启动（仅影响查询性能）
   }
 }
 
-module.exports = { createIndexes };
+module.exports = { createIndexes, createUniqueIndexSafe };

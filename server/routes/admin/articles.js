@@ -14,7 +14,8 @@
 
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, hasPermission, hasPermKey } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, hasPermKey } = require('../../middlewares/auth');
+const { clearUploadDecisionCache } = require('../../middlewares/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { renderError } = require('../../utils/response');
@@ -24,7 +25,7 @@ const { sanitize } = require('../../utils/html-sanitizer');
 
 // 文章列表：拥有"编辑全部/删除全部"能力者（含 articles.manage）可见全部，其余仅见自己的
 // 细粒度语义：articles.view 为列表查看；articles.edit.all / delete.all 才可管理任意文章
-router.get('/articles', isAuthenticated, hasPermission('articles.view'), (req, res) => {
+router.get('/articles', isAuthenticated, hasAnyPermission(['articles.view', 'articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.delete.own', 'articles.delete.all', 'articles.publish', 'articles.manage'], 'articles.view'), (req, res) => {
   const db = req.db;
   const userPermKeys = res.locals.userPermissions || [];
   let articles;
@@ -95,32 +96,39 @@ router.post('/articles/save', isAuthenticated, (req, res) => {
   const safeContent = sanitize(content);
   let articleId = id;
 
-  // 权限校验：更新需 edit 权限，新建需 create 权限（super_admin 走 hasPermission 已全量放行）
+  // 权限校验：更新需 edit 权限，新建需 create 权限；发布上线需 articles.publish
   const userPermKeys = res.locals.userPermissions || [];
+  const canPublish = req.session.user.role === 'super_admin' || hasPermKey(userPermKeys, 'articles.publish');
+  const requestedStatus = status || 'published';
+  const finalStatus = (requestedStatus === 'published' && !canPublish) ? 'draft' : requestedStatus;
   if (id) {
     if (!hasPermKey(userPermKeys, 'articles.edit.own')) {
       return res.status(403).json({ error: '您没有编辑文章的权限' });
     }
     // 更新：校验文章归属（拥有 edit.all 可编辑任意文章；仅 edit.own 只能改自己的）
-    const existing = queryOne(db, 'SELECT author_id FROM articles WHERE id = ?', [id]);
+    const existing = queryOne(db, 'SELECT author_id, status FROM articles WHERE id = ?', [id]);
     if (existing && !hasPermKey(userPermKeys, 'articles.edit.all') && existing.author_id !== req.session.user.id) {
       return res.status(403).json({ error: '无权编辑此文章' });
     }
+    const updateStatus = (requestedStatus === 'published' && !canPublish && existing && existing.status !== 'published')
+      ? 'draft'
+      : finalStatus;
     db.run('UPDATE articles SET title=?, content=?, category=?, status=?, cover_image=?, location=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-      [title, safeContent, category || '', status || 'published', cover_image || '', locationValue, id]);
+      [title, safeContent, category || '', updateStatus, cover_image || '', locationValue, id]);
   } else {
     if (!hasPermKey(userPermKeys, 'articles.create')) {
       return res.status(403).json({ error: '您没有创建文章的权限' });
     }
-    // 新建：插入后取回自增 id（按 标题+作者 倒序取最新一条）
+    // 新建：插入后取回自增 id（按 标题+作者 倒序取最新一条）；无发布权限则以草稿入库
     db.run('INSERT INTO articles (title, content, category, status, cover_image, location, author_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [title, safeContent, category || '', status || 'published', cover_image || '', locationValue, req.session.user.id]);
+      [title, safeContent, category || '', finalStatus, cover_image || '', locationValue, req.session.user.id]);
     const newArticle = queryOne(db, 'SELECT id FROM articles WHERE title = ? AND author_id = ? ORDER BY id DESC LIMIT 1',
       [title, req.session.user.id]);
     if (newArticle) articleId = newArticle.id;
   }
 
   saveDatabase();
+  clearUploadDecisionCache();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: id ? 'update' : 'create', target_type: 'article', target_id: id || null, target_title: title, detail: (id ? '更新' : '创建') + '文章：' + title, ip: req.ip });
 
   // AJAX请求返回JSON（编辑器无刷新保存）

@@ -1,17 +1,20 @@
 /**
  * 上传目录访问保护中间件
- * 拦截 /uploads/images/* 与 /uploads/ai-images/*，防止未授权直链访问图片文件；
+ * 拦截 /uploads/images/*、/uploads/ai-images/*、/uploads/dynamics/*、/uploads/canvas/*，
+ * 防止未授权直链访问与预览；
  * 拦截 /uploads/attachments/* 与 /uploads/.chunks/*（附件与分片统一走鉴权接口下载）。
  * 必须挂载在 express.static 之前、session 与 req.db 中间件之后。
- * 性能：访问判定带 30 秒短缓存，避免每张图片请求都查数据库。
+ * 性能：访问判定带 30 秒短缓存，支持按用户或全量失效（权限变更即时生效）。
  */
-const { getDb, queryOne } = require('../config/database');
-const { isAdminRole } = require('./auth');
+const { getDb, queryOne, queryAll } = require('../config/database');
+const { resolveUserPermKeys, hasPermKey, GUEST_PUBLIC_PERMS } = require('./auth');
 
-const IMAGES_PREFIX = '/uploads/images/';      // 图片分享目录
-const AI_IMAGES_PREFIX = '/uploads/ai-images/';// AI 生图目录
+const IMAGES_PREFIX = '/uploads/images/';           // 图片分享/文章/小说封面目录
+const AI_IMAGES_PREFIX = '/uploads/ai-images/';     // AI 生图目录
+const DYNAMICS_PREFIX = '/uploads/dynamics/';       // 社区动态图片目录
+const CANVAS_PREFIX = '/uploads/canvas/';           // AI 创作画布素材目录
 const ATTACHMENTS_PREFIX = '/uploads/attachments/'; // 附件目录
-const CHUNKS_PREFIX = '/uploads/.chunks/';     // 分片上传临时目录
+const CHUNKS_PREFIX = '/uploads/.chunks/';          // 分片上传临时目录
 
 // 访问判定短缓存（TTL 30 秒）：避免每张图片请求都命中数据库
 const DECISION_CACHE_TTL = 30 * 1000;
@@ -24,7 +27,6 @@ setInterval(() => {
   for (const [key, entry] of decisionCache) {
     if (now > entry.expires) decisionCache.delete(key);
   }
-  // 超过上限时淘汰最早条目
   if (decisionCache.size > DECISION_CACHE_MAX) {
     const excess = decisionCache.size - DECISION_CACHE_MAX;
     let deleted = 0;
@@ -37,6 +39,23 @@ setInterval(() => {
 }, 60 * 1000);
 
 /**
+ * 主动清理上传访问判定缓存（权限授予/撤销/审批、图片可见性或动态状态变更后调用）
+ * @param {number|string} [userId] - 指定用户 ID 时仅清理该用户缓存；不传时全量清空
+ */
+function clearUploadDecisionCache(userId) {
+  if (userId === undefined || userId === null || userId === '') {
+    decisionCache.clear();
+    return;
+  }
+  const suffix = `:${userId}`;
+  for (const key of decisionCache.keys()) {
+    if (key.endsWith(suffix)) {
+      decisionCache.delete(key);
+    }
+  }
+}
+
+/**
  * 判断可见性是否等于"公开"
  * @param {string} vis - 图片 visibility 字段
  * @returns {boolean} 空值或 'public' 视为公开
@@ -45,137 +64,231 @@ function isPublicVisibility(vis) {
   return !vis || vis === '' || vis === 'public';
 }
 
-/**
- * 返回 403 拒绝访问
- * @param {Object} res - Express 响应对象
- */
 function deny(res) {
   return res.status(403).end();
 }
 
+function isUrlSharedPublicly(db, sourceType, sourceId) {
+  if (!sourceId) return false;
+  const share = queryOne(
+    db,
+    'SELECT id FROM image_shares WHERE source_type = ? AND source_id = ? AND status = 1',
+    [sourceType, sourceId]
+  );
+  return Boolean(share);
+}
+
 /**
- * images 表记录的访问规则（返回是否允许）
- * @param {Object} db - 数据库实例
- * @param {Object} req - Express 请求对象（含 session）
- * @param {Object} image - 图片记录
- * @returns {boolean} true=允许访问
- * 规则：
- *   - 游客：已通过审核 + 公开可见 + 所属分类游客可见；
- *   - 管理员或图片本人：直接放行（含待审核）；
- *   - 其他登录用户：需已审核 + 公开，或 visibility='selected' 且在被授权列表中。
+ * images 表记录的访问规则（含功能模块权限 + 发布状态 + 可见性 + 分享兜底）
  */
 function checkImageAccess(db, req, image) {
-  const user = req.session.user;
+  const user = req.session && req.session.user;
+
+  // 已审核且有公开有效分享链接的图片，允许凭外链展示预览
+  if (image.status === 1 && isUrlSharedPublicly(db, 'image', image.id)) {
+    return true;
+  }
+
+  // 未登录游客：默认无图片分享模块权限（除非通过有效公开分享链访问）
   if (!user) {
-    // 游客：已通过审核 + 公开可见 + 所属分类游客可见
-    if (image.status === 1 && isPublicVisibility(image.visibility)) {
-      const cate = queryOne(db, 'SELECT is_guest FROM image_categories WHERE id = ? AND status = 1', [image.cate_id]);
-      if (cate && cate.is_guest === 1) return true;
-    }
     return false;
   }
-  // 管理员或本人（含待审核图片）
-  if (isAdminRole(user) || user.id === image.user_id) return true;
-  // 其他登录用户：需已通过审核
-  if (image.status !== 1) return false;
+
+  if (user.role === 'super_admin') return true;
+  const keys = resolveUserPermKeys(req);
+  const canReview = hasPermKey(keys, 'image-share.review');
+  const isOwner = user.id === image.user_id;
+
+  // 上传者本人与审图员可看未审核图片；其他用户需拥有图片访问权且通过审核
+  if (image.status !== 1) {
+    return isOwner || canReview;
+  }
+  if (isOwner || canReview) return true;
+
+  // 必须具备图片分享访问权或图片详情查看权
+  if (!hasPermKey(keys, 'image-share.access') && !hasPermKey(keys, 'images.detail.access')) {
+    return false;
+  }
+
   if (isPublicVisibility(image.visibility)) return true;
   if (image.visibility === 'selected') {
-    // 指定可见：解析 allowed_user_ids JSON 列表，判断当前用户是否在其中
     try {
       const allowed = JSON.parse(image.allowed_user_ids || '[]');
-      if (Array.isArray(allowed) && allowed.indexOf(user.id) !== -1) return true;
+      if (Array.isArray(allowed) && allowed.some(id => Number(id) === user.id)) return true;
     } catch (e) { /* ignore */ }
   }
   return false;
 }
 
 /**
- * /uploads/ai-images/*：AI 生图目录访问判定（返回是否允许）
- * @param {Object} db - 数据库实例
- * @param {Object} req - Express 请求对象
- * @param {string} url - 请求路径
- * @returns {boolean}
- * 规则：
- *   1. 命中 ai_image_records（生成结果图或参考图）→ 仅管理员/本人可访问；
- *   2. 命中分享到图片分享的 images 记录 → 走 checkImageAccess 规则；
- *   3. 目录内查不到任何记录 → 拒绝。
+ * /uploads/ai-images/*：AI 生图目录访问判定
  */
 function protectAiImage(db, req, url) {
-  // 1. AI 生成记录（结果图或图生图参考图）
+  const user = req.session && req.session.user;
   const record = queryOne(db, 'SELECT * FROM ai_image_records WHERE image_path = ? OR reference_image = ?', [url, url]);
   if (record) {
-    const user = req.session.user;
-    if (user && (isAdminRole(user) || user.id === record.user_id)) return true;
-    return false;
+    if (isUrlSharedPublicly(db, 'ai_image', record.id)) return true;
+    if (!user) return false;
+    if (user.role === 'super_admin' || user.id === record.user_id) return true;
+    const keys = resolveUserPermKeys(req);
+    return hasPermKey(keys, 'imagegen.manage');
   }
-  // 2. 分享到图片分享的 AI 图
   const image = queryOne(db, 'SELECT * FROM images WHERE url = ?', [url]);
   if (image) return checkImageAccess(db, req, image);
-  // 3. 目录内查不到记录 → 拒绝
   return false;
 }
 
 /**
- * /uploads/images/*：图片分享 + 小说封面 + 文章封面/正文内嵌图访问判定（返回是否允许）
- * @param {Object} db - 数据库实例
- * @param {Object} req - Express 请求对象
- * @param {string} url - 请求路径
- * @returns {boolean}
- * 规则：
- *   1. 命中图片分享记录 → 走 checkImageAccess；
- *   2. 已发布小说的封面 → 放行；
- *   3. 已发布文章的封面 → 放行；
- *   4. 其余（文章正文内嵌图、后台通用上传、历史孤儿文件）→ 放行（宽松策略）。
+ * /uploads/dynamics/*：社区动态配图目录访问判定
+ * 规则：无 community.access / community.detail.access 权限者及未登录游客一律拒绝（动态作者本人/超管除外）
+ */
+function protectDynamicImage(db, req, url) {
+  const user = req.session && req.session.user;
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  const keys = resolveUserPermKeys(req);
+
+  const candidates = queryAll(
+    db,
+    'SELECT id, user_id, status, images FROM community_posts WHERE images LIKE ?',
+    ['%' + url + '%']
+  );
+  const matchedPosts = (candidates || []).filter((p) => {
+    try {
+      const arr = JSON.parse(p.images || '[]');
+      return Array.isArray(arr) && arr.indexOf(url) !== -1;
+    } catch (e) {
+      return false;
+    }
+  });
+
+  if (matchedPosts.length > 0) {
+    if (matchedPosts.some((p) => p.user_id === user.id)) return true;
+    const hasPublished = matchedPosts.some((p) => p.status === 'published');
+    if (!hasPublished) {
+      return hasPermKey(keys, 'community.notifications.manage') || hasPermKey(keys, 'comments.manage');
+    }
+    return hasPermKey(keys, 'community.access') || hasPermKey(keys, 'community.detail.access');
+  }
+
+  return hasPermKey(keys, 'community.access') ||
+    hasPermKey(keys, 'community.detail.access') ||
+    hasPermKey(keys, 'community.posts.create');
+}
+
+/**
+ * /uploads/canvas/*：AI 创作画布素材保护
+ */
+function protectCanvasImage(db, req, url) {
+  const image = queryOne(db, 'SELECT * FROM images WHERE url = ?', [url]);
+  if (image && checkImageAccess(db, req, image)) return true;
+
+  const user = req.session && req.session.user;
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  const keys = resolveUserPermKeys(req);
+  return hasPermKey(keys, 'imagegen.use') || hasPermKey(keys, 'imagegen.manage');
+}
+
+/**
+ * /uploads/images/*：图片分享 + 小说封面 + 文章封面/正文图 + 站点设置图访问判定
  */
 function protectImage(db, req, url) {
+  const user = req.session && req.session.user;
+  const keys = user ? resolveUserPermKeys(req) : [];
+
   // 1. 图片分享记录
   const image = queryOne(db, 'SELECT * FROM images WHERE url = ?', [url]);
   if (image) return checkImageAccess(db, req, image);
-  // 2. 已发布小说封面
-  const novel = queryOne(db, "SELECT id FROM novels WHERE cover_image = ? AND status = 'published'", [url]);
-  if (novel) return true;
-  // 3. 已发布文章封面
-  const article = queryOne(db, "SELECT id FROM articles WHERE cover_image = ? AND status = 'published'", [url]);
-  if (article) return true;
-  // 4. 其余（文章正文内嵌图、后台通用上传、历史孤儿文件）放行
-  return true;
+
+  // 2. 小说封面：仅对持有小说权限者（或作者/超管）开放，防止无权限用户预览小说封面
+  const novel = queryOne(db, 'SELECT id, status, uploaded_by FROM novels WHERE cover_image = ?', [url]);
+  if (novel) {
+    if (!user) return false;
+    if (user.role === 'super_admin' || novel.uploaded_by === user.id || hasPermKey(keys, 'novels.view')) return true;
+    if (novel.status !== 'published') return false;
+    return hasPermKey(keys, 'novels.access') || hasPermKey(keys, 'novels.detail.access');
+  }
+
+  // 3. 站点基础外观设置图（logo / background_image）：公开资源
+  const siteImg = queryOne(
+    db,
+    "SELECT setting_key FROM settings WHERE setting_key IN ('logo', 'background_image') AND setting_value = ?",
+    [url]
+  );
+  if (siteImg) return true;
+
+  // 4. 用户头像：公开展示资源
+  const userAvatar = queryOne(db, 'SELECT id FROM users WHERE avatar = ?', [url]);
+  if (userAvatar) return true;
+
+  // 5. 文章封面或正文内嵌图片
+  const article = queryOne(
+    db,
+    'SELECT id, status, author_id FROM articles WHERE cover_image = ? OR content LIKE ?',
+    [url, '%' + url + '%']
+  );
+  if (article) {
+    if (user && (user.role === 'super_admin' || article.author_id === user.id || hasPermKey(keys, 'articles.view'))) {
+      return true;
+    }
+    if (article.status !== 'published') return false;
+    if (!user) return GUEST_PUBLIC_PERMS.has('articles.access');
+    return hasPermKey(keys, 'articles.access') || hasPermKey(keys, 'articles.detail.access');
+  }
+
+  // 6. 未绑定具体业务的通用/遗留上传文件：拒绝未登录直链；已登录需至少持文章/图片/管理之一权限
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  return hasPermKey(keys, 'articles.access') ||
+    hasPermKey(keys, 'image-share.access') ||
+    hasPermKey(keys, 'media.manage') ||
+    hasPermKey(keys, 'pages.manage');
 }
 
 /**
  * 上传目录保护中间件入口
- * 流程：附件/分片目录直接拒绝 → 非受保护目录放行 → 数据库未就绪放行 →
- *       查短缓存 → 未命中则调用对应判定函数并写缓存 → 按结果放行/拒绝。
  */
 function protectUploads(req, res, next) {
   const pathname = req.path;
 
-  // 附件与分片临时目录：一律禁止静态直链（下载走 /attachments/download/:id 等鉴权接口）
+  // 附件与分片临时目录：一律禁止静态直链
   if (pathname.startsWith(CHUNKS_PREFIX) || pathname.startsWith(ATTACHMENTS_PREFIX)) {
     return deny(res);
   }
 
-  // 非受保护目录（/uploads 下其他内容如默认头像、小说上传目录）直接放行
-  if (!pathname.startsWith(IMAGES_PREFIX) && !pathname.startsWith(AI_IMAGES_PREFIX)) {
+  const isImages = pathname.startsWith(IMAGES_PREFIX);
+  const isAiImages = pathname.startsWith(AI_IMAGES_PREFIX);
+  const isDynamics = pathname.startsWith(DYNAMICS_PREFIX);
+  const isCanvas = pathname.startsWith(CANVAS_PREFIX);
+
+  if (!isImages && !isAiImages && !isDynamics && !isCanvas) {
     return next();
   }
-  const db = getDb();
-  if (!db) return next(); // 数据库未就绪（初始化阶段）放行
 
-  // 短缓存：key = 路径:用户ID，30 秒内相同判定直接复用
+  const db = getDb();
+  if (!db) return next();
+
   const userId = (req.session && req.session.user && req.session.user.id) || 'guest';
   const cacheKey = `${pathname}:${userId}`;
   const cached = decisionCache.get(cacheKey);
-  if (cached) {
+  if (cached && Date.now() <= cached.expires) {
     return cached.allowed ? next() : deny(res);
   }
 
-  // 按目录调用对应判定函数
-  const allowed = pathname.startsWith(AI_IMAGES_PREFIX)
-    ? protectAiImage(db, req, pathname)
-    : protectImage(db, req, pathname);
+  let allowed = false;
+  if (isAiImages) {
+    allowed = protectAiImage(db, req, pathname);
+  } else if (isDynamics) {
+    allowed = protectDynamicImage(db, req, pathname);
+  } else if (isCanvas) {
+    allowed = protectCanvasImage(db, req, pathname);
+  } else {
+    allowed = protectImage(db, req, pathname);
+  }
 
   decisionCache.set(cacheKey, { allowed, expires: Date.now() + DECISION_CACHE_TTL });
   return allowed ? next() : deny(res);
 }
 
-module.exports = { protectUploads };
+module.exports = { protectUploads, clearUploadDecisionCache };

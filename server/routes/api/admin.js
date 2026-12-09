@@ -19,7 +19,7 @@ const { queryOne, queryAll, getDb, saveDatabase, getDbPath, generateUid } = requ
 const { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit } = require('../../middlewares/api-auth');
 const { ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin, validatePassword } = require('../../middlewares/auth');
 const { getVisibleUserIds } = require('../../utils/permission-flow');
-const { grantDefaultPermissions } = require('../../config/db-helpers');
+const { grantDefaultPermissions, grantAdminDefaultPermissions } = require('../../config/db-helpers');
 const { logActivity } = require('../../config/activity');
 const { cleanupUserDependencies } = require('../../utils/user-deps');
 const fsSafe = require('../../utils/fs-safe');
@@ -230,6 +230,9 @@ router.put('/users/:id', apiRequirePermission('users.manage'), (req, res) => {
   if (status) { sets.push('status = ?'); params.push(status); }
   params.push(id);
   db.run(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, params);
+  if (role === 'admin') {
+    grantAdminDefaultPermissions(db, id, req.apiUser.id);
+  }
   saveDatabase();
   res.json({ success: true });
 });
@@ -292,7 +295,11 @@ router.post('/users', (req, res) => {
       ? Number(result.lastInsertRowid)
       : (queryOne(db, 'SELECT id FROM users WHERE username = ?', [username])?.id || null);
     if (newUserId) {
-      grantDefaultPermissions(db, newUserId, req.apiUser.id);
+      if (userRole === 'admin') {
+        grantAdminDefaultPermissions(db, newUserId, req.apiUser.id);
+      } else {
+        grantDefaultPermissions(db, newUserId, req.apiUser.id);
+      }
     }
     db.run('COMMIT');
   } catch (e) {

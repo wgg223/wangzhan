@@ -70,19 +70,21 @@ router.post('/conversations', apiAuth, (req, res) => {
     return res.status(403).json({ error: '对方不允许接收私信' });
   }
 
-  // 双向查询避免重复创建会话（A-B 与 B-A 视为同一会话）
+  // 双向查询避免重复创建会话（A-B 与 B-A 视为同一会话），并按 minId < maxId 规范化写入
+  const minId = Math.min(userId, targetUserId);
+  const maxId = Math.max(userId, targetUserId);
   const existing = queryOne(db,
     'SELECT id FROM conversations WHERE (user1_id = ? AND user2_id = ?) OR (user1_id = ? AND user2_id = ?)',
-    [userId, targetUserId, targetUserId, userId]);
+    [minId, maxId, maxId, minId]);
   if (existing) {
     return res.json({ id: existing.id });
   }
 
   // 创建新会话并返回其 ID
-  db.run('INSERT INTO conversations (user1_id, user2_id) VALUES (?, ?)', [userId, targetUserId]);
+  db.run('INSERT INTO conversations (user1_id, user2_id) VALUES (?, ?)', [minId, maxId]);
   const created = queryOne(db,
     'SELECT id FROM conversations WHERE (user1_id = ? AND user2_id = ?) OR (user1_id = ? AND user2_id = ?)',
-    [userId, targetUserId, targetUserId, userId]);
+    [minId, maxId, maxId, minId]);
   saveDatabase();
   res.json({ id: created.id });
 });

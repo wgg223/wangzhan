@@ -9,7 +9,7 @@
  */
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, canAccessAdmin, isAdmin, isSuperAdmin, hasPermission } = require('../../middlewares/auth');
+const { isAuthenticated, canAccessAdmin, isAdmin, isSuperAdmin, hasPermission, hasPermKey } = require('../../middlewares/auth');
 const { doubleSubmitCookie } = require('../../middlewares/security');
 
 // 导入子路由模块
@@ -82,14 +82,33 @@ router.use((req, res, next) => {
 // ---------- 挂载子路由 ----------
 router.use(siteStatsRouter);
 
-// 普通用户访问 /admin 时的入口判断（P0-1 收紧：仅拥有 site_stats.view 才可进入站点统计页）
+// 非超管访问 /admin 时的智能入口落点：按所持权限依次跳转首个有权管理页
 router.get('/', (req, res, next) => {
   if (req.session.user.role !== 'super_admin') {
     const userPerms = res.locals.userPermissions || [];
-    if (userPerms.includes('site_stats.view')) {
-      return res.redirect('/admin/site-stats');
+    const landingOrder = [
+      ['site_stats.view', '/admin/site-stats'],
+      ['permissions.approve', '/admin/my-approvals'],
+      ['users.view', '/admin/users'],
+      ['permissions.view', '/admin/permissions'],
+      ['articles.view', '/admin/articles'],
+      ['novels.view', '/admin/novels'],
+      ['image-share.review', '/admin/image-share'],
+      ['comments.manage', '/admin/comments'],
+      ['messages.manage', '/admin/messages'],
+      ['prompts.manage', '/admin/prompts'],
+      ['pages.manage', '/admin/pages'],
+      ['spreadsheet.manage', '/admin/spreadsheets'],
+      ['shares.manage', '/admin/shares'],
+      ['settings.manage', '/admin/settings/basic'],
+      ['data.manage', '/admin/backup']
+    ];
+    for (const [pk, dest] of landingOrder) {
+      if (hasPermKey(userPerms, pk)) {
+        return res.redirect(dest);
+      }
     }
-    return res.redirect('/');
+    return res.redirect('/permissions/apply');
   }
   next();
 });
@@ -99,10 +118,10 @@ router.use(activityLogsRouter);
 router.use(settingsRouter);
 router.use(pagesRouter);
 // ---------- 设置模块子路由（需 settings.manage 权限，与主 settings.js 对齐） ----------
-router.use('/settings/basic', isSuperAdmin, settingsBasicRouter);
-router.use('/settings/smtp', isSuperAdmin, settingsSmtpRouter);
-router.use('/settings/agreement', isSuperAdmin, settingsAgreementRouter);
-router.use('/settings/popup', isSuperAdmin, settingsPopupRouter);
+router.use('/settings/basic', hasPermission('settings.manage'), settingsBasicRouter);
+router.use('/settings/smtp', hasPermission('settings.manage'), settingsSmtpRouter);
+router.use('/settings/agreement', hasPermission('settings.manage'), settingsAgreementRouter);
+router.use('/settings/popup', hasPermission('settings.manage'), settingsPopupRouter);
 router.use(musicRouter);
 router.use(articlesRouter);
 router.use(promptsRouter);

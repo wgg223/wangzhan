@@ -64,23 +64,56 @@
           </a>
         </div>
         
+        <%
+          var _can = typeof canAccess === 'function' ? canAccess : function () { return true; };
+          var _showArticles = _can('articles.access');
+          var _showCommunity = _can('community.access');
+          var _showNovels = _can('novels.access');
+          var _showImages = _can('image-share.access');
+          var _showPrompts = _can('prompts.view');
+          var _showAiImage = _can('imagegen.use');
+          var _showAiChat = _can('aichat.use');
+          var _showSpreadsheet = _can('spreadsheet.access');
+          var _showAiMenu = _showPrompts || _showAiImage || _showAiChat;
+        %>
         <ul class="nav-main" id="navMain">
           <li><a href="/home" data-i18n="nav.home">首页</a></li>
-          <li><a href="/articles" data-i18n="nav.articles">文章</a></li>
-          <li><a href="/community" data-i18n="nav.community">社区</a></li>
-          <li><a href="/novels" data-i18n="nav.novels">小说</a></li>
-          <li><a href="/image-share" data-i18n="nav.images">图片</a></li>
+          <% if (_showArticles) { %>
+            <li><a href="/articles" data-i18n="nav.articles">文章</a></li>
+          <% } %>
+          <% if (_showCommunity) { %>
+            <li><a href="/community" data-i18n="nav.community">社区</a></li>
+          <% } %>
+          <% if (_showNovels) { %>
+            <li><a href="/novels" data-i18n="nav.novels">小说</a></li>
+          <% } %>
+          <% if (_showImages) { %>
+            <li><a href="/image-share" data-i18n="nav.images">图片</a></li>
+          <% } %>
+          <% if (_showAiMenu) { %>
           <li class="nav-dropdown">
             <button type="button" class="nav-dropdown-btn" data-i18n="nav.aiTools">🤖 AI 工具</button>
             <ul class="nav-dropdown-menu">
-              <li><a href="/ai-prompts" data-i18n="nav.aiPrompts">AI 提示词</a></li>
-              <li><a href="/ai-image" data-i18n="nav.aiImage">AI 生图</a></li>
-              <li><a href="/ai-chat" data-i18n="nav.aiChat">AI 聊天</a></li>
+              <% if (_showPrompts) { %><li><a href="/ai-prompts" data-i18n="nav.aiPrompts">AI 提示词</a></li><% } %>
+              <% if (_showAiImage) { %><li><a href="/ai-image" data-i18n="nav.aiImage">AI 生图</a></li><% } %>
+              <% if (_showAiChat) { %><li><a href="/ai-chat" data-i18n="nav.aiChat">AI 聊天</a></li><% } %>
+              <% if (_showAiChat) { %><li><a href="/characters" data-i18n="nav.characters">角色卡广场</a></li><% } %>
+            </ul>
+          </li>
+          <% } else if (typeof user === 'undefined' || !user) { %>
+          <li class="nav-dropdown">
+            <button type="button" class="nav-dropdown-btn" data-i18n="nav.aiTools">🤖 AI 工具</button>
+            <ul class="nav-dropdown-menu">
               <li><a href="/characters" data-i18n="nav.characters">角色卡广场</a></li>
             </ul>
           </li>
-          <li><a href="/office" data-i18n="nav.spreadsheet">在线文档</a></li>
-          <li><a href="/search" data-i18n="nav.search">搜索</a></li>
+          <% } %>
+          <% if (_showSpreadsheet) { %>
+            <li><a href="/office" data-i18n="nav.spreadsheet">在线文档</a></li>
+          <% } %>
+          <% if (_showArticles) { %>
+            <li><a href="/search" data-i18n="nav.search">搜索</a></li>
+          <% } %>
         </ul>
       </div>
       
@@ -157,7 +190,25 @@
               <a href="/chat" data-i18n="menu.chat">💬 私信</a>
               <a href="/permissions/apply" data-i18n="menu.permission">🔐 权限申请</a>
               <div class="dropdown-divider"></div>
-              <a href="/admin" data-i18n="menu.admin">🔧 后台管理</a>
+              <%
+                var _uk = typeof userPermKeys !== 'undefined' && Array.isArray(userPermKeys) ? userPermKeys : [];
+                var _hk = typeof hasPermKey === 'function' ? hasPermKey : function (arr, k) { return arr.indexOf(k) !== -1; };
+                var _adminPermList = [
+                  'permissions.approve', 'site_stats.view', 'articles.view', 'articles.create',
+                  'articles.manage', 'novels.view', 'novels.create', 'novels.manage', 'pages.manage',
+                  'comments.manage', 'articles.comment.moderate', 'messages.manage',
+                  'image-share.review', 'image-share.categories.manage', 'image-share.users.manage',
+                  'image-share.comments.manage', 'image-share.manage',
+                  'users.view', 'users.manage', 'permissions.view', 'permissions.grant',
+                  'permissions.revoke', 'permissions.manage', 'prompts.manage', 'imagegen.manage',
+                  'aichat.manage', 'spreadsheet.manage', 'shares.manage', 'media.manage',
+                  'settings.manage', 'data.manage'
+                ];
+                var _hasAdminEntry = user.role === 'super_admin' || _adminPermList.some(function(pk) { return _hk(_uk, pk); });
+              %>
+              <% if (_hasAdminEntry) { %>
+                <a href="/admin" data-i18n="menu.admin">🔧 后台管理</a>
+              <% } %>
               <a href="/auth/change-password" data-i18n="menu.changePassword">🔑 修改密码</a>
               <div class="dropdown-divider"></div>
               <%# 登出为 POST + CSRF（防跨站 GET 触发会话销毁），按钮样式沿用 .dropdown-menu a %>

@@ -165,20 +165,20 @@ function insertDefaultDataIfNeeded(db) {
   // 匹配语义：拥有 X.manage 自动包含该模块全部子权限（见 auth.js hasPermKey）
   const defaultPermissions = [
     // ---- basic 前端访问 ----
-    ['homepage.access', '主页访问', '访问网站主页（默认授予）', 'basic', 0, 1],
-    ['articles.access', '文章访问', '浏览文章列表和详情（默认授予）', 'basic', 0, 2],
-    ['articles.detail.access', '文章详情访问', '查看文章详情内容', 'basic', 0, 3],
-    ['novels.access', '小说访问', '访问小说模块（默认授予）', 'basic', 0, 4],
-    ['novels.detail.access', '小说详情访问', '查看小说详情和章节内容', 'basic', 0, 5],
-    ['image-share.access', '图片分享访问', '访问图片分享模块（默认授予）', 'basic', 0, 6],
-    ['images.detail.access', '图片详情访问', '查看图片详情和大图', 'basic', 0, 7],
-    ['community.access', '社区访问', '访问社区页面，浏览动态列表', 'basic', 0, 8],
-    ['community.detail.access', '动态详情访问', '查看社区动态的详细内容和评论', 'basic', 0, 9],
-    ['community.posts.create', '发布动态', '在社区发布文字动态和图片', 'basic', 0, 10],
+    ['homepage.access', '主页访问', '访问网站主页（未登录游客与注册用户均可直接访问）', 'basic', 0, 1],
+    ['articles.access', '文章访问', '浏览文章列表与搜索结果（未登录游客与注册用户均可直接访问）', 'basic', 0, 2],
+    ['articles.detail.access', '文章详情访问', '查看文章详情正文、发表评论与下载附件（未登录游客与注册用户均可直接查看）', 'basic', 0, 3],
+    ['novels.access', '小说访问', '访问小说模块列表与社区小说动态（需授权后使用）', 'basic', 0, 4],
+    ['novels.detail.access', '小说详情访问', '阅读小说详情和章节正文内容（需授权后使用）', 'basic', 0, 5],
+    ['image-share.access', '图片分享访问', '访问图片分享模块、分类检索与社区图片预览（需授权后使用）', 'basic', 0, 6],
+    ['images.detail.access', '图片详情访问', '查看图片详情、原图与图片评论（需授权或 image-share.manage）', 'basic', 0, 7],
+    ['community.access', '社区访问', '访问社区页面，浏览动态列表（仅展示各自持有对应访问权限的子功能内容）', 'basic', 0, 8],
+    ['community.detail.access', '动态详情访问', '查看社区动态详情、评论区与互动点赞列表', 'basic', 0, 9],
+    ['community.posts.create', '发布动态', '在社区发布文字动态和上传动态图片', 'basic', 0, 10],
     ['prompts.view', 'AI提示词查询', '访问AI提示词页面并查看提示词内容', 'basic', 0, 11],
     ['spreadsheet.access', '在线表格访问', '访问在线表格页面，查看和查询表格数据', 'basic', 0, 12],
-    ['imagegen.use', 'AI生图使用', '访问AI图片生成页并生成图片', 'basic', 0, 13],
-    ['aichat.use', 'AI聊天使用', '访问AI聊天页并发送对话', 'basic', 0, 14],
+    ['imagegen.use', 'AI生图使用', '访问AI图片生成页及创作画布并生成图片', 'basic', 0, 13],
+    ['aichat.use', 'AI聊天使用', '访问AI聊天页并发送对话、导入角色卡', 'basic', 0, 14],
     // ---- content 内容管理 ----
     ['articles.view', '查看文章', '查看后台文章列表与详情', 'content', 0, 1],
     ['articles.create', '创建文章', '创建新文章', 'content', 0, 2],
@@ -232,36 +232,34 @@ function insertDefaultDataIfNeeded(db) {
     ['users.disable', '禁用/启用用户', '禁用、启用、批准用户账户', 'system', 1, 6],
     ['users.role.manage', '管理用户角色', '修改用户角色（含提升为管理员/超管）', 'system', 1, 7, 1],
     ['users.manage', '用户管理全权', '用户模块全部操作（含以上所有用户权限）', 'system', 1, 8, 1],
-    ['permissions.view', '查看权限配置', '查看权限点列表与用户权限矩阵', 'system', 0, 9],
-    ['permissions.grant', '授予权限', '为用户授予权限', 'system', 1, 10, 1],
-    ['permissions.revoke', '撤销权限', '撤销用户的权限', 'system', 1, 11, 1],
-    ['permissions.manage', '权限管理全权', '权限模块全部操作（含查看、授予、撤销、审批）', 'system', 1, 12, 1],
-    ['settings.manage', '系统设置全权', '网站基础设置、SMTP、协议、弹窗、CDN等配置', 'system', 1, 13, 1],
-    ['data.manage', '数据管理全权', '数据备份、恢复、导入和导出', 'system', 1, 14, 1],
-    ['shares.manage', '分享管理', '查询全部用户的分享链接，停用、启用或取消分享', 'system', 0, 15]
+    ['permissions.approve', '权限审批', '审批下级提交的权限申请（访问后台「我的审批」并执行批准/拒绝）；晋升管理员时默认授予', 'system', 0, 9],
+    ['permissions.view', '查看权限配置', '查看权限点列表与用户权限矩阵', 'system', 0, 10],
+    ['permissions.grant', '授予权限', '为用户授予权限', 'system', 1, 11, 1],
+    ['permissions.revoke', '撤销权限', '撤销用户的权限', 'system', 1, 12, 1],
+    ['permissions.manage', '权限管理全权', '权限模块全部操作（含查看、授予、撤销、审批）', 'system', 1, 13, 1],
+    ['settings.manage', '系统设置全权', '网站基础设置、SMTP、协议、弹窗、CDN等配置', 'system', 1, 14, 1],
+    ['data.manage', '数据管理全权', '数据备份、恢复、导入和导出', 'system', 1, 15, 1],
+    ['shares.manage', '分享管理', '查询全部用户的分享链接，停用、启用或取消分享', 'system', 0, 16]
   ];
 
   defaultPermissions.forEach(([key, name, desc, category, highRisk, sort, ultraHighRisk]) => {
     db.run('INSERT OR IGNORE INTO permissions (perm_key, perm_name, description, category, high_risk, sort_order, ultra_high_risk) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [key, name, desc, category, highRisk, sort, ultraHighRisk || 0]);
-    // 存量行补全分类/高危/排序元数据（权限点元数据以代码为准，幂等覆盖）
-    db.run('UPDATE permissions SET category = ?, high_risk = ?, sort_order = ?, ultra_high_risk = ? WHERE perm_key = ?',
-      [category, highRisk, sort, ultraHighRisk || 0, key]);
+    // 存量行同步名称/说明/分类/高危/排序元数据（权限点元数据以代码为准，幂等覆盖）
+    db.run('UPDATE permissions SET perm_name = ?, description = ?, category = ?, high_risk = ?, sort_order = ?, ultra_high_risk = ? WHERE perm_key = ?',
+      [name, desc, category, highRisk, sort, ultraHighRisk || 0, key]);
   });
 
-  // 新权限补发：为已存在的 admin 角色用户补发全部权限点
-  // （admin 晋升时授予全部权限；此处兜底保证旧库升级后 admin 后台权限不丢失）
+  // 管理员最小权限兜底：仅为已存在的 admin 角色用户补发核心审批权 permissions.approve，
+  // 其余管理权限（如 users.manage / site_stats.view 等）严格遵循最小权限原则，不再启动时全量自动补发
   try {
     const adminUsers = queryAll(db, "SELECT id FROM users WHERE role = 'admin'");
-    const allPermKeys = queryAll(db, 'SELECT perm_key FROM permissions').map(r => r.perm_key);
     adminUsers.forEach(u => {
-      allPermKeys.forEach(pk => {
-        db.run('INSERT OR IGNORE INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
-          [u.id, pk, u.id]);
-      });
+      db.run('INSERT OR IGNORE INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
+        [u.id, 'permissions.approve', u.id]);
     });
   } catch (e) {
-    console.error('[db-seed] 为 admin 补发权限失败:', e.message);
+    console.error('[db-seed] 为 admin 补发审批权限失败:', e.message);
   }
 
   // 迁移旧权限到新权限（为已有用户映射旧权限到新权限）
@@ -882,86 +880,22 @@ PHILOSOPHY（价值讨论）：成熟、不给简单答案、承认矛盾。
   db.run("INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('prompt_enhance_model', 'openai')");
   db.run("INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('prompt_enhance_referer', '')");
 
-  // 迁移：为所有已存在的活跃用户添加默认权限（仅执行一次，避免覆盖后续手动撤销）
+  // 默认权限集对齐迁移 v4：保证所有活跃用户拥有公开直查权限（主页 / 文章列表 / 文章详情）
+  // 且清理历史旧迁移标记，防止新初始化数据库回放扩权；其余模块权限需由管理员授权或本人申请
   try {
-    const defaultPermGrantedRow = queryAll(db, "SELECT setting_value FROM settings WHERE setting_key = 'perm_defaults_granted'");
-    if (!defaultPermGrantedRow.length) {
-      // 默认权限集（不含 site_stats.view：站点统计仅授予管理员及以上，见下方回收迁移）
-      const defaultUserPerms = [
-        'homepage.access', 'articles.access', 'novels.access',
-        'image-share.access',
-        'community.access', 'community.detail.access', 'articles.detail.access',
-        'novels.detail.access', 'images.detail.access'
-      ];
+    const v4Row = queryAll(db, "SELECT setting_value FROM settings WHERE setting_key = 'perm_defaults_v4_aligned'");
+    if (!v4Row.length) {
+      const publicDefaults = ['homepage.access', 'articles.access', 'articles.detail.access'];
       const activeUsers = queryAll(db, "SELECT id FROM users WHERE status = 'active'");
       activeUsers.forEach(user => {
-        defaultUserPerms.forEach(perm => {
+        publicDefaults.forEach(perm => {
           db.run('INSERT OR IGNORE INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
             [user.id, perm, user.id]);
         });
       });
-      db.run("INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('perm_defaults_granted', '1')");
-    }
-  } catch (e) {
-    // 如果出错（比如表不存在），忽略
-  }
-
-  // P0-1 修复：回收普通用户被默认授予的站点统计权限（仅执行一次，
-  // 之后管理员单独授予普通用户 site_stats.view 不再被清除）
-  try {
-    const statsReclaimedRow = queryAll(db, "SELECT setting_value FROM settings WHERE setting_key = 'perm_site_stats_reclaimed'");
-    if (!statsReclaimedRow.length) {
-      db.run("DELETE FROM user_permissions WHERE perm_key = 'site_stats.view' AND user_id IN (SELECT id FROM users WHERE role NOT IN ('admin', 'super_admin'))");
-      db.run("INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('perm_site_stats_reclaimed', '1')");
-      console.log('[db-seed] 已回收普通用户的站点统计权限（site_stats.view 仅保留管理员及以上）');
-    }
-  } catch (e) {
-    // 如果出错（比如表不存在），忽略
-  }
-
-  // 默认权限集扩充迁移 v2：注册/导入/创建的默认权限由 4 项扩展为 9 项后，
-  // 为存量活跃用户补发 5 项新增默认权限（详情/社区访问类）。
-  // 仅补新增项、不动旧 4 项——避免复活管理员已手动撤销的权限。
-  // （若用户曾主动撤销这 5 项中的某一项，可再次手动撤销，与一次性迁移不冲突）
-  try {
-    const v2Row = queryAll(db, "SELECT setting_value FROM settings WHERE setting_key = 'perm_defaults_v2_granted'");
-    if (!v2Row.length) {
-      const v2DefaultPerms = [
-        'community.access', 'community.detail.access',
-        'articles.detail.access', 'novels.detail.access', 'images.detail.access'
-      ];
-      const v2ActiveUsers = queryAll(db, "SELECT id FROM users WHERE status = 'active' AND role NOT IN ('admin', 'super_admin')");
-      v2ActiveUsers.forEach(user => {
-        v2DefaultPerms.forEach(perm => {
-          db.run('INSERT OR IGNORE INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
-            [user.id, perm, user.id]);
-        });
-      });
-      db.run("INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('perm_defaults_v2_granted', '1')");
-      console.log(`[db-seed] 已为 ${v2ActiveUsers.length} 个存量活跃用户补发新版默认权限（5 项详情/社区访问）`);
-    }
-  } catch (e) {
-    // 如果出错（比如表不存在），忽略
-  }
-
-  // 默认权限集收窄迁移 v3：默认集由 9 项收窄为 3 项基础访问
-  // （主页 / 文章 / 图片分享；站点统计 site_stats.view 已由 P0-1 回收，不在此列）。
-  // 一次性移除普通用户持有的 6 项非默认权限（小说访问、详情/社区访问）：
-  //   - 保留 homepage.access / articles.access / image-share.access
-  //   - 若个别用户曾被管理员手动授予其中某项，收窄后可随时在权限页重新授予（均为非高危）
-  try {
-    const narrowedRow = queryAll(db, "SELECT setting_value FROM settings WHERE setting_key = 'perm_defaults_narrowed'");
-    if (!narrowedRow.length) {
-      const narrowedPerms = [
-        'novels.access', 'community.access', 'community.detail.access',
-        'articles.detail.access', 'novels.detail.access', 'images.detail.access'
-      ];
-      const narrowedPlaceholders = narrowedPerms.map(() => '?').join(',');
-      db.run(`DELETE FROM user_permissions WHERE perm_key IN (${narrowedPlaceholders})
-        AND user_id IN (SELECT id FROM users WHERE role NOT IN ('admin', 'super_admin'))`,
-        narrowedPerms);
-      db.run("INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES ('perm_defaults_narrowed', '1')");
-      console.log('[db-seed] 已收窄普通用户默认权限集为 3 项基础访问（主页/文章/图片分享）');
+      // 确保旧版本迁移标记同步置位，避免旧逻辑重复执行
+      ['perm_defaults_granted', 'perm_site_stats_reclaimed', 'perm_defaults_v2_granted', 'perm_defaults_narrowed', 'perm_defaults_v4_aligned']
+        .forEach(k => db.run('INSERT OR IGNORE INTO settings (setting_key, setting_value) VALUES (?, ?)', [k, '1']));
     }
   } catch (e) {
     // 如果出错（比如表不存在），忽略

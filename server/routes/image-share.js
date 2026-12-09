@@ -15,13 +15,21 @@ const path = require('path');
 const fs = require('fs');
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { logActivity } = require('../config/activity');
-const { isAuthenticated, hasFrontendPermission, hasPermission, getUserPermissions } = require('../middlewares/auth');
+const {
+  isAuthenticated,
+  hasFrontendPermission,
+  hasPermission,
+  getUserPermissions,
+  resolveUserPermKeys,
+  hasPermKey,
+  validatePassword
+} = require('../middlewares/auth');
+const { notifyAdmins } = require('../services/notify');
+const { clearUploadDecisionCache } = require('../middlewares/upload-protect');
 const { doubleSubmitCookie } = require('../middlewares/security');
 const { validateMagicBytes } = require('../utils/file-validator');
 const { getImageConfigs, saveImageShareConfigs } = require('../utils/settings');
 const { addImageLog } = require('../utils/image-utils');
-const { isAdminRole, hasPermKey, validatePassword } = require('../middlewares/auth');
-const { notifyAdmins } = require('../services/notify');
 const { isUnsafeUserText } = require('../utils/html-sanitizer');
 
 // 图片分享站所有页面自带完整 HTML（views/image-share/header.ejs），统一独立渲染，不套主站布局。
@@ -201,7 +209,7 @@ router.get('/', hasFrontendPermission('image-share.access'), (req, res) => {
 });
 
 // 分类详情
-router.get('/category', (req, res) => {
+router.get('/category', hasFrontendPermission('image-share.access'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const cateId = parseInt(req.query.id);
@@ -240,7 +248,7 @@ router.get('/category', (req, res) => {
 });
 
 // 图片详情
-router.get('/image', (req, res) => {
+router.get('/image', hasFrontendPermission('images.detail.access'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const imageId = parseInt(req.query.id);
@@ -262,18 +270,23 @@ router.get('/image', (req, res) => {
     return res.render('image-share/message', { user, config, message: '图片不存在', type: 'error' });
   }
 
-  if (image.status !== 1 && (!user || (!isAdminRole(user) && user.id !== image.user_id))) {
+  const userPerms = resolveUserPermKeys(req);
+  const isSuper = Boolean(user && user.role === 'super_admin');
+  const canReview = Boolean(user && (isSuper || hasPermKey(userPerms, 'image-share.review')));
+  const canManageComments = Boolean(user && (isSuper || hasPermKey(userPerms, 'image-share.comments.manage')));
+
+  if (image.status !== 1 && (!user || (!canReview && user.id !== image.user_id))) {
     return res.render('image-share/message', { user, config, message: '图片未通过审核或不存在', type: 'error' });
   }
 
-  // 可见性检查：非管理员用户访问非公开图片时校验权限
+  // 可见性检查：无审核全权者访问非公开图片时校验权限与指定可见名单
   if (image.status === 1) {
     var canView = false;
     var vis = image.visibility || 'public';
     if (vis === 'public' || vis === '' || vis === null) {
       canView = user ? true : image.cate_is_guest === 1;
     } else if (user) {
-      if (isAdminRole(user) || user.id === image.user_id) {
+      if (canReview || user.id === image.user_id) {
         canView = true;
       } else if (vis === 'selected') {
         try {
@@ -298,17 +311,16 @@ router.get('/image', (req, res) => {
     ORDER BY ic.created_at DESC
   `, [imageId]);
 
-  // 功能2：获取待审核评论数量（仅图片作者或管理员可见）
+  // 功能2：获取待审核评论数量（仅图片作者或有评论管理权限者可见）
   let pendingCommentCount = 0;
-  if (user && (user.id === image.user_id || isAdminRole(user))) {
+  if (user && (user.id === image.user_id || canManageComments)) {
     const pendingRes = queryOne(db, "SELECT COUNT(*) as count FROM image_comments WHERE image_id = ? AND status = 'pending'", [imageId]);
     pendingCommentCount = pendingRes ? pendingRes.count : 0;
   }
 
   // 分享链接：是否有权限创建（创建接口幂等，已有链接直接复用）
-  const userPerms = user ? getUserPermissions(user.id) : [];
-  const canShareLink = !!user && (isAdminRole(user) || user.id === image.user_id) &&
-    (isAdminRole(user) || hasPermKey(userPerms, 'image-share.share'));
+  const canShareLink = Boolean(user) && (isSuper || user.id === image.user_id || hasPermKey(userPerms, 'image-share.manage')) &&
+    (isSuper || hasPermKey(userPerms, 'image-share.share'));
 
   res.render('image-share/image-detail', {
     user: user,
@@ -321,7 +333,7 @@ router.get('/image', (req, res) => {
 });
 
 // 搜索
-router.get('/search', (req, res) => {
+router.get('/search', hasFrontendPermission('image-share.access'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const keyword = req.query.q || '';
@@ -379,8 +391,8 @@ router.get('/user', isAuthenticated, (req, res) => {
     ORDER BY i.created_at DESC
   `, [user.id]);
 
-  const userPerms = getUserPermissions(user.id);
-  const canShareLink = isAdminRole(user) || hasPermKey(userPerms, 'image-share.share');
+  const userPerms = resolveUserPermKeys(req);
+  const canShareLink = user.role === 'super_admin' || hasPermKey(userPerms, 'image-share.share');
 
   res.render('image-share/user/index', {
     user: user,
@@ -391,7 +403,7 @@ router.get('/user', isAuthenticated, (req, res) => {
 });
 
 // 上传图片页面
-router.get('/user/upload', isAuthenticated, (req, res) => {
+router.get('/user/upload', hasFrontendPermission('image-share.upload'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -405,7 +417,7 @@ router.get('/user/upload', isAuthenticated, (req, res) => {
 });
 
 // 处理上传
-router.post('/user/upload', isAuthenticated, (req, res) => {
+router.post('/user/upload', hasFrontendPermission('image-share.upload'), (req, res) => {
   imageUpload.single('image')(req, res, function (err) {
     if (err) {
       const db = req.db;
@@ -547,7 +559,7 @@ router.post('/user/upload', isAuthenticated, (req, res) => {
 // ============ 批量上传功能 ============
 
 // 批量上传页面
-router.get('/user/upload-batch', isAuthenticated, (req, res) => {
+router.get('/user/upload-batch', hasFrontendPermission('image-share.upload'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -561,7 +573,7 @@ router.get('/user/upload-batch', isAuthenticated, (req, res) => {
 });
 
 // 处理批量上传
-router.post('/user/upload-batch', isAuthenticated, (req, res) => {
+router.post('/user/upload-batch', hasFrontendPermission('image-share.upload'), (req, res) => {
   imageUploadMultiple.array('images', 30)(req, res, function (err) {
     if (err) {
       const db = req.db;
@@ -709,7 +721,7 @@ router.post('/user/upload-batch', isAuthenticated, (req, res) => {
 });
 
 // 编辑图片页面
-router.get('/user/edit', isAuthenticated, (req, res) => {
+router.get('/user/edit', hasFrontendPermission('image-share.edit.own'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -735,7 +747,7 @@ router.get('/user/edit', isAuthenticated, (req, res) => {
 });
 
 // 处理编辑
-router.post('/user/edit', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/user/edit', hasFrontendPermission('image-share.edit.own'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -763,7 +775,7 @@ router.post('/user/edit', isAuthenticated, doubleSubmitCookie, (req, res) => {
 });
 
 // 删除图片
-router.post('/user/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/user/delete', hasFrontendPermission('image-share.delete.own'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -788,13 +800,14 @@ router.post('/user/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
   db.run('DELETE FROM images WHERE id = ?', [imageId]);
   db.run("DELETE FROM image_shares WHERE source_type = 'image' AND source_id = ?", [imageId]);
   saveDatabase();
+  clearUploadDecisionCache();
 
   res.redirect('/image-share/user');
 });
 
 // ============ 功能3：图片下载（需登录，且校验审核状态与可见性） ============
 
-router.get('/download', isAuthenticated, (req, res) => {
+router.get('/download', hasFrontendPermission('images.detail.access'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const imageId = parseInt(req.query.id);
@@ -807,8 +820,11 @@ router.get('/download', isAuthenticated, (req, res) => {
     return res.render('image-share/message', { user, config: getImageConfigs(db), message: '图片不存在', type: 'error' });
   }
 
-  // 审核状态校验：未通过审核的图片仅作者/管理员可下载
-  if (image.status !== 1 && (!isAdminRole(user) && user.id !== image.user_id)) {
+  const dlPerms = resolveUserPermKeys(req);
+  const canReview = user.role === 'super_admin' || hasPermKey(dlPerms, 'image-share.review');
+
+  // 审核状态校验：未通过审核的图片仅作者/审图员可下载
+  if (image.status !== 1 && (!canReview && user.id !== image.user_id)) {
     return res.render('image-share/message', { user, config: getImageConfigs(db), message: '图片未通过审核或不存在', type: 'error' });
   }
 
@@ -818,7 +834,7 @@ router.get('/download', isAuthenticated, (req, res) => {
     var vis = image.visibility || 'public';
     if (vis === 'public' || vis === '' || vis === null) {
       canView = true;
-    } else if (isAdminRole(user) || user.id === image.user_id) {
+    } else if (canReview || user.id === image.user_id) {
       canView = true;
     } else if (vis === 'selected') {
       try {
@@ -848,7 +864,7 @@ router.get('/download', isAuthenticated, (req, res) => {
 // ============ 功能2：图片评论 API ============
 
 // 添加评论
-router.post('/comment/add', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/comment/add', hasFrontendPermission('images.detail.access'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -898,8 +914,8 @@ router.post('/comment/add', isAuthenticated, doubleSubmitCookie, (req, res) => {
   });
 });
 
-// 删除评论（仅评论作者可删除）
-router.post('/comment/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
+// 删除评论（仅评论作者或持有评论管理权限者可删除）
+router.post('/comment/delete', hasFrontendPermission('images.detail.access'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const config = getImageConfigs(db);
@@ -915,8 +931,8 @@ router.post('/comment/delete', isAuthenticated, doubleSubmitCookie, (req, res) =
     return res.render('image-share/message', { user, config, message: '评论不存在', type: 'error' });
   }
 
-  // 仅评论作者或管理员可删除
-  if (comment.user_id !== user.id && !isAdminRole(user)) {
+  const canManageComments = user.role === 'super_admin' || hasPermKey(resolveUserPermKeys(req), 'image-share.comments.manage');
+  if (comment.user_id !== user.id && !canManageComments) {
     return res.render('image-share/message', { user, config, message: '无权删除此评论', type: 'error' });
   }
 
@@ -1136,7 +1152,7 @@ router.post('/logout', doubleSubmitCookie, (req, res) => {
 /**
  * 收藏/取消收藏图片
  */
-router.post('/api/image/:id/favorite', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/api/image/:id/favorite', hasFrontendPermission('images.detail.access'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const imageId = parseInt(req.params.id);
@@ -1171,7 +1187,7 @@ router.post('/api/image/:id/favorite', isAuthenticated, doubleSubmitCookie, (req
 /**
  * 检查图片收藏状态
  */
-router.get('/api/image/:id/favorite/status', isAuthenticated, (req, res) => {
+router.get('/api/image/:id/favorite/status', hasFrontendPermission('images.detail.access'), (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const imageId = parseInt(req.params.id);
@@ -1196,9 +1212,9 @@ router.get('/api/image/:id/favorite/status', isAuthenticated, (req, res) => {
 });
 
 /**
- * 获取用户收藏列表
+ * 获取用户收藏列表（过滤无权/私密/未过审图片）
  */
-router.get('/api/user/favorites', isAuthenticated, (req, res) => {
+router.get('/api/user/favorites', hasFrontendPermission('image-share.access'), (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const page = parseInt(req.query.page) || 1;
@@ -1206,9 +1222,13 @@ router.get('/api/user/favorites', isAuthenticated, (req, res) => {
   const offset = (page - 1) * limit;
 
   try {
+    const visFilter = buildVisibilityFilter(req.session.user);
     const total = queryOne(db,
-      'SELECT COUNT(*) as count FROM image_favorites WHERE user_id = ?',
-      [userId]
+      `SELECT COUNT(*) as count
+       FROM image_favorites f
+       JOIN images i ON f.image_id = i.id
+       WHERE f.user_id = ? AND i.status = 1 AND ${visFilter.clause}`,
+      [userId, ...visFilter.params]
     )?.count || 0;
 
     const favorites = queryAll(db,
@@ -1218,10 +1238,10 @@ router.get('/api/user/favorites', isAuthenticated, (req, res) => {
        FROM image_favorites f
        JOIN images i ON f.image_id = i.id
        LEFT JOIN image_categories ic ON i.cate_id = ic.id
-       WHERE f.user_id = ?
+       WHERE f.user_id = ? AND i.status = 1 AND ${visFilter.clause}
        ORDER BY f.created_at DESC
        LIMIT ? OFFSET ?`,
-      [userId, limit, offset]
+      [userId, ...visFilter.params, limit, offset]
     );
 
     res.json({
@@ -1239,9 +1259,9 @@ router.get('/api/user/favorites', isAuthenticated, (req, res) => {
 // ==================== 图片批量操作 API ====================
 
 /**
- * 批量审核图片（管理员）
+ * 批量审核图片（需 image-share.review）
  */
-router.post('/api/admin/images/batch-review', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/api/admin/images/batch-review', isAuthenticated, hasPermission('image-share.review'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { image_ids, status } = req.body;
@@ -1256,22 +1276,16 @@ router.post('/api/admin/images/batch-review', isAuthenticated, doubleSubmitCooki
     return res.status(400).json({ success: false, error: '无效的审核状态' });
   }
 
-  // 检查权限
-  const user = queryOne(db, 'SELECT role FROM users WHERE id = ?', [userId]);
-  if (!user || !isAdminRole(user)) {
-    return res.status(403).json({ success: false, error: '无权操作' });
-  }
-
   const newStatus = parseInt(status);
   const ids = image_ids.map(id => parseInt(id)).filter(id => !isNaN(id));
 
   try {
-    const updated = db.run(
+    db.run(
       'UPDATE images SET status = ? WHERE id IN (' + ids.map(() => '?').join(',') + ')',
       [newStatus, ...ids]
     );
 
-    // 记录日志
+    clearUploadDecisionCache();
     addLog(db, userId, `批量审核图片: ${ids.length} 张图片状态变更为 ${newStatus === 1 ? '通过' : '待审核'}`);
 
     res.json({ success: true, message: `已更新 ${ids.length} 张图片`, data: { affected: ids.length } });
@@ -1281,9 +1295,9 @@ router.post('/api/admin/images/batch-review', isAuthenticated, doubleSubmitCooki
 });
 
 /**
- * 批量移动图片分类（管理员）
+ * 批量移动图片分类（需 image-share.edit.all）
  */
-router.post('/api/admin/images/batch-move-category', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/api/admin/images/batch-move-category', isAuthenticated, hasPermission('image-share.edit.all'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { image_ids, cate_id } = req.body;
@@ -1296,12 +1310,6 @@ router.post('/api/admin/images/batch-move-category', isAuthenticated, doubleSubm
   }
   if (!cate_id) {
     return res.status(400).json({ success: false, error: '请选择目标分类' });
-  }
-
-  // 检查权限
-  const user = queryOne(db, 'SELECT role FROM users WHERE id = ?', [userId]);
-  if (!user || !isAdminRole(user)) {
-    return res.status(403).json({ success: false, error: '无权操作' });
   }
 
   // 检查分类是否存在
@@ -1327,9 +1335,9 @@ router.post('/api/admin/images/batch-move-category', isAuthenticated, doubleSubm
 });
 
 /**
- * 批量删除图片（管理员）
+ * 批量删除图片（需 image-share.delete.all）
  */
-router.post('/api/admin/images/batch-delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/api/admin/images/batch-delete', isAuthenticated, hasPermission('image-share.delete.all'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { image_ids } = req.body;
@@ -1339,11 +1347,6 @@ router.post('/api/admin/images/batch-delete', isAuthenticated, doubleSubmitCooki
   }
   if (image_ids.length > 500) {
     return res.status(400).json({ success: false, error: '单次批量删除最多500条' });
-  }
-
-  const user = queryOne(db, 'SELECT role FROM users WHERE id = ?', [userId]);
-  if (!user || !isAdminRole(user)) {
-    return res.status(403).json({ success: false, error: '无权操作' });
   }
 
   const ids = image_ids.map(id => parseInt(id)).filter(id => !isNaN(id));
@@ -1366,15 +1369,16 @@ router.post('/api/admin/images/batch-delete', isAuthenticated, doubleSubmitCooki
     );
 
     // 尝试删除物理文件
-    const fs = require('fs');
-    const path = require('path');
+    const fsMod = require('fs');
+    const pathMod = require('path');
     for (const img of images || []) {
       if (img.url) {
-        const filePath = path.join(__dirname, '../../public', img.url);
-        try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (e) { /* 忽略 */ }
+        const filePath = pathMod.join(__dirname, '../../public', img.url);
+        try { if (fsMod.existsSync(filePath)) fsMod.unlinkSync(filePath); } catch (e) { /* 忽略 */ }
       }
     }
 
+    clearUploadDecisionCache();
     addLog(db, userId, `批量删除图片: ${ids.length} 张图片已删除`);
 
     res.json({ success: true, message: `已删除 ${ids.length} 张图片`, data: { affected: ids.length } });
@@ -1388,7 +1392,7 @@ router.post('/api/admin/images/batch-delete', isAuthenticated, doubleSubmitCooki
 /**
  * 为图片添加标签
  */
-router.post('/api/image/:id/tags', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/api/image/:id/tags', hasFrontendPermission('image-share.edit.own'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const imageId = parseInt(req.params.id);
@@ -1398,14 +1402,14 @@ router.post('/api/image/:id/tags', isAuthenticated, doubleSubmitCookie, (req, re
     return res.status(400).json({ success: false, error: '请提供标签列表' });
   }
 
-  // 验证图片所有权或管理员权限
+  // 验证图片所有权或 image-share.edit.all 权限
   const image = queryOne(db, 'SELECT * FROM images WHERE id = ?', [imageId]);
   if (!image) {
     return res.status(404).json({ success: false, error: '图片不存在' });
   }
 
-  const user = queryOne(db, 'SELECT role FROM users WHERE id = ?', [userId]);
-  if (image.user_id !== userId && (!user || !isAdminRole(user))) {
+  const canEditAll = req.session.user.role === 'super_admin' || hasPermKey(resolveUserPermKeys(req), 'image-share.edit.all');
+  if (image.user_id !== userId && !canEditAll) {
     return res.status(403).json({ success: false, error: '无权操作' });
   }
 
@@ -1438,7 +1442,7 @@ router.post('/api/image/:id/tags', isAuthenticated, doubleSubmitCookie, (req, re
 /**
  * 获取图片标签
  */
-router.get('/api/image/:id/tags', (req, res) => {
+router.get('/api/image/:id/tags', hasFrontendPermission('image-share.access'), (req, res) => {
   const db = req.db;
   const imageId = parseInt(req.params.id);
 
@@ -1457,7 +1461,7 @@ router.get('/api/image/:id/tags', (req, res) => {
 /**
  * 删除图片标签
  */
-router.delete('/api/image/:id/tags', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.delete('/api/image/:id/tags', hasFrontendPermission('image-share.edit.own'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const imageId = parseInt(req.params.id);
@@ -1472,8 +1476,8 @@ router.delete('/api/image/:id/tags', isAuthenticated, doubleSubmitCookie, (req, 
     return res.status(404).json({ success: false, error: '图片不存在' });
   }
 
-  const user = queryOne(db, 'SELECT role FROM users WHERE id = ?', [userId]);
-  if (image.user_id !== userId && (!user || !isAdminRole(user))) {
+  const canEditAll = req.session.user.role === 'super_admin' || hasPermKey(resolveUserPermKeys(req), 'image-share.edit.all');
+  if (image.user_id !== userId && !canEditAll) {
     return res.status(403).json({ success: false, error: '无权操作' });
   }
 
@@ -1493,13 +1497,13 @@ router.delete('/api/image/:id/tags', isAuthenticated, doubleSubmitCookie, (req, 
 // ==================== 相似图片搜索 API ====================
 
 /**
- * 基于标签的相似图片搜索
- * 使用标签重叠度计算相似度
+ * 基于标签的相似图片搜索（需 image-share.access + 可见性过滤）
  */
-router.get('/api/image/:id/similar', (req, res) => {
+router.get('/api/image/:id/similar', hasFrontendPermission('image-share.access'), (req, res) => {
   const db = req.db;
   const imageId = parseInt(req.params.id);
   const limit = Math.min(parseInt(req.query.limit) || 12, 30);
+  const user = req.session.user || null;
 
   try {
     // 获取当前图片信息
@@ -1507,6 +1511,8 @@ router.get('/api/image/:id/similar', (req, res) => {
     if (!image) {
       return res.status(404).json({ success: false, error: '图片不存在' });
     }
+
+    const visFilter = buildVisibilityFilter(user);
 
     // 获取当前图片的标签
     const imageTags = queryAll(db,
@@ -1518,23 +1524,23 @@ router.get('/api/image/:id/similar', (req, res) => {
     );
 
     if (!imageTags || imageTags.length === 0) {
-      // 没有标签时，返回同分类的图片
+      // 没有标签时，返回同分类的可见图片
       const similar = queryAll(db,
         `SELECT i.*, ic.name as category_name,
                 (SELECT COUNT(*) FROM image_favorites WHERE image_id = i.id) as favorite_count
          FROM images i
          LEFT JOIN image_categories ic ON i.cate_id = ic.id
-         WHERE i.cate_id = ? AND i.id != ? AND i.status = 1
+         WHERE i.cate_id = ? AND i.id != ? AND i.status = 1 AND ${visFilter.clause}
          ORDER BY i.created_at DESC
          LIMIT ?`,
-        [image.cate_id, imageId, limit]
+        [image.cate_id, imageId, ...visFilter.params, limit]
       );
       return res.json({ success: true, data: similar || [], method: 'category' });
     }
 
     const tagIds = imageTags.map(t => t.id);
 
-    // 基于共同标签数量计算相似度
+    // 基于共同标签数量计算相似度（过滤可见性）
     const similar = queryAll(db,
       `SELECT i.*, ic.name as category_name,
               COUNT(r.tag_id) as common_tags,
@@ -1543,11 +1549,11 @@ router.get('/api/image/:id/similar', (req, res) => {
        JOIN image_tag_relations r ON i.id = r.image_id
        LEFT JOIN image_categories ic ON i.cate_id = ic.id
        WHERE r.tag_id IN (${tagIds.map(() => '?').join(',')})
-         AND i.id != ? AND i.status = 1
+         AND i.id != ? AND i.status = 1 AND ${visFilter.clause}
        GROUP BY i.id
        ORDER BY common_tags DESC, i.created_at DESC
        LIMIT ?`,
-      [...tagIds, imageId, limit]
+      [...tagIds, imageId, ...visFilter.params, limit]
     );
 
     res.json({ success: true, data: similar || [], method: 'tags' });
@@ -1557,9 +1563,9 @@ router.get('/api/image/:id/similar', (req, res) => {
 });
 
 /**
- * 搜索图片（按标题、描述、标签）
+ * 搜索图片（按标题、描述、标签；需 image-share.access + 可见性过滤）
  */
-router.get('/api/images/search', (req, res) => {
+router.get('/api/images/search', hasFrontendPermission('image-share.access'), (req, res) => {
   const db = req.db;
   const q = req.query.q || '';
   const page = parseInt(req.query.page) || 1;
@@ -1571,6 +1577,7 @@ router.get('/api/images/search', (req, res) => {
   }
 
   const searchTerm = `%${q.trim()}%`;
+  const visFilter = buildVisibilityFilter(req.session.user || null);
 
   try {
     const total = queryOne(db,
@@ -1578,9 +1585,9 @@ router.get('/api/images/search', (req, res) => {
        FROM images i
        LEFT JOIN image_tag_relations r ON i.id = r.image_id
        LEFT JOIN image_tags t ON r.tag_id = t.id
-       WHERE i.status = 1
+       WHERE i.status = 1 AND ${visFilter.clause}
          AND (i.title LIKE ? OR i.description LIKE ? OR t.name LIKE ?)`,
-      [searchTerm, searchTerm, searchTerm]
+      [...visFilter.params, searchTerm, searchTerm, searchTerm]
     )?.count || 0;
 
     const results = queryAll(db,
@@ -1590,11 +1597,11 @@ router.get('/api/images/search', (req, res) => {
        LEFT JOIN image_categories ic ON i.cate_id = ic.id
        LEFT JOIN image_tag_relations r ON i.id = r.image_id
        LEFT JOIN image_tags t ON r.tag_id = t.id
-       WHERE i.status = 1
+       WHERE i.status = 1 AND ${visFilter.clause}
          AND (i.title LIKE ? OR i.description LIKE ? OR t.name LIKE ?)
        ORDER BY i.created_at DESC
        LIMIT ? OFFSET ?`,
-      [searchTerm, searchTerm, searchTerm, limit, offset]
+      [...visFilter.params, searchTerm, searchTerm, searchTerm, limit, offset]
     );
 
     res.json({
