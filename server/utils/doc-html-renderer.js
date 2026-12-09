@@ -151,10 +151,8 @@ function renderDocFlow(doc, options) {
     if (o.includeToc && idx === 0 && ir.toc.length > 0) {
       blocks.push(renderToc(ir.toc));
     }
-    section.blocks.forEach(block => {
-      const html = renderBlock(block, ir, o, media, warnings);
-      if (html) blocks.push(html);
-    });
+    const rendered = renderSectionBlocks(section.blocks, ir, o, media, warnings);
+    rendered.forEach(html => blocks.push(html));
     const colCount = (props.columns || []).length > 1 ? props.columns.length : 1;
     return {
       index: idx,
@@ -263,7 +261,7 @@ ${readingMode ? '.doc-page { border: none; min-height: auto; }' : ''}
 }
 
 /* 段落 */
-p { margin: 0 0 8pt; text-align: justify; }
+p { margin: 0 0 8pt; text-align: left; }
 /* 段内制表符：撑满剩余宽度并画出点线前导（目录行的页码就靠它右对齐） */
 .doc-tab {
   flex: 1 1 auto;
@@ -437,9 +435,9 @@ function renderSection(section, idx, ir, o, media, warnings) {
     html += renderToc(ir.toc);
   }
 
-  // 渲染 blocks
-  section.blocks.forEach(block => {
-    html += renderBlock(block, ir, o, media, warnings);
+  // 渲染 blocks（合并连续同级列表项，保持有序列表编号连续）
+  renderSectionBlocks(section.blocks, ir, o, media, warnings).forEach(bHtml => {
+    html += bHtml;
   });
 
   html += '</div>';
@@ -491,6 +489,36 @@ function renderToc(toc) {
   });
   html += '</div>';
   return html;
+}
+
+/** 渲染章节内 blocks，并将连续列表段落归并为完整的 <ol>/<ul> */
+function renderSectionBlocks(sectionBlocks, ir, o, media, warnings) {
+  const out = [];
+  let i = 0;
+  while (i < sectionBlocks.length) {
+    const block = sectionBlocks[i];
+    const ps = block && block.type === 'paragraph' ? (block.paragraphStyle || {}) : null;
+    if (ps && ps.listType) {
+      const isOrdered = ps.listType === 'ORDERED_LIST';
+      const listTag = isOrdered ? 'ol' : 'ul';
+      const items = [];
+      while (i < sectionBlocks.length) {
+        const cur = sectionBlocks[i];
+        const curPs = cur && cur.type === 'paragraph' ? (cur.paragraphStyle || {}) : null;
+        if (!curPs || (curPs.listType === 'ORDERED_LIST') !== isOrdered) break;
+        const level = num(curPs.nestingLevel, 0);
+        const liStyle = level > 0 ? ` style="margin-left:${level * 18}pt"` : '';
+        items.push(`<li${liStyle}>${renderRuns(cur.runs, cur.ranges, ir, o) || '<br>'}</li>`);
+        i++;
+      }
+      out.push(`<${listTag} class="doc-list">${items.join('')}</${listTag}>`);
+      continue;
+    }
+    const html = renderBlock(block, ir, o, media, warnings);
+    if (html) out.push(html);
+    i++;
+  }
+  return out;
 }
 
 /**
@@ -664,8 +692,8 @@ function styleSegment(text, style) {
   let s = esc(text).replace(/\n/g, '<br>');
   if (!style || Object.keys(style).length === 0) return s;
 
-  if (style.color && style.color !== '#000000') s = `<span style="color:${style.color}">${s}</span>`;
-  if (style.backgroundColor) s = `<span style="background-color:${style.backgroundColor}">${s}</span>`;
+  if (style.color && style.color !== '#000000') s = `<span style="color:${esc(style.color)}">${s}</span>`;
+  if (style.backgroundColor) s = `<span style="background-color:${esc(style.backgroundColor)}">${s}</span>`;
   if (style.fontSize) s = `<span style="font-size:${style.fontSize}pt">${s}</span>`;
   if (style.fontFamily) s = `<span style="font-family:${esc(style.fontFamily)}">${s}</span>`;
   if (style.bold) s = `<strong>${s}</strong>`;
@@ -675,6 +703,8 @@ function styleSegment(text, style) {
   if (style.underline) decorations.push('underline');
   if (style.strikethrough) decorations.push('line-through');
   if (decorations.length) s = `<span style="text-decoration:${decorations.join(' ')}">${s}</span>`;
+  if (style.va === 'sup') s = `<sup>${s}</sup>`;
+  else if (style.va === 'sub') s = `<sub>${s}</sub>`;
 
   return s;
 }
@@ -692,6 +722,7 @@ function buildParagraphInlineStyle(ps) {
   }
   if (ps.indent) {
     if (ps.indent.firstLine) parts.push(`text-indent:${ps.indent.firstLine}pt`);
+    else if (ps.indent.hanging) parts.push(`text-indent:-${ps.indent.hanging}pt`);
     if (ps.indent.left) parts.push(`margin-left:${ps.indent.left}pt`);
     if (ps.indent.right) parts.push(`margin-right:${ps.indent.right}pt`);
   }
@@ -704,7 +735,16 @@ function buildParagraphInlineStyle(ps) {
 function renderTable(tableData, ir) {
   if (!tableData || !tableData.rows || !tableData.rows.length) return '';
 
-  let html = '<table class="doc-table">';
+  const colWidths = Array.isArray(tableData.colWidths) ? tableData.colWidths : [];
+  let colgroup = '';
+  if (colWidths.length) {
+    colgroup = '<colgroup>' + colWidths.map((w) => {
+      const pt = num(w, 0);
+      return pt > 0 ? `<col style="width:${pt}pt">` : '<col>';
+    }).join('') + '</colgroup>';
+  }
+
+  let html = `<table class="doc-table"${colWidths.length ? ' style="table-layout:fixed"' : ''}>${colgroup}`;
   tableData.rows.forEach((row, ri) => {
     html += '<tr>';
     (row.cells || []).forEach(cell => {
@@ -714,7 +754,8 @@ function renderTable(tableData, ir) {
       if (cell.colSpan > 1) attrs.push(`colspan="${cell.colSpan}"`);
       const cellStyle = buildCellStyle(cell.style);
       if (cellStyle) attrs.push(`style="${cellStyle}"`);
-      html += `<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>${esc(cell.text)}</${tag}>`;
+      const cellText = esc(cell.text).replace(/\n/g, '<br>');
+      html += `<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>${cellText}</${tag}>`;
     });
     html += '</tr>';
   });

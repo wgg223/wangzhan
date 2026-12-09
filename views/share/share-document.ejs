@@ -36,7 +36,7 @@
     body.embed { background: #fff; overflow: hidden; }
 
     /* ---- 嵌入视图：仅阅读区 ---- */
-    body.embed .reader-only { position: fixed; inset: 0; }
+    body.embed .reader-only { position: fixed; inset: 0; height: auto; min-height: 0; }
     body.embed #shareLoading, body.embed #shareError {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 10px; background: #fff; z-index: 30;
@@ -112,8 +112,8 @@
             <p id="shareErrorMsg">请稍后刷新重试</p>
           </div>
         </div>
-        <div class="tip" style="padding:10px 14px;text-align:left;color:#8a94a6;">
-          只读分享：可调节字号与页宽、用大纲跳转；不含编辑、页面设置、打印与下载。
+        <div class="tip" style="padding:10px 14px;text-align:left;color:#8a94a6;" id="docModeTip">
+          只读分享：默认按原始页面排版显示（含纸张/边距/分栏/页眉页脚与分页），支持缩放、大纲跳转与切换阅读视图；不含编辑、打印与下载。
         </div>
       </div>
 
@@ -150,7 +150,7 @@
     <script src="/js/ss-content-protect.js" defer></script>
     <script src="/js/doc-layout.js"></script>
     <script>
-      // 只读文档查看器：服务端已排好版，这里只挂阅读视图并暴露字号 / 页宽 / 大纲三个查看项
+      // 只读文档查看器：默认使用原始页面视图（DocLayout.mount 还原纸张/边距/分栏/页眉页脚/分页），支持切换至阅读视图
       (function () {
         /* global DocLayout */
         var CFG = window.__SHARE__ || {};
@@ -161,8 +161,23 @@
 
         var FONT_SIZES = [14, 15, 16, 17, 19, 21, 24];
         var PAGE_WIDTHS = [{ v: 680, label: '窄栏' }, { v: 780, label: '标准' }, { v: 960, label: '宽栏' }, { v: 0, label: '自适应' }];
+        var ZOOM_OPTS = [
+          { v: 'fit', label: '适应宽度' },
+          { v: '0.75', label: '75%' },
+          { v: '1', label: '100%' },
+          { v: '1.25', label: '125%' },
+          { v: '1.5', label: '150%' }
+        ];
 
-        var state = { instance: null, data: null, fontSize: 17, pageWidth: 780, outline: false };
+        var state = {
+          instance: null,
+          cache: {},
+          mode: 'layout',
+          zoomMode: 'fit',
+          fontSize: 17,
+          pageWidth: 780,
+          outline: false
+        };
 
         function fail(msg) {
           if (mask) mask.hidden = true;
@@ -178,24 +193,50 @@
           }).join('');
         }
 
+        function syncBarVisibility() {
+          var layoutBox = document.getElementById('drLayoutCtrls');
+          var readBox = document.getElementById('drReadCtrls');
+          var modeBtn = document.getElementById('drModeToggle');
+          if (layoutBox) layoutBox.style.display = state.mode === 'layout' ? 'inline-flex' : 'none';
+          if (readBox) readBox.style.display = state.mode === 'reading' ? 'inline-flex' : 'none';
+          if (modeBtn) {
+            modeBtn.textContent = state.mode === 'layout' ? '📖 阅读视图' : '📄 页面视图';
+            modeBtn.title = state.mode === 'layout' ? '切换到连续阅读排版' : '恢复原始纸张分页排版';
+          }
+        }
+
         /** 阅读工具栏：仅查看类控件（嵌入视图不显示） */
         function buildBar() {
           if (CFG.embed) return null;
           var bar = document.createElement('div');
           bar.className = 'dl-bar';
           bar.innerHTML = ''
+            + '<button type="button" class="btn" id="drModeToggle">📖 阅读视图</button>'
+            + '<span id="drLayoutCtrls" style="display:inline-flex;align-items:center;gap:8px;">'
+            + '<label>缩放<select id="drZoom">' + options(ZOOM_OPTS, state.zoomMode) + '</select></label>'
+            + '</span>'
+            + '<span id="drReadCtrls" style="display:none;align-items:center;gap:8px;">'
             + '<label>字号<select id="drFont">' + options(FONT_SIZES, state.fontSize) + '</select></label>'
             + '<label>页宽<select id="drWidth">' + options(PAGE_WIDTHS, state.pageWidth) + '</select></label>'
+            + '</span>'
             + '<button type="button" class="btn" id="drOutline">🧭 大纲：关</button>'
             + '<span class="dl-bar-info" id="drInfo"></span>';
           host.insertBefore(bar, host.firstChild);
+
+          bar.querySelector('#drModeToggle').addEventListener('click', function () {
+            switchMode(state.mode === 'layout' ? 'reading' : 'layout');
+          });
+          bar.querySelector('#drZoom').addEventListener('change', function () {
+            state.zoomMode = this.value || 'fit';
+            applyLayoutZoom();
+          });
           bar.querySelector('#drFont').addEventListener('change', function () {
             state.fontSize = parseFloat(this.value) || 17;
-            if (state.instance) state.instance.setFontSize(state.fontSize);
+            if (state.instance && state.instance.setFontSize) state.instance.setFontSize(state.fontSize);
           });
           bar.querySelector('#drWidth').addEventListener('change', function () {
             state.pageWidth = parseFloat(this.value) || 0;
-            if (state.instance) state.instance.setPageWidth(state.pageWidth);
+            if (state.instance && state.instance.setPageWidth) state.instance.setPageWidth(state.pageWidth);
           });
           bar.querySelector('#drOutline').addEventListener('click', function () {
             state.outline = !state.outline;
@@ -203,18 +244,25 @@
             var side = document.getElementById('drSide');
             // 显式写 block：窄屏样式里 .dl-side 默认 display:none，空串盖不住它
             if (side) side.style.display = state.outline ? 'block' : 'none';
+            if (state.mode === 'layout' && state.zoomMode === 'fit') {
+              setTimeout(applyLayoutZoom, 20);
+            }
           });
+          syncBarVisibility();
           return bar;
         }
 
-        function buildBody() {
+        function ensureBody() {
+          var existing = document.getElementById('drBody');
+          if (existing) return document.getElementById('drViewer');
           var body = document.createElement('div');
           body.className = 'dl-body';
+          body.id = 'drBody';
           if (CFG.embed) body.style.position = 'static';
           var side = document.createElement('aside');
           side.className = 'dl-side';
           side.id = 'drSide';
-          side.style.display = 'none';
+          side.style.display = state.outline ? 'block' : 'none';
           side.innerHTML = '<div class="dl-side-head">大纲导航</div><div class="dl-outline" id="drOutlineBox"></div>';
           var viewer = document.createElement('div');
           viewer.className = 'dl-viewer';
@@ -223,6 +271,21 @@
           body.appendChild(viewer);
           host.appendChild(body);
           return viewer;
+        }
+
+        function applyLayoutZoom() {
+          if (!state.instance || state.mode !== 'layout') return;
+          if (state.zoomMode === 'fit') {
+            var data = state.cache.layout;
+            var viewer = document.getElementById('drViewer');
+            var sec = (data && data.sections && data.sections[0]) || {};
+            var pagePx = DocLayout.ptToPx(sec.pageWidthPt || 595);
+            var avail = viewer ? Math.max(240, viewer.clientWidth - 48) : pagePx;
+            var targetZoom = avail < pagePx ? Math.max(0.4, Math.min(1, avail / pagePx)) : 1;
+            state.instance.setZoom(targetZoom);
+          } else {
+            state.instance.setZoom(parseFloat(state.zoomMode) || 1);
+          }
         }
 
         function renderOutline(toc) {
@@ -259,43 +322,90 @@
           }
         }
 
-        function mount(data) {
-          var viewer = buildBody();
-          state.instance = DocLayout.mountReading(viewer, data, {
-            fontSize: state.fontSize,
-            pageWidth: state.pageWidth,
-            onActiveAnchor: highlightOutline,
-            onReady: function (count, warnings) {
-              var info = document.getElementById('drInfo');
-              if (info) {
-                info.textContent = '正文 ' + count + ' 段 · ' + ((data.toc || []).length) + ' 个标题'
-                  + (warnings && warnings.length ? ' · ' + warnings.join('；') : '');
+        function mountMode(mode, data) {
+          state.mode = mode;
+          syncBarVisibility();
+          if (state.instance && state.instance.destroy) {
+            state.instance.destroy();
+            state.instance = null;
+          }
+          var viewer = ensureBody();
+          if (mode === 'layout') {
+            state.instance = DocLayout.mount(viewer, data, {
+              zoom: 1,
+              showRuler: false,
+              canEdit: false,
+              onActiveAnchor: highlightOutline,
+              onReady: function (pageCount, warnings) {
+                applyLayoutZoom();
+                var info = document.getElementById('drInfo');
+                if (info) {
+                  info.textContent = '共 ' + pageCount + ' 页 · ' + ((data.toc || []).length) + ' 个标题'
+                    + (warnings && warnings.length ? ' · ' + warnings.join('；') : '');
+                }
+                if (mask) mask.hidden = true;
               }
-              if (mask) mask.hidden = true;
-            }
-          });
+            });
+          } else {
+            state.instance = DocLayout.mountReading(viewer, data, {
+              fontSize: state.fontSize,
+              pageWidth: state.pageWidth,
+              onActiveAnchor: highlightOutline,
+              onReady: function (blockCount, warnings) {
+                var info = document.getElementById('drInfo');
+                if (info) {
+                  info.textContent = '正文 ' + blockCount + ' 块 · ' + ((data.toc || []).length) + ' 个标题'
+                    + (warnings && warnings.length ? ' · ' + warnings.join('；') : '');
+                }
+                if (mask) mask.hidden = true;
+              }
+            });
+          }
           renderOutline(data.toc || []);
         }
 
-        function load() {
-          if (typeof DocLayout === 'undefined' || !DocLayout.mountReading) {
-            fail('阅读组件加载失败，请刷新页面');
-            return;
-          }
-          buildBar();
-          fetch(CFG.viewUrl).then(function (r) {
+        function fetchMode(mode) {
+          if (state.cache[mode]) return Promise.resolve(state.cache[mode]);
+          var sep = CFG.viewUrl.indexOf('?') >= 0 ? '&' : '?';
+          return fetch(CFG.viewUrl + sep + 'mode=' + encodeURIComponent(mode)).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
           }).then(function (json) {
             if (!json || !json.success || !json.data || !json.data.sections) {
               throw new Error((json && json.error) || '文档数据为空');
             }
-            state.data = json.data;
-            mount(json.data);
+            state.cache[mode] = json.data;
+            return json.data;
+          });
+        }
+
+        function switchMode(targetMode) {
+          if (mask) mask.hidden = false;
+          fetchMode(targetMode).then(function (data) {
+            mountMode(targetMode, data);
+          }).catch(function (e) {
+            fail(e.message || '文档视图切换失败');
+          });
+        }
+
+        function load() {
+          if (typeof DocLayout === 'undefined' || !DocLayout.mount) {
+            fail('阅读组件加载失败，请刷新页面');
+            return;
+          }
+          buildBar();
+          fetchMode('layout').then(function (data) {
+            mountMode('layout', data);
           }).catch(function (e) {
             fail(e.message || '文档加载失败，请刷新重试');
           });
         }
+
+        window.addEventListener('resize', function () {
+          if (state.mode === 'layout' && state.zoomMode === 'fit') {
+            applyLayoutZoom();
+          }
+        });
 
         // 复制链接（分享页仅在线只读查看，不提供下载）
         var btnCopy = document.getElementById('btnShareCopy');

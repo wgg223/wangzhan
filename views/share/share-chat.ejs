@@ -14,23 +14,80 @@
   <% } %>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: #fdf5f9; color: #43303e; min-height: 100vh; }
-    .wrap { max-width: 680px; margin: 0 auto; padding: 20px 16px 40px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: #fdf5f9; color: #362531; min-height: 100vh; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 20px 16px 40px; }
     .card { background: #fff; border-radius: 14px; box-shadow: 0 4px 16px -4px rgba(236,72,153,0.14); overflow: hidden; margin-bottom: 16px; border: 1px solid rgba(236,72,153,0.08); }
-    .head { padding: 16px 18px; border-bottom: 1px solid #f9e9f1; }
-    .head h1 { font-size: 17px; word-break: break-all; }
-    .head .meta { font-size: 12px; color: #c39fb4; margin-top: 6px; }
-    .head .meta span { margin-right: 14px; }
-    .msg { display: flex; gap: 10px; padding: 12px 18px; border-bottom: 1px solid #fdf5f9; }
+    .head { padding: 16px 20px; border-bottom: 1px solid #f9e9f1; }
+    .head h1 { font-size: 18px; word-break: break-word; color: #2b1b26; }
+    .head .meta { font-size: 12px; color: #9c798e; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 12px; }
+    .msg { display: flex; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #fdf5f9; }
     .msg:last-child { border-bottom: none; }
-    .avatar { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff; background: linear-gradient(135deg, #ec4899, #8b5cf6); }
+    .msg.user { background: #fffbfd; }
+    .avatar { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #fff; background: linear-gradient(135deg, #ec4899, #8b5cf6); }
     .msg.user .avatar { background: linear-gradient(135deg, #60a5fa, #2563eb); }
     .msg-body { flex: 1; min-width: 0; }
-    .msg-name { font-size: 12px; color: #c39fb4; margin-bottom: 3px; }
-    .msg-content { font-size: 14px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
-    .tip { font-size: 12px; color: #c39fb4; text-align: center; margin-top: 10px; }
-    .footer { text-align: center; color: #c39fb4; font-size: 12px; padding: 12px 0; }
-    .empty { padding: 40px 20px; text-align: center; color: #c39fb4; font-size: 13px; }
+    .msg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .msg-name { font-size: 12px; font-weight: 600; color: #8c687e; }
+    .msg-model { font-size: 11px; color: #94a3b8; background: #f3f4f6; border-radius: 999px; padding: 1px 8px; }
+    .msg-content { font-size: 14.5px; line-height: 1.75; word-break: break-word; color: #2d2029; }
+    .msg-content.plain { white-space: pre-wrap; }
+
+    /* Markdown 富文本排版 */
+    .msg-content.markdown { white-space: normal; }
+    .msg-content.markdown > *:first-child { margin-top: 0 !important; }
+    .msg-content.markdown > *:last-child { margin-bottom: 0 !important; }
+    .msg-content.markdown p { margin: 0 0 10px; }
+    .msg-content.markdown h1, .msg-content.markdown h2, .msg-content.markdown h3,
+    .msg-content.markdown h4, .msg-content.markdown h5, .msg-content.markdown h6 {
+      margin: 16px 0 8px; line-height: 1.35; font-weight: 700; color: #241620;
+    }
+    .msg-content.markdown h1 { font-size: 1.35em; border-bottom: 1px solid #f3e8ee; padding-bottom: 4px; }
+    .msg-content.markdown h2 { font-size: 1.2em; }
+    .msg-content.markdown h3 { font-size: 1.08em; }
+    .msg-content.markdown ul, .msg-content.markdown ol { padding-left: 22px; margin: 8px 0; }
+    .msg-content.markdown li { margin: 3px 0; }
+    .msg-content.markdown li > input[type="checkbox"] { margin-right: 6px; vertical-align: middle; }
+    .msg-content.markdown blockquote { border-left: 3px solid #ec4899; padding: 6px 12px; background: #fdf7fa; border-radius: 0 8px 8px 0; color: #64495a; margin: 10px 0; }
+    .msg-content.markdown hr { border: none; border-top: 1px solid #f1dfe8; margin: 14px 0; }
+    .msg-content.markdown a { color: #2563eb; text-decoration: underline; word-break: break-all; }
+    .msg-content.markdown img { max-width: 100%; height: auto; border-radius: 8px; margin: 8px 0; display: block; }
+    .msg-content.markdown code { font-family: Consolas, Monaco, 'Courier New', monospace; }
+    .msg-content.markdown :not(pre) > code { background: #f8e8f1; color: #be185d; padding: 1px 6px; border-radius: 5px; font-size: 0.9em; }
+    .msg-content.markdown pre {
+      position: relative; background: #1e2430; color: #e2e8f0; border-radius: 10px;
+      margin: 10px 0; overflow: hidden; border: 1px solid rgba(15, 23, 42, 0.14);
+    }
+    .msg-content.markdown pre .code-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 5px 12px; font-size: 11px; color: #94a3b8;
+      background: rgba(255, 255, 255, 0.06); border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .msg-content.markdown pre .code-copy {
+      border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.08);
+      color: #cbd5e1; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer;
+    }
+    .msg-content.markdown pre .code-copy:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+    .msg-content.markdown pre code {
+      display: block; overflow-x: auto; padding: 12px 14px; font-size: 12.8px; line-height: 1.6; tab-size: 2;
+    }
+    .msg-content.markdown .md-table-wrap { overflow-x: auto; margin: 10px 0; border-radius: 8px; border: 1px solid #ead9e2; }
+    .msg-content.markdown table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    .msg-content.markdown th, .msg-content.markdown td { border: 1px solid #ead9e2; padding: 7px 11px; text-align: left; vertical-align: top; }
+    .msg-content.markdown th { background: #fbf3f7; font-weight: 600; color: #43303e; }
+
+    /* 深度思考折叠块 */
+    .chat-reasoning { margin-bottom: 10px; border: 1px solid #edd9e5; border-radius: 10px; background: #fcf7fa; overflow: hidden; }
+    .chat-reasoning summary { cursor: pointer; padding: 7px 12px; font-size: 12px; font-weight: 600; color: #8c687e; user-select: none; }
+    .chat-reasoning summary:hover { background: #f8edf3; }
+    .chat-reasoning-body { padding: 8px 12px 12px; border-top: 1px solid #f2e2eb; font-size: 12.5px; line-height: 1.65; color: #6c5463; white-space: pre-wrap; word-break: break-word; }
+
+    /* 对话内附带图片 */
+    .chat-img-wrap { margin-top: 8px; }
+    .chat-img-wrap img { max-width: 100%; max-height: 460px; border-radius: 10px; border: 1px solid #f1dfe8; display: block; }
+
+    .tip { font-size: 12px; color: #9c798e; text-align: center; margin-top: 10px; }
+    .footer { text-align: center; color: #9c798e; font-size: 12px; padding: 12px 0; }
+    .empty { padding: 40px 20px; text-align: center; color: #9c798e; font-size: 13px; }
   </style>
   <link rel="stylesheet" href="/css/variables.css">
   <link rel="stylesheet" href="/css/anime-theme.css">
@@ -45,6 +102,7 @@
             <span>👤 <%= ownerName %></span>
             <span>👁 <%= share.view_count %> 次查看</span>
             <span>🎭 <%= roleName %></span>
+            <span>💬 <%= messages.length %> 条消息</span>
           </div>
         </div>
         <% if (messages.length) { %>
@@ -52,8 +110,26 @@
           <div class="msg <%= m.role === 'user' ? 'user' : '' %>">
             <div class="avatar"><%= m.role === 'user' ? '🧑' : '🤖' %></div>
             <div class="msg-body">
-              <div class="msg-name"><%= m.role === 'user' ? '我' : roleName %><% if (m.status === 'stopped') { %>（已停止）<% } %></div>
-              <div class="msg-content"><%= m.content || '' %></div>
+              <div class="msg-head">
+                <span class="msg-name"><%= m.role === 'user' ? '我' : roleName %><% if (m.status === 'stopped') { %>（已停止）<% } %></span>
+                <% if (m.model) { %><span class="msg-model"><%= m.model %></span><% } %>
+              </div>
+              <% if (m.reasoningText) { %>
+                <details class="chat-reasoning">
+                  <summary>💭 思考过程（点击展开）</summary>
+                  <div class="chat-reasoning-body"><%= m.reasoningText %></div>
+                </details>
+              <% } %>
+              <% if (m.role === 'assistant' && m.renderedHtml) { %>
+                <div class="msg-content markdown"><%- m.renderedHtml %></div>
+              <% } else if (m.content) { %>
+                <div class="msg-content plain"><%= m.content %></div>
+              <% } %>
+              <% if (m.imageSrc) { %>
+                <div class="chat-img-wrap">
+                  <img src="<%= m.imageSrc %>" alt="对话图片" loading="lazy">
+                </div>
+              <% } %>
             </div>
           </div>
           <% }) %>
@@ -62,6 +138,48 @@
         <% } %>
       </div>
       <div class="tip">分享自 <%= baseUrl %></div>
+      <script>
+        (function () {
+          // 表格包横向滚动容器 + 代码块顶部语言栏与一键复制（无第三方 CDN 依赖）
+          document.querySelectorAll('.msg-content.markdown table').forEach(function (tbl) {
+            if (tbl.parentNode && tbl.parentNode.classList.contains('md-table-wrap')) return;
+            var wrap = document.createElement('div');
+            wrap.className = 'md-table-wrap';
+            tbl.parentNode.insertBefore(wrap, tbl);
+            wrap.appendChild(tbl);
+          });
+          document.querySelectorAll('.msg-content.markdown pre').forEach(function (pre) {
+            if (pre.querySelector('.code-head')) return;
+            var code = pre.querySelector('code');
+            var lang = '代码';
+            if (code && code.className) {
+              var m = code.className.match(/language-([\w+-]+)/);
+              if (m) lang = m[1];
+            }
+            var head = document.createElement('div');
+            head.className = 'code-head';
+            var label = document.createElement('span');
+            label.textContent = lang;
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'code-copy';
+            btn.textContent = '复制';
+            btn.addEventListener('click', function () {
+              var text = code ? code.textContent : pre.textContent;
+              var done = function () {
+                btn.textContent = '已复制';
+                setTimeout(function () { btn.textContent = '复制'; }, 1400);
+              };
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(done, function () {});
+              }
+            });
+            head.appendChild(label);
+            head.appendChild(btn);
+            pre.insertBefore(head, pre.firstChild);
+          });
+        })();
+      </script>
     <% } else { %>
       <div class="card">
         <div style="padding:60px 20px;text-align:center;">

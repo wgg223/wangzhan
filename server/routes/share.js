@@ -32,6 +32,79 @@ const docStore = require('../utils/spreadsheet-doc-store');
 const { getClientIp } = require('../utils/client-ip');
 const { renderDocFlow } = require('../utils/doc-html-renderer');
 const { renderWorkbook } = require('../utils/sheet-html-renderer');
+const { marked } = require('marked');
+const { sanitize, DEFAULT_OPTIONS } = require('../utils/html-sanitizer');
+
+// AI 对话分享 Markdown 安全过滤配置：在全站白名单基础上兼容 GFM 任务列表禁态复选框
+const CHAT_SANITIZE_OPTS = {
+  ...DEFAULT_OPTIONS,
+  allowedTags: [...DEFAULT_OPTIONS.allowedTags, 'input'],
+  allowedAttributes: {
+    ...DEFAULT_OPTIONS.allowedAttributes,
+    input: ['type', 'checked', 'disabled']
+  },
+  transformTags: {
+    input: (tagName, attribs) => ({
+      tagName: 'input',
+      attribs: {
+        type: 'checkbox',
+        disabled: '',
+        ...(attribs.checked !== undefined ? { checked: '' } : {})
+      }
+    })
+  }
+};
+
+function sanitizeChatImageSrc(token, m) {
+  if (!m || !m.is_image || !m.image_url) return '';
+  const url = String(m.image_url).trim();
+  if (url.startsWith('/uploads/')) {
+    return '/share/' + token + '/chat-image/' + m.id;
+  }
+  if (/^https?:\/\//i.test(url) || /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(url)) {
+    return url;
+  }
+  return '';
+}
+
+/** 渲染单条 AI 对话分享消息（分离 <think> 思考块 + 服务端 Markdown → 安全 HTML） */
+function renderChatMessage(m, token) {
+  let raw = String((m && m.content) || '');
+  const thinkBlocks = [];
+  if (m && m.reasoning) {
+    thinkBlocks.push(String(m.reasoning).trim());
+  }
+  raw = raw.replace(/<think>([\s\S]*?)<\/think>/gi, (_, inner) => {
+    const t = String(inner || '').trim();
+    if (t) thinkBlocks.push(t);
+    return '';
+  });
+  // 处理未闭合的 <think>（例如流式中止时的消息）
+  raw = raw.replace(/<think>([\s\S]*)$/i, (_, inner) => {
+    const t = String(inner || '').trim();
+    if (t) thinkBlocks.push(t);
+    return '';
+  });
+
+  const bodyText = raw.trim();
+  let renderedHtml = '';
+  if (m && m.role === 'assistant' && bodyText) {
+    const parsed = marked.parse(bodyText, { gfm: true, breaks: true });
+    renderedHtml = sanitize(parsed, CHAT_SANITIZE_OPTS);
+  }
+
+  return {
+    id: m.id,
+    role: m.role,
+    status: m.status,
+    model: m.model || '',
+    content: bodyText,
+    renderedHtml,
+    reasoningText: thinkBlocks.filter(Boolean).join('\n\n'),
+    isImage: Boolean(m && m.is_image),
+    imageSrc: sanitizeChatImageSrc(token, m)
+  };
+}
 
 // 生成随机分享令牌
 function createShareToken() {
@@ -274,14 +347,16 @@ router.get('/:token', (req, res) => {
   db.run('UPDATE image_shares SET view_count = view_count + 1 WHERE id = ?', [share.id]);
   saveDatabase();
 
-  // AI 聊天会话：渲染只读对话分享页
+  // AI 聊天会话：渲染只读对话分享页（仅渲染生效主分支消息，服务端 Markdown + 思考过程格式化）
   if (share.source_type === 'ai_chat') {
     const role = source.role_id
       ? queryOne(db, 'SELECT name FROM ai_roles WHERE id = ?', [source.role_id])
       : null;
-    const messages = queryAll(db, `SELECT role, content, status FROM ai_messages
-      WHERE conversation_id = ? AND branch_id = 0 AND role IN ('user','assistant') AND status NOT IN ('error')
+    const rawMessages = queryAll(db, `SELECT id, role, content, status, reasoning, is_image, image_url, model FROM ai_messages
+      WHERE conversation_id = ? AND branch_id = 0 AND (is_active = 1 OR is_active IS NULL)
+      AND role IN ('user','assistant') AND status NOT IN ('error')
       ORDER BY id ASC`, [source.id]);
+    const messages = rawMessages.map(m => renderChatMessage(m, token));
     const owner = queryOne(db, 'SELECT nickname, username FROM users WHERE id = ?', [source.user_id]);
     const ownerName = (owner && (owner.nickname || owner.username)) || '匿名';
     return res.render('share/share-chat', {
@@ -372,9 +447,28 @@ router.get('/:token/data', (req, res) => {
   });
 });
 
+// AI 对话分享图片流（公开，仅限该已分享会话内有效的生成图，绕开登录后才能直读 /uploads/ai-images/ 的限制）
+router.get('/:token/chat-image/:msgId(\\d+)', (req, res) => {
+  const db = req.db;
+  const resolved = resolveShare(db, req.params.token);
+  if (!resolved || resolved.share.source_type !== 'ai_chat' || !isShareAvailable(resolved.share, resolved.source)) {
+    return res.status(404).end();
+  }
+  const msgId = parseInt(req.params.msgId, 10);
+  const msg = queryOne(
+    db,
+    "SELECT image_url FROM ai_messages WHERE id = ? AND conversation_id = ? AND is_image = 1 AND status != 'error'",
+    [msgId, resolved.source.id]
+  );
+  if (!msg || !msg.image_url) return res.status(404).end();
+  const abs = resolveFilePath(msg.image_url);
+  if (!abs || !fs.existsSync(abs)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.sendFile(abs);
+});
+
 // 文档只读视图数据（公开，仅凭有效 token）
-// 与编辑器「阅读视图」走同一个服务端渲染层（renderDocFlow），分享页只拿排版好的 HTML 片段，
-// 不再向前端下发 Univer 可编辑快照，也不加载 Office 编辑器包
+// 默认返回原始页面布局模式（mode=layout，还原纸张尺寸/页边距/分栏/页眉页脚与分页），也支持 ?mode=reading 切换连续阅读视图
 router.get('/:token/page-view', (req, res) => {
   const resolved = resolveOfficeShare(req.db, req.params.token);
   if (!resolved) {
@@ -392,12 +486,14 @@ router.get('/:token/page-view', (req, res) => {
   if (!entry || !entry.doc) {
     return res.status(404).json({ error: '文档数据为空' });
   }
+  const mode = String(req.query.mode || 'layout') === 'reading' ? 'reading' : 'layout';
+  const includeToc = String(req.query.toc || '0') === '1';
   let flow;
   try {
     flow = renderDocFlow(entry.doc, {
       name: resolved.source.name,
-      readingMode: true,
-      includeToc: true,
+      readingMode: mode === 'reading',
+      includeToc,
       publicDir,
     });
   } catch (e) {
@@ -407,7 +503,7 @@ router.get('/:token/page-view', (req, res) => {
   res.json({
     success: true,
     data: {
-      mode: 'reading',
+      mode,
       css: flow.css,
       sections: flow.sections,
       toc: flow.toc,

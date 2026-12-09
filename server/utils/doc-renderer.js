@@ -29,13 +29,35 @@ function num(v, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** cl:{r,g,b}（0–1 浮点）或 #rrggbb → #rrggbb */
+function isFlagActive(v) {
+  if (!v) return false;
+  if (v === true || v === 1) return true;
+  if (typeof v === 'object') {
+    if (v.s !== undefined) return Boolean(v.s === 1 || v.s === true);
+    if (v.tr !== undefined) return Boolean(v.tr === 1 || v.tr === true);
+    return true;
+  }
+  return false;
+}
+
+/** cl:{rgb:'#rrggbb'} / {r,g,b}（0–1 浮点）或 #rrggbb → #rrggbb / rgb(...) */
 function colorHex(cl, fallback) {
   if (!cl) return fallback || '#000000';
-  if (typeof cl === 'string') return cl.startsWith('#') ? cl.toLowerCase() : '#' + cl.toLowerCase();
-  const to2 = x => Math.max(0, Math.min(255, Math.round(num(x, 0) * (num(x, 0) <= 1 ? 255 : 1))));
-  const hex = n => to2(n).toString(16).padStart(2, '0');
-  return `#${hex(cl.r)}${hex(cl.g)}${hex(cl.b)}`;
+  if (typeof cl === 'string') {
+    const trimmed = cl.trim();
+    if (/^rgba?\(/i.test(trimmed)) return trimmed;
+    return trimmed.startsWith('#') ? trimmed.toLowerCase() : '#' + trimmed.toLowerCase();
+  }
+  if (typeof cl === 'object' && typeof cl.rgb === 'string' && cl.rgb.trim()) {
+    return colorHex(cl.rgb, fallback);
+  }
+  if (typeof cl === 'object' && (cl.r !== undefined || cl.g !== undefined || cl.b !== undefined)) {
+    const isUnit = num(cl.r, 0) <= 1 && num(cl.g, 0) <= 1 && num(cl.b, 0) <= 1;
+    const to2 = x => Math.max(0, Math.min(255, Math.round(num(x, 0) * (isUnit ? 255 : 1))));
+    const hex = n => to2(n).toString(16).padStart(2, '0');
+    return `#${hex(cl.r)}${hex(cl.g)}${hex(cl.b)}`;
+  }
+  return fallback || '#000000';
 }
 
 // Univer NamedStyleType → HTML heading level
@@ -44,8 +66,8 @@ const NAMED_STYLE_HEADING = { 2: 1, 3: 2, 4: 1, 5: 2, 6: 3, 7: 4, 8: 5 };
 
 /**
  * 解析 textStyle（Univer 内部格式）为统一的样式对象
- * 支持两种格式：
- *   - { bl, it, ul:{tr}, st:{tr}, cl:{r,g,b,a}, fs, ff:{value} }（doc.styles 里的 tsId 引用）
+ * 支持三种格式：
+ *   - { bl, it, ul:{s/tr}, st:{s/tr}, cl:{rgb/r,g,b}, bg:{rgb}, fs, ff, va }（Univer 原生 ts / doc.styles）
  *   - { bold, italic, underline, strikethrough, color, fontSize, fontFamily }（直接内联）
  */
 function normalizeTextStyle(ts) {
@@ -53,17 +75,22 @@ function normalizeTextStyle(ts) {
   const out = {};
   if (ts.bl === 1 || ts.bl === true || ts.bold) out.bold = true;
   if (ts.it === 1 || ts.it === true || ts.italic) out.italic = true;
-  if (ts.ul || ts.underline) out.underline = true;
-  if (ts.st || ts.strikethrough) out.strikethrough = true;
-  const cl = ts.cl || (ts.color ? { r: 0, g: 0, b: 0 } : null);
+  if (isFlagActive(ts.ul) || ts.underline === true || ts.underline === 1) out.underline = true;
+  if (isFlagActive(ts.st) || ts.strikethrough === true || ts.strikethrough === 1) out.strikethrough = true;
+  const cl = ts.cl || null;
   if (cl) out.color = colorHex(cl);
-  else if (typeof ts.color === 'string') out.color = ts.color;
+  else if (typeof ts.color === 'string' && ts.color.trim()) out.color = colorHex(ts.color);
   const fs = num(ts.fs, 0) || num(ts.fontSize, 0);
   if (fs > 0) out.fontSize = fs;
-  const ff = (ts.ff && ts.ff.value) || ts.fontFamily;
-  if (ff) out.fontFamily = ff;
-  if (ts.backgroundColor) out.backgroundColor = ts.backgroundColor;
-  if (ts.bgColor) out.backgroundColor = colorHex(ts.bgColor);
+  const ff = typeof ts.ff === 'string'
+    ? ts.ff
+    : ((ts.ff && ts.ff.value) || ts.fontFamily || '');
+  if (ff && /[A-Za-z\u4e00-\u9fa5]/.test(String(ff))) out.fontFamily = String(ff).trim();
+  if (ts.bg) out.backgroundColor = colorHex(ts.bg);
+  else if (ts.bgColor) out.backgroundColor = colorHex(ts.bgColor);
+  else if (ts.backgroundColor) out.backgroundColor = colorHex(ts.backgroundColor);
+  if (ts.va === 2 || ts.va === 'sup') out.va = 'sup';
+  else if (ts.va === 1 || ts.va === 'sub') out.va = 'sub';
   return out;
 }
 
@@ -77,23 +104,19 @@ function resolveStyle(tsId, docStyles) {
 
 /**
  * 解析段落的文本运行（textRuns）
- * 支持两种格式：
- *   A: { st, en, tsId }  — 绝对偏移 + 样式引用
- *   B: { startIndex, endIndex, textStyle } — 绝对偏移 + 内联样式
+ * 支持三种格式：
+ *   A: { st, ed, ts } / { st, en, ts } — Univer 原生绝对偏移 + 内联样式
+ *   B: { st, ed/en, tsId } — 绝对偏移 + 样式引用
+ *   C: { startIndex, endIndex, textStyle } — 绝对偏移 + 内联样式
  */
 function parseTextRuns(body, docStyles) {
   const textRuns = Array.isArray(body.textRuns) ? body.textRuns : [];
-  return textRuns.map(tr => {
+  return textRuns.map((tr) => {
     const start = num(tr.st, num(tr.startIndex, 0));
-    const end = num(tr.en, num(tr.endIndex, 0));
-    let style;
-    if (tr.tsId) {
-      style = resolveStyle(tr.tsId, docStyles);
-    } else if (tr.textStyle) {
-      style = normalizeTextStyle(tr.textStyle);
-    } else {
-      style = {};
-    }
+    const end = num(tr.ed, num(tr.en, num(tr.endIndex, 0)));
+    const refStyle = tr.tsId ? resolveStyle(tr.tsId, docStyles) : {};
+    const inlineStyle = (tr.ts || tr.textStyle) ? normalizeTextStyle(tr.ts || tr.textStyle) : {};
+    const style = Object.assign({}, refStyle, inlineStyle);
     return { start, end, style };
   }).filter(tr => tr.end > tr.start);
 }
@@ -257,21 +280,23 @@ function buildDocumentIR(doc) {
   const hyperlinks = parseHyperlinks(body);
   const footnotes = parseFootnotes(body);
 
-  // Univer 中 paragraph.startIndex 指向段落结束符 \r 的位置，
-  // 段落正文是「上一段落结束处 → 本段 startIndex」这一段，不是从 startIndex 开始
+  // Univer Docs 中 paragraph.startIndex 指向段落结束符 \r 的位置：
+  // 原生编辑通常只写单个 \r（步进 1），docx 导入历史数据写 \r\n（步进 2）；按实际分隔符步进避免丢字
   const paraRanges = [];
   {
     let cursor = 0;
     paragraphs.forEach(p => {
       const end = num(p.startIndex, cursor);
-      const text = dataStream.slice(cursor, Math.max(cursor, end));
+      const rawEnd = Math.max(cursor, end);
+      const text = dataStream.slice(cursor, rawEnd).replace(/[\r\n]+$/, '');
       paraRanges.push({
         para: p,
         start: cursor,
-        end: Math.max(cursor, end),
-        text: text.replace(/\r\n$/, '')
+        end: rawEnd,
+        text
       });
-      cursor = Math.max(cursor, end) + 2;
+      const step = (dataStream[rawEnd] === '\r' && dataStream[rawEnd + 1] === '\n') ? 2 : 1;
+      cursor = rawEnd + step;
     });
   }
 
@@ -346,7 +371,7 @@ function buildDocumentIR(doc) {
           startIndex: pr.start,
           text: pr.text,
           runs,
-          paragraphStyle: normalizeParagraphStyle(paraStyle),
+          paragraphStyle: normalizeParagraphStyle(paraStyle, pr.para.bullet, doc.lists),
           ranges: paraRangesHere.map(cr => ({
             start: Math.max(0, cr.startIndex - pr.start),
             end: Math.min(pr.text.length, cr.endIndex - pr.start),
@@ -465,22 +490,57 @@ function buildRuns(text, paraStart, textRuns) {
   return runs.filter(r => r.text.length > 0);
 }
 
+const H_ALIGN_MAP = { 1: 'left', 2: 'center', 3: 'right', 4: 'justify' };
+
+function readPtVal(v) {
+  if (v === undefined || v === null) return 0;
+  if (typeof v === 'object') return num(v.v, 0);
+  return num(v, 0);
+}
+
 /**
- * 标准化段落样式
+ * 标准化段落样式（兼容 Univer 原生 horizontalAlign / spaceAbove / spaceBelow / lineSpacing / bullet）
  */
-function normalizeParagraphStyle(ps) {
-  if (!ps) return {};
+function normalizeParagraphStyle(ps, bullet, docLists) {
+  const s = ps || {};
   const out = {};
-  if (ps.namedStyleType) out.headingLevel = NAMED_STYLE_HEADING[num(ps.namedStyleType, 0)] || 0;
-  if (ps.namedStyleType) out.namedStyleType = num(ps.namedStyleType, 0);
-  if (ps.listType) {
-    out.listType = ps.listType;
-    out.listHanging = ps.hanging ? num(ps.hanging.v, 0) : 0;
-    out.listIndent = ps.indentStart ? num(ps.indentStart.v, 0) : 0;
+  if (s.namedStyleType) out.headingLevel = NAMED_STYLE_HEADING[num(s.namedStyleType, 0)] || 0;
+  if (s.namedStyleType) out.namedStyleType = num(s.namedStyleType, 0);
+
+  if (bullet && (bullet.listId || bullet.listType)) {
+    const listDef = docLists && bullet.listId && docLists[bullet.listId];
+    const rawType = String(bullet.listType || (listDef && listDef.listType) || s.listType || '');
+    out.listType = /ORDER|DECIMAL|NUMBER|ROMAN|LETTER|ALPHA/i.test(rawType) ? 'ORDERED_LIST' : 'BULLET_LIST';
+    out.nestingLevel = Math.max(0, num(bullet.nestingLevel, 0));
+    out.listId = bullet.listId || '';
+    out.listHanging = s.hanging ? readPtVal(s.hanging) : 0;
+    out.listIndent = s.indentStart ? readPtVal(s.indentStart) : 0;
+  } else if (s.listType) {
+    out.listType = /ORDER|DECIMAL|NUMBER/i.test(String(s.listType)) ? 'ORDERED_LIST' : s.listType;
+    out.nestingLevel = Math.max(0, num(s.nestingLevel, 0));
+    out.listHanging = s.hanging ? readPtVal(s.hanging) : 0;
+    out.listIndent = s.indentStart ? readPtVal(s.indentStart) : 0;
   }
-  if (ps.alignment) out.textAlign = ps.alignment;
-  if (ps.spacing) out.spacing = ps.spacing;
-  if (ps.indent) out.indent = ps.indent;
+
+  if (s.alignment) {
+    out.textAlign = typeof s.alignment === 'number' ? (H_ALIGN_MAP[s.alignment] || '') : s.alignment;
+  } else if (s.horizontalAlign) {
+    out.textAlign = H_ALIGN_MAP[num(s.horizontalAlign, 0)] || '';
+  }
+
+  const spacing = s.spacing ? Object.assign({}, s.spacing) : {};
+  if (s.spaceAbove !== undefined) spacing.before = readPtVal(s.spaceAbove);
+  if (s.spaceBelow !== undefined) spacing.after = readPtVal(s.spaceBelow);
+  if (s.lineSpacing !== undefined) spacing.line = readPtVal(s.lineSpacing);
+  if (Object.keys(spacing).length) out.spacing = spacing;
+
+  const indent = s.indent ? Object.assign({}, s.indent) : {};
+  if (s.indentFirstLine !== undefined) indent.firstLine = readPtVal(s.indentFirstLine);
+  if (s.indentStart !== undefined) indent.left = readPtVal(s.indentStart);
+  if (s.indentEnd !== undefined) indent.right = readPtVal(s.indentEnd);
+  if (s.hanging !== undefined) indent.hanging = readPtVal(s.hanging);
+  if (Object.keys(indent).length) out.indent = indent;
+
   return out;
 }
 

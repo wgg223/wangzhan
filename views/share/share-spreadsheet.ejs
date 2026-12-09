@@ -57,11 +57,12 @@
 
     /* 服务端排好的表格 */
     .sh-sheet { border-collapse: collapse; table-layout: fixed; font-size: 13px; color: #1f2937; }
-    .sh-sheet td, .sh-sheet th { border: 1px solid #e2e8f0; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; word-break: break-word; }
+    .sh-sheet td, .sh-sheet th { border: 1px solid #e2e8f0; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; word-break: break-word; vertical-align: middle; box-sizing: border-box; }
+    .sh-sheet.sh-no-grid td { border-color: transparent; }
     .sh-sheet .sh-col, .sh-sheet .sh-row { background: #f5f7fa; color: #94a3b8; font-weight: 500; text-align: center; position: sticky; }
-    .sh-sheet .sh-col { top: 0; z-index: 2; min-width: 40px; }
-    .sh-sheet .sh-row { left: 0; z-index: 1; width: 44px; }
-    .sh-sheet .sh-corner { top: 0; left: 0; z-index: 3; width: 44px; }
+    .sh-sheet .sh-col { top: 0; z-index: 2; }
+    .sh-sheet .sh-row { left: 0; z-index: 1; }
+    .sh-sheet .sh-corner { top: 0; left: 0; z-index: 3; background: #f5f7fa; }
     .sh-sheet td { text-align: left; background: #fff; }
     .sh-empty { padding: 40px 16px; text-align: center; color: #94a3b8; font-size: 13px; }
 
