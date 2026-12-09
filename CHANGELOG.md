@@ -2,6 +2,17 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v8.38.0 (2026-12-09)
+
+**增强与优化：全站 RBAC 权限一致性改造 ｜ 未登录仅开放主页/文章直查 ｜ 管理员晋升最小默认权限 ｜ 社区及子功能预览与直链严格隔离 ｜ 权限列表与申请通道优化 ｜ 全链路数据库去重**
+
+- **未登录公开集收口与管理员晋升最小默认权限**：`server/middlewares/auth.js` 定义 `GUEST_PUBLIC_PERMS`（仅包含 `homepage.access`、`articles.access`、`articles.detail.access`）；`db-helpers.js`、`db-seed.js`、`admin/users.js`、`api/admin.js` 将新用户默认权限收口为主页与文章基础访问，将用户创建/晋升为管理员的默认权限收口为仅授予 `permissions.approve`（权限审批权）与公开基础访问（`users.manage`、`site_stats.view` 等其他权限需自行申请）
+- **权限名与前后台实际鉴权全局对齐**：`auth.js` 补全跨前缀模块映射（`images` → `image-share`）与过期权限过滤；修复 `views/admin/dashboard.ejs` 的 `image_share.manage` 拼写错误；统一前后台侧边栏/导航及全部后台路由（`admin/{index,permissions,users,novels,articles,comments,attachments,image-share,backup,settings}.js`）至种子表细粒度权限键
+- **社区、子功能预览与静态上传直链严格隔离**：`routes/frontend.js`、`views/frontend/{community,user-profile}.ejs` 按用户权限动态拼接社区聚合分支并修复图片可见性越权；`routes/community.js`、`routes/image-share.js`、`middlewares/api-auth.js` 及 `routes/api/{articles,novels,images,community}.js` 补齐细粒度鉴权与动态 60 秒防重；`middlewares/upload-protect.js` 拦截 `/uploads/dynamics/*`、`/uploads/canvas/*`、`/uploads/images/*` 越权直链并支持权限变更后 `clearUploadDecisionCache` 即时失效缓存
+- **权限列表与申请/审批通道优化**：`routes/permission-applications.js`、`views/frontend/{no-permission,permission-apply}.ejs`、`views/admin/permissions.ejs` 新增无权限页携带 `permKey` 一键直达定位、搜索/分类/风险/状态筛选、父权限覆盖提示、批量申请（`POST /permissions/apply/batch`）与后台批量授权/收回
+- **全链路数据库去重与防重唯一索引**：新增 `server/services/db-dedup.js` 覆盖 20 张关联/配置/内容表的只读重复扫描、单事务外键安全重绑定清理（兼容 `better-sqlite3` 与 `sql.js` 双引擎）与防重索引补建；`db-indexes.js` 与 `api/messages.js` 补齐防重唯一索引与会话对称规范化；`admin/maintenance.js` 与 `views/admin/maintenance.ejs` 上线后台「数据库扫描与去重」面板（默认清理前自动备份）
+- **验证**：`node --test --test-force-exit tests/permissions-and-dedup.test.js`（6/6 通过，覆盖原生 `better-sqlite3` 与 `sql.js` WASM 双引擎）、9 个修改 EJS 模板 `ejs.compile()` 通过、69 条种子权限审计对齐及 `npm run lint`（0 error）全部通过
+
 ## v8.37.1 (2026-12-09)
 
 **优化：公安联网备案图标替换为官方警徽图片并适配全站页脚与后台预览**
