@@ -143,6 +143,9 @@ textarea,
 
 .beian-police-icon {
   display: inline-block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
   flex-shrink: 0;
   vertical-align: middle;
 }

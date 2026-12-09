@@ -380,6 +380,7 @@
 <script>
 (function() {
   var PROVINCE_CHARS = <%- jsJson(_provinces.join('')) %>;
+  var POLICE_ICON_URL = <%- jsJson(typeof cdn !== 'undefined' ? cdn.getUrl('/assets/images/beian-police.png') : '/assets/images/beian-police.png') %>;
   var DEFAULT_ICP_LINK = 'https://beian.miit.gov.cn/';
   var MPS_PREFIX = 'https://beian.mps.gov.cn/#/query/webSearch?code=';
   var icpRegex = new RegExp('^[' + PROVINCE_CHARS + '](?:ICP备\\d{8,10}号(?:-\\d{1,3})?|ICP证\\d{6,10}号|B2-\\d{8})$');
@@ -471,11 +472,13 @@
       a2.target = '_blank';
       a2.rel = 'noopener noreferrer';
       if (policeIconCheck && policeIconCheck.checked) {
-        a2.innerHTML = '<svg class="beian-police-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
-          '<path d="M12 2L4 5.5v5.8c0 5.2 3.4 9.9 8 11.2 4.6-1.3 8-6 8-11.2V5.5L12 2z" fill="#dc2626"/>' +
-          '<path d="M12 3.6L5.5 6.4v4.9c0 4.3 2.7 8.2 6.5 9.4 3.8-1.2 6.5-5.1 6.5-9.4V6.4L12 3.6z" fill="#1d4ed8"/>' +
-          '<polygon points="12,6.2 13.4,9.6 17,9.9 14.2,12.2 15.1,15.7 12,13.8 8.9,15.7 9.8,12.2 7,9.9 10.6,9.6" fill="#facc15"/>' +
-          '</svg>';
+        var img = document.createElement('img');
+        img.className = 'beian-police-icon';
+        img.src = POLICE_ICON_URL;
+        img.alt = '公安备案图标';
+        img.width = 16;
+        img.height = 16;
+        a2.appendChild(img);
       }
       var sp = document.createElement('span');
       sp.textContent = pVal;

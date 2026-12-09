@@ -23,11 +23,7 @@
     <% if (_policeNum) { %>
       <a class="beian-link beian-police" href="<%= _policeLink %>" target="_blank" rel="noopener noreferrer" title="全国互联网安全管理服务平台公安备案查询">
         <% if (_showIcon) { %>
-          <svg class="beian-police-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-            <path d="M12 2L4 5.5v5.8c0 5.2 3.4 9.9 8 11.2 4.6-1.3 8-6 8-11.2V5.5L12 2z" fill="#dc2626"/>
-            <path d="M12 3.6L5.5 6.4v4.9c0 4.3 2.7 8.2 6.5 9.4 3.8-1.2 6.5-5.1 6.5-9.4V6.4L12 3.6z" fill="#1d4ed8"/>
-            <polygon points="12,6.2 13.4,9.6 17,9.9 14.2,12.2 15.1,15.7 12,13.8 8.9,15.7 9.8,12.2 7,9.9 10.6,9.6" fill="#facc15"/>
-          </svg>
+          <img class="beian-police-icon" src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/assets/images/beian-police.png') : '/assets/images/beian-police.png' %>" alt="公安备案图标" width="16" height="16" loading="lazy">
         <% } %>
         <span><%= _policeNum %></span>
       </a>
