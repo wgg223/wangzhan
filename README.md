@@ -2,7 +2,7 @@
 
 一个基于 Node.js + Express + EJS 的网站管理系统，集成前台展示、管理后台、AI 能力（生图/聊天/提示词）与客户端 API 接口层，SQLite 单文件数据库，部署简单、开箱即用。
 
-> 当前版本：v8.36.3 ｜ 许可证：[GPL v3](./LICENSE)
+> 当前版本：v8.37.0 ｜ 许可证：[GPL v3](./LICENSE)
 
 ## 功能特性
 
@@ -299,6 +299,17 @@ npm run health              # 健康检查（默认 localhost:3000/health）
 本项目采用 [GPL v3](./LICENSE)。
 
 ## 版本历史
+
+### v8.37.0 (2026-12-09)
+
+**增强与优化：限流无感图形验证码放行 ｜ 5 类多元化安全验证与多层风控 ｜ 合规 ICP/公安备案与自动跳转 ｜ 全站控件丝滑优化 ｜ 移除 2G2核 优化词条**
+
+- **限流无感图形验证码放行**：改造 `server/middlewares/rate-limiter.js`、新增 `server/routes/security-challenge.js` 与 `views/security/rate-limit-challenge.ejs`，全站/登录/API/异常登录与权限申请触发限流时不再直接拒绝报错，页面导航渲染全屏验证页，AJAX/Fetch/XHR 由 `public/js/security-challenge.js` 弹出验证窗并在通过后签发 HMAC-SHA256 `rl_pass` 通行证自动重放原请求（主站与 AI 微服务互通）
+- **多元化图形验证码与多层安全验证**：升级 `server/config/captcha.js` 与 `public/js/captcha-widget.js`，提供扭曲字符、滑块拼图、文字顺序点选、矢量角度旋转与路径算术/图形计数 5 种纯 SVG 验证码；`server/services/captcha-challenge.js` 集成客户端指纹绑定、行为轨迹分析、高风险自适应轻量 PoW、表单隐形蜜罐与耗时校验，并落实后台评论验证码校验
+- **后台页面设置优化 & 合规备案自动跳转**：新增 `server/utils/beian.js` 与 `views/partials/beian-footer.ejs`，对齐工信部 ICP 与公安联网备案规范（自动提取 14 位编号生成公安部官方查询链接并展示警徽图标）；优化 `views/admin/settings-basic.ejs`（快捷拼装、实时合规提示、页脚预览与安全验证配置）并修复总设置页保存清空公安备案号问题
+- **全站控件丝滑优化**：新增 `public/css/smooth-controls.css`、优化 `variables.css` 消除 `transition: all`，去除每帧重绘动画、`background-attachment: fixed` 与重复 `backdrop-filter`，优化 `main.js` 滚动及 `music-player.js` 悬浮球 `translate3d` + `rAF` 拖拽
+- **移除「2G2核服务器」优化词条**：清理项目文档、配置与注释中 12 处 2G2核 / 2GB 小内存机优化词条
+- **验证**：25 个 JS `node --check`、20 个 EJS 编译、`npm run lint`（0 error）、2G2核 词条 0 残留及 `verify_all.js` 单元与实启联调测试全部通过
 
 ### v8.36.3 (2026-12-02)
 

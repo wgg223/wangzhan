@@ -2,6 +2,17 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v8.37.0 (2026-12-09)
+
+**增强与优化：限流无感图形验证码放行 ｜ 5 类多元化安全验证与多层风控 ｜ 合规 ICP/公安备案与自动跳转 ｜ 全站控件丝滑优化 ｜ 移除 2G2核 优化词条**
+
+- **限流无感图形验证码放行**：改造 `server/middlewares/rate-limiter.js`、新增 `server/routes/security-challenge.js` 与 `views/security/rate-limit-challenge.ejs`，全站/登录/API/异常登录与权限申请触发限流时不再直接拒绝报错，页面导航渲染全屏安全验证页（通过后自动跳转回原页面），AJAX/Fetch/XHR 返回 `429 + X-RateLimit-Challenge: 1`，前端 `public/js/security-challenge.js` 合并并发队列仅弹 1 个验证弹窗，通过后签发 HMAC-SHA256 `rl_pass` 通行证并自动重放原请求（主站 `server/app.js` 与 AI 微服务 `server/ai-service.js` 互通）
+- **多元化图形验证码与多层安全验证**：升级 `server/config/captcha.js` 与 `public/js/captcha-widget.js`，提供 5 种纯服务端 SVG 验证码（扭曲字符、滑块拼图缺口、文字顺序点选、矢量角度旋转、路径算术/图形计数）并支持自由切换；新增 `server/services/captcha-challenge.js` 集成客户端指纹绑定、单次消费即焚、3 次试错销毁、人机行为轨迹分析、高风险自适应轻量 SHA-256 PoW（含非 HTTPS 纯 JS 兜底）、登录/注册/找回密码隐形蜜罐与提交耗时防刷，并真正落实后台 `comment_captcha_enabled` 评论验证码校验
+- **后台页面设置优化 & 合规备案自动跳转**：新增 `server/utils/beian.js` 与全局局部模板 `views/partials/beian-footer.ejs`，对齐工信部 ICP 备案与公安联网备案规范，支持 31 省简称校验、14 位公安备案编码自动提取并生成 `https://beian.mps.gov.cn/#/query/webSearch?code=...` 官方点击跳转链接及警徽 SVG 图标；重构 `views/admin/settings-basic.ejs`（含快捷拼装器、实时合规徽标、页脚预览与安全验证配置）、修复 `server/routes/admin/settings.js` 保存总设置时清空 `police_beian` 的缺陷，并统一接入前台/认证/维护页/小说阅读与图片分享页脚
+- **全站控件丝滑与渲染性能优化**：更新 `public/css/variables.css` 根治 `transition: all`，新增 `public/css/smooth-controls.css` 补齐 `touch-action: manipulation`、GPU 弹层/下拉进出场动画、弹性开关与长列表 `content-visibility` 隔离；移除 `anime-theme.css` 每帧重绘动画与 `layout.ejs` 的 `background-attachment: fixed`，收敛 `ai-prompts.css` / `ai-chat.css` 重复模糊开销，并将 `main.js` 滚动与 `music-player.js` 悬浮球拖拽优化为 `requestAnimationFrame` + `translate3d` 合帧
+- **移除「2G2核服务器」优化词条**：清理非历史日志区域 10 个文件共 12 处 2G2核 / 2GB 小内存机优化词条
+- **验证**：25 个 JS 文件 `node --check`、20 个 EJS 模板 `ejs.compile()`、`npm run lint`（0 error）、全仓 2G2核 词条扫描（0 残留）及自动化脚本 `verify_all.js`（5 类验证码、行为/PoW/指纹/蜜罐/`rl_pass`、备案解析、实启 `app.js` 限流挑战与验证通过 200 放行）全部通过
+
 ## v8.36.3 (2026-12-02)
 
 **修复与增强：AI 独立域名分享链接 404 修复 ｜ AI 创作画布新增图片分享链接与广场分享**
