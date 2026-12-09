@@ -2,6 +2,14 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v8.37.1 (2026-12-09)
+
+**优化：公安联网备案图标替换为官方警徽图片并适配全站页脚与后台预览**
+
+- 新增官方公安备案警徽图片 `public/assets/images/beian-police.png`
+- 更新全站统一备案局部模板 `views/partials/beian-footer.ejs`、后台基础设置页脚实时预览 `views/admin/settings-basic.ejs` 及 `public/css/smooth-controls.css`（16×16 等比展示与对齐），兼容 CDN 地址分发
+- **验证**：`views/partials/beian-footer.ejs` 与 `views/admin/settings-basic.ejs` `ejs.compile()` 编译校验通过
+
 ## v8.37.0 (2026-12-09)
 
 **增强与优化：限流无感图形验证码放行 ｜ 5 类多元化安全验证与多层风控 ｜ 合规 ICP/公安备案与自动跳转 ｜ 全站控件丝滑优化 ｜ 移除 2G2核 优化词条**
