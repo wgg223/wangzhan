@@ -2,7 +2,7 @@
 
 一个基于 Node.js + Express + EJS 的网站管理系统，集成前台展示、管理后台、AI 能力（生图/聊天/提示词）与客户端 API 接口层，SQLite 单文件数据库，部署简单、开箱即用。
 
-> 当前版本：v8.38.0 ｜ 许可证：[GPL v3](./LICENSE)
+> 当前版本：v8.38.1 ｜ 许可证：[GPL v3](./LICENSE)
 
 ## 功能特性
 
@@ -299,6 +299,15 @@ npm run health              # 健康检查（默认 localhost:3000/health）
 本项目采用 [GPL v3](./LICENSE)。
 
 ## 版本历史
+
+### v8.38.1 (2026-12-09)
+
+**修复：在线表格、在线文档与 AI 对话分享无法按原始格式显示的问题**
+
+- **在线表格分享**：修复 `<colgroup>` 漏行号列导致列宽错位、中文字体过滤、`cell.p.body` 富文本、换行策略 `tb`、多层样式继承、合并格隐藏列扣减与边框继承及 Excel 日期序列号格式化
+- **在线文档分享**：修复 Univer 原生单 `\r` 分段丢字、`{ rgb }` 颜色/关闭态下划线/`para.bullet` 列表合并，默认恢复原页面排版视图（纸张/边距/分栏/页眉页脚/分页）并支持切换阅读视图
+- **AI 对话分享**：过滤非生效分支消息，服务端 `marked` + `sanitize-html` 渲染 Markdown/表格/代码块，支持 `<think>`/`reasoning` 折叠展示与受控分享图片流
+- **验证**：`tests/share-format.test.js`（3/3 通过）、`tests/permissions-and-dedup.test.js`（6/6 通过）、3 个分享 EJS 编译校验与 `npm run lint`（0 error）均已验证通过
 
 ### v8.38.0 (2026-12-09)
 

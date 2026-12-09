@@ -2,6 +2,15 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v8.38.1 (2026-12-09)
+
+**修复：在线表格、在线文档与 AI 对话分享无法按原始格式显示的问题**
+
+- **在线表格分享格式还原**（`server/utils/sheet-html-renderer.js`、`views/share/share-spreadsheet.ejs`）：在 `<colgroup>` 首位补齐行号列并与可见列宽汇总输出表格总宽，消除列宽左移错位；扩展 `safeFont` 支持中文字体加引号输出与四层样式继承（`defaultStyle → columnData → rowData → cell`）；新增 `renderRichTextHtml` 解析 Univer `dataStream + textRuns` 还原段内颜色/字形/上下标；修正 `tb` 换行策略枚举（`3` 自动换行、`2` 超出裁切）；补全点线/虚线/双线/粗线边框映射、合并格隐藏行列扣减及边界边框继承、`showGridlines === 0` 隐藏网格线样式 `sh-no-grid` 与 Excel 日期/时间序列号格式化
+- **在线文档原始版式分享还原**（`server/utils/doc-renderer.js`、`server/utils/doc-html-renderer.js`、`server/routes/share.js`、`views/share/share-document.ejs`）：修复段落 `\r` 与 `\r\n` 动态步进消除第 2 段起丢字/错位；`colorHex` 与 `normalizeTextStyle` 兼容原生 `{ rgb }`、字符串字体、背景 `ts.bg`、上下标与 `{ s: 0 }` 关闭态，补全 `horizontalAlign` / 间距 / 缩进与 `para.bullet` 列表解析并合并连续有序/无序列表；`/share/:token/page-view` 默认返回 `mode: 'layout'` 还原原纸张尺寸/页边距/分栏/页眉页脚与分页，并支持在页内切换阅读视图与自适应宽度缩放
+- **AI 对话分享富文本与媒体展示**（`server/routes/share.js`、`views/share/share-chat.ejs`）：过滤 `is_active = 0` 的旧重试消息，查询 `reasoning`/`is_image`/`image_url`/`model`；服务端采用 `marked` + `sanitize-html` 渲染标题/列表/引用/表格/代码块（带语言标签与一键复制按钮），抽取 `<think>` 与 `reasoning` 至折叠思考块，并新增受控公开图片端点 `GET /share/:token/chat-image/:msgId` 修复生成图分享裂图
+- **验证**：`node --test --test-force-exit tests/share-format.test.js`（3/3 通过）、`node --test --test-force-exit tests/permissions-and-dedup.test.js`（6/6 通过）、3 个修改分享 EJS 模板 `ejs.compile()` 校验通过与 `npm run lint`（0 error）全部通过
+
 ## v8.38.0 (2026-12-09)
 
 **增强与优化：全站 RBAC 权限一致性改造 ｜ 未登录仅开放主页/文章直查 ｜ 管理员晋升最小默认权限 ｜ 社区及子功能预览与直链严格隔离 ｜ 权限列表与申请通道优化 ｜ 全链路数据库去重**
