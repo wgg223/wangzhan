@@ -25,6 +25,10 @@
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/auth.css') : '/css/auth.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/site-settings.css') : '/css/site-settings.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/anime-theme.css') : '/css/anime-theme.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>"></script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>"></script>
 </head>
 <body class="auth-page <%= source %>-theme" data-mode="<%= mode %>">
   <div class="auth-settings-wrap" style="position:fixed;top:16px;right:16px;z-index:300;">
@@ -56,9 +60,9 @@
       <% if (typeof siteDescription !== 'undefined' && siteDescription) { %>
         <p class="auth-brand-desc"><%= siteDescription %></p>
       <% } %>
-      <% if (typeof icpNumber !== 'undefined' && icpNumber) { %>
-        <p class="auth-brand-icp"><%= icpNumber %></p>
-      <% } %>
+      <div class="auth-brand-icp">
+        <%- include('../partials/beian-footer', { beianObj: (typeof beian !== 'undefined' ? beian : null), variant: 'brand' }) %>
+      </div>
     </aside>
 
     <!-- 表单卡片 -->
@@ -90,6 +94,9 @@
     <% if (mode === 'login') { %>
       <form action="/auth/<%= source %>/login" method="POST" class="auth-form" id="loginForm" novalidate>
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_fts" value="<%= typeof formGuardToken !== 'undefined' ? formGuardToken : '' %>">
+        <input type="hidden" name="captcha_token" id="loginCaptchaToken" value="">
+        <input type="text" name="website_url" tabindex="-1" autocomplete="off" aria-hidden="true" class="sc-hp-field">
         <% if (typeof returnTo !== 'undefined' && returnTo) { %>
           <input type="hidden" name="returnTo" value="<%= returnTo %>">
         <% } %>
@@ -132,19 +139,11 @@
           <input type="checkbox" name="remember" id="remember" value="1"> <span data-i18n="auth.remember">记住登录（30 天内免登录）</span>
         </label>
 
-        <!-- 登录失败达到阈值后显示图形验证码 -->
+        <!-- 登录失败达到阈值后显示多元化安全验证码 -->
         <% if (typeof captchaRequired !== 'undefined' && captchaRequired) { %>
         <div class="form-group captcha-group" id="loginCaptchaGroup">
-          <label for="loginCaptcha"><span data-i18n="auth.captcha">图形验证码</span> <span class="required">*</span></label>
-          <div class="captcha-container">
-            <div class="captcha-image-wrapper" id="loginCaptchaWrapper" onclick="refreshCaptchaCommon('loginCaptchaWrapper')" title="点击刷新验证码">
-              <%- captchaSvg %>
-            </div>
-            <button type="button" class="captcha-refresh" onclick="refreshCaptchaCommon('loginCaptchaWrapper')" title="刷新验证码">
-              <i class="fas fa-sync-alt"></i>
-            </button>
-          </div>
-          <input type="text" id="loginCaptcha" name="captcha" class="auth-input" placeholder="请输入验证码" required maxlength="10" autocomplete="off" data-i18n-placeholder="auth.captchaPlaceholder">
+          <label><span data-i18n="auth.captcha">安全验证</span> <span class="required">*</span></label>
+          <div id="loginCaptchaWidgetSlot"></div>
           <div class="field-error" id="err-captcha"></div>
         </div>
         <% } %>
@@ -260,6 +259,9 @@
       <% } %>
       <form action="/auth/<%= source %>/register" method="POST" class="auth-form" id="registerForm">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_fts" value="<%= typeof formGuardToken !== 'undefined' ? formGuardToken : '' %>">
+        <input type="hidden" name="captcha_token" id="registerCaptchaToken" value="">
+        <input type="text" name="website_url" tabindex="-1" autocomplete="off" aria-hidden="true" class="sc-hp-field">
         <div class="form-group">
           <label for="username"><span data-i18n="auth.username">用户名</span> <span class="required">*</span></label>
           <input type="text" id="username" name="username" class="auth-input" placeholder="3-20个字符" required minlength="3" maxlength="20" value="<%= typeof username !== 'undefined' ? username : '' %>" data-i18n-placeholder="auth.usernameRule">
@@ -310,19 +312,10 @@
           <small id="passwordMatch" style="font-size: 11px; margin-top: 4px; display: block;"></small>
         </div>
         
-        <!-- 图形验证码 -->
+        <!-- 多元化图形验证码 -->
         <div class="form-group captcha-group">
-          <label for="registerCaptcha"><span data-i18n="auth.captcha">图形验证码</span> <span class="required">*</span></label>
-          <div class="captcha-container">
-            <div class="captcha-image-wrapper" id="registerCaptchaWrapper" onclick="refreshRegisterCaptcha()">
-              <%- captchaSvg %>
-            </div>
-            <button type="button" class="captcha-refresh" onclick="refreshRegisterCaptcha()" title="刷新验证码">
-              <i class="fas fa-sync-alt"></i>
-            </button>
-          </div>
-          <input type="text" id="registerCaptcha" name="captcha" class="auth-input" 
-                 placeholder="请输入验证码" required maxlength="10" autocomplete="off" data-i18n-placeholder="auth.captchaPlaceholder">
+          <label><span data-i18n="auth.captcha">安全验证</span> <span class="required">*</span></label>
+          <div id="registerCaptchaWidgetSlot"></div>
         </div>
 
         <!-- 用户协议 -->
@@ -394,24 +387,18 @@
     <% } else if (mode === 'forgot-password' && step === 'email') { %>
       <form action="/auth/<%= source %>/forgot-password/send-code" method="POST" class="auth-form" id="forgotPasswordForm">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="_fts" value="<%= typeof formGuardToken !== 'undefined' ? formGuardToken : '' %>">
+        <input type="hidden" name="captcha_token" id="forgotCaptchaToken" value="">
+        <input type="text" name="website_url" tabindex="-1" autocomplete="off" aria-hidden="true" class="sc-hp-field">
         <div class="form-group">
           <label for="email">邮箱地址</label>
           <input type="email" id="email" name="email" class="auth-input" value="<%= email %>" placeholder="请输入注册邮箱" required>
         </div>
 
-        <!-- 图形验证码 -->
+        <!-- 多元化图形验证码 -->
         <div class="form-group captcha-group">
-          <label for="forgotCaptcha">图形验证码 <span class="required">*</span></label>
-          <div class="captcha-container">
-            <div class="captcha-image-wrapper" id="forgotCaptchaWrapper" onclick="refreshForgotCaptcha()">
-              <%- typeof captchaSvg !== 'undefined' && captchaSvg ? captchaSvg : '' %>
-            </div>
-            <button type="button" class="captcha-refresh" onclick="refreshForgotCaptcha()" title="刷新验证码">
-              <i class="fas fa-sync-alt"></i>
-            </button>
-          </div>
-          <input type="text" id="forgotCaptcha" name="captcha" class="auth-input" 
-                 placeholder="请输入验证码" required maxlength="10" autocomplete="off">
+          <label>安全验证 <span class="required">*</span></label>
+          <div id="forgotCaptchaWidgetSlot"></div>
         </div>
 
         <button type="submit" class="auth-btn auth-btn-primary">
@@ -850,26 +837,43 @@
       });
     }
 
-    // 登录失败次数达标后动态插入验证码（复用 /auth/captcha 刷新）
+    // 登录失败次数达标后动态插入/刷新多元化安全验证码
+    var loginCaptchaWidget = null;
+    function mountLoginCaptchaWidget() {
+      var slot = document.getElementById('loginCaptchaWidgetSlot');
+      var tokenInput = document.getElementById('loginCaptchaToken');
+      if (!slot || !window.SiteCaptchaWidget) return;
+      if (tokenInput) tokenInput.value = '';
+      loginCaptchaWidget = window.SiteCaptchaWidget.create(slot, {
+        purpose: 'auth',
+        scope: 'login',
+        onVerified: function(res) {
+          if (tokenInput && res && res.captchaToken) tokenInput.value = res.captchaToken;
+          var errEl = document.getElementById('err-captcha');
+          if (errEl) errEl.textContent = '';
+        }
+      });
+    }
+
     function ensureLoginCaptcha() {
       if (document.getElementById('loginCaptchaGroup')) {
-        refreshCaptchaCommon('loginCaptchaWrapper');
+        mountLoginCaptchaWidget();
         return;
       }
       var group = document.createElement('div');
       group.className = 'form-group captcha-group';
       group.id = 'loginCaptchaGroup';
       group.innerHTML =
-        '<label for="loginCaptcha">图形验证码 <span class="required">*</span></label>' +
-        '<div class="captcha-container">' +
-          '<div class="captcha-image-wrapper" id="loginCaptchaWrapper" onclick="refreshCaptchaCommon(\'loginCaptchaWrapper\')" title="点击刷新验证码"></div>' +
-          '<button type="button" class="captcha-refresh" onclick="refreshCaptchaCommon(\'loginCaptchaWrapper\')" title="刷新验证码"><i class="fas fa-sync-alt"></i></button>' +
-        '</div>' +
-        '<input type="text" id="loginCaptcha" name="captcha" class="auth-input" placeholder="请输入验证码" required maxlength="10" autocomplete="off">' +
+        '<label>安全验证 <span class="required">*</span></label>' +
+        '<div id="loginCaptchaWidgetSlot"></div>' +
         '<div class="field-error" id="err-captcha"></div>';
       var submitBtn = document.getElementById('loginSubmitBtn');
       loginForm.insertBefore(group, submitBtn);
-      refreshCaptchaCommon('loginCaptchaWrapper');
+      mountLoginCaptchaWidget();
+    }
+
+    if (document.getElementById('loginCaptchaWidgetSlot')) {
+      mountLoginCaptchaWidget();
     }
 
     // 开启两步验证后动态插入 TOTP 输入框（AJAX 登录二次提交）
@@ -900,51 +904,67 @@
         if (typeof saveAgreementPreference === 'function') saveAgreementPreference();
 
         e.preventDefault();
-        var btn = document.getElementById('loginSubmitBtn');
-        if (btn) {
-          btn.disabled = true;
-          btn.classList.add('is-loading');
-          var btnLabel = btn.querySelector('span');
-          if (btnLabel) btnLabel.textContent = '登录中…';
-        }
-
-        fetch(loginForm.action, {
-          method: 'POST',
-          headers: {
-            'X-Requested-With': 'XMLHttpRequest',
-            'Accept': 'application/json'
-          },
-          // FormData 会让 fetch 自动发送 multipart/form-data，服务端未解析该类型
-          // 转成 URLSearchParams 以 urlencoded 提交，与原生表单保持一致
-          body: new URLSearchParams(new FormData(loginForm))
-        })
-        .then(function(response) {
-          return response.json().catch(function() {
-            return { ok: false, error: '网络错误，请稍后重试' };
-          });
-        })
-        .then(function(data) {
-          clearFieldErrors();
-          if (data.ok && data.redirect) {
-            window.location.href = data.redirect;
-            return;
-          }
-          if (data.fieldErrors) applyFieldErrors(data.fieldErrors);
-          showAuthError(data.error || '登录失败，请重试');
-          if (data.captchaRequired) ensureLoginCaptcha();
-          if (data.totpRequired) ensureLoginTotp();
-        })
-        .catch(function() {
-          showAuthError('请求失败，请重试');
-        })
-        .then(function() {
+        var tokenEl = document.getElementById('loginCaptchaToken');
+        var sendLoginRequest = function() {
+          var btn = document.getElementById('loginSubmitBtn');
           if (btn) {
-            btn.disabled = false;
-            btn.classList.remove('is-loading');
+            btn.disabled = true;
+            btn.classList.add('is-loading');
             var btnLabel = btn.querySelector('span');
-            if (btnLabel) btnLabel.textContent = '登录';
+            if (btnLabel) btnLabel.textContent = '登录中…';
           }
-        });
+
+          fetch(loginForm.action, {
+            method: 'POST',
+            headers: {
+              'X-Requested-With': 'XMLHttpRequest',
+              'Accept': 'application/json'
+            },
+            body: new URLSearchParams(new FormData(loginForm))
+          })
+          .then(function(response) {
+            return response.json().catch(function() {
+              return { ok: false, error: '网络错误，请稍后重试' };
+            });
+          })
+          .then(function(data) {
+            clearFieldErrors();
+            if (data.ok && data.redirect) {
+              window.location.href = data.redirect;
+              return;
+            }
+            if (data.fieldErrors) applyFieldErrors(data.fieldErrors);
+            showAuthError(data.error || '登录失败，请重试');
+            if (tokenEl) tokenEl.value = '';
+            if (data.captchaRequired) ensureLoginCaptcha();
+            if (data.totpRequired) ensureLoginTotp();
+          })
+          .catch(function() {
+            showAuthError('请求失败，请重试');
+          })
+          .then(function() {
+            if (btn) {
+              btn.disabled = false;
+              btn.classList.remove('is-loading');
+              var btnLabel = btn.querySelector('span');
+              if (btnLabel) btnLabel.textContent = '登录';
+            }
+          });
+        };
+
+        if (loginCaptchaWidget && tokenEl && !tokenEl.value) {
+          loginCaptchaWidget.submitPendingInput().then(function(capRes) {
+            if (capRes && capRes.ok && capRes.captchaToken) {
+              tokenEl.value = capRes.captchaToken;
+              sendLoginRequest();
+            } else {
+              var errEl = document.getElementById('err-captcha');
+              if (errEl) errEl.textContent = (capRes && capRes.error) || '请先完成图形安全验证';
+            }
+          });
+          return;
+        }
+        sendLoginRequest();
       });
     }
     <% } %>
@@ -1078,8 +1098,62 @@
             return false;
           }
         }
+        var regTokenEl = document.getElementById('registerCaptchaToken');
+        if (window.__registerCaptchaWidget && regTokenEl && !regTokenEl.value) {
+          e.preventDefault();
+          window.__registerCaptchaWidget.submitPendingInput().then(function(capRes) {
+            if (capRes && capRes.ok && capRes.captchaToken) {
+              regTokenEl.value = capRes.captchaToken;
+              registerForm.submit();
+            } else {
+              alert((capRes && capRes.error) || '请先完成图形安全验证');
+            }
+          });
+          return false;
+        }
       });
     }
+
+    (function() {
+      var regSlot = document.getElementById('registerCaptchaWidgetSlot');
+      var regTokenEl = document.getElementById('registerCaptchaToken');
+      if (regSlot && window.SiteCaptchaWidget) {
+        window.__registerCaptchaWidget = window.SiteCaptchaWidget.create(regSlot, {
+          purpose: 'auth',
+          scope: 'register',
+          onVerified: function(res) {
+            if (regTokenEl && res && res.captchaToken) regTokenEl.value = res.captchaToken;
+          }
+        });
+      }
+      var forgotSlot = document.getElementById('forgotCaptchaWidgetSlot');
+      var forgotTokenEl = document.getElementById('forgotCaptchaToken');
+      var forgotForm = document.getElementById('forgotPasswordForm');
+      if (forgotSlot && window.SiteCaptchaWidget) {
+        window.__forgotCaptchaWidget = window.SiteCaptchaWidget.create(forgotSlot, {
+          purpose: 'auth',
+          scope: 'forgot_password',
+          onVerified: function(res) {
+            if (forgotTokenEl && res && res.captchaToken) forgotTokenEl.value = res.captchaToken;
+          }
+        });
+      }
+      if (forgotForm) {
+        forgotForm.addEventListener('submit', function(e) {
+          if (window.__forgotCaptchaWidget && forgotTokenEl && !forgotTokenEl.value) {
+            e.preventDefault();
+            window.__forgotCaptchaWidget.submitPendingInput().then(function(capRes) {
+              if (capRes && capRes.ok && capRes.captchaToken) {
+                forgotTokenEl.value = capRes.captchaToken;
+                forgotForm.submit();
+              } else {
+                alert((capRes && capRes.error) || '请先完成图形安全验证');
+              }
+            });
+          }
+        });
+      }
+    })();
 
     // 抖动动画
     var shakeStyle = document.createElement('style');

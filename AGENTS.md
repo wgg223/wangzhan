@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Node.js + Express + EJS website with admin panel. SQLite database (better-sqlite3 preferred, sql.js fallback). Optimized for 2-core 2GB servers.
+Node.js + Express + EJS website with admin panel. SQLite database (better-sqlite3 preferred, sql.js fallback).
 
 ## Commands
 

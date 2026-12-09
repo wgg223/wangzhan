@@ -109,10 +109,12 @@
   --shadow-xl: 0 20px 40px -8px rgba(236, 72, 153, 0.2), 0 10px 20px -8px rgba(139, 92, 246, 0.12);
   --shadow-2xl: 0 25px 60px -12px rgba(190, 24, 93, 0.25);
 
-  /* 过渡 */
-  --transition-fast: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-base: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-slow: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  /* 缓动曲线与 GPU 友好过渡属性（避免 transition: all 触发重排） */
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --transition-fast: color 0.15s var(--ease-smooth), background-color 0.15s var(--ease-smooth), border-color 0.15s var(--ease-smooth), opacity 0.15s var(--ease-smooth), transform 0.15s var(--ease-smooth), box-shadow 0.15s var(--ease-smooth);
+  --transition-base: color 0.2s var(--ease-smooth), background-color 0.2s var(--ease-smooth), border-color 0.2s var(--ease-smooth), opacity 0.2s var(--ease-smooth), transform 0.2s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
+  --transition-slow: color 0.28s var(--ease-smooth), background-color 0.28s var(--ease-smooth), border-color 0.28s var(--ease-smooth), opacity 0.28s var(--ease-smooth), transform 0.28s var(--ease-smooth), box-shadow 0.28s var(--ease-smooth);
 
   /* 字体 */
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;

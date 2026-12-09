@@ -971,12 +971,7 @@
         <% if (safeSettings.footer_text) { %>
           <span><%= safeSettings.footer_text %></span>
         <% } %>
-        <% if (icpNumber) { %>
-          <a href="<%= icpLink %>" target="_blank" rel="noopener"><%= icpNumber %></a>
-        <% } %>
-        <% if (safeSettings.police_beian) { %>
-          <span><%= safeSettings.police_beian %></span>
-        <% } %>
+        <%- include('./partials/beian-footer', { beianObj: (typeof beian !== 'undefined' ? beian : null), variant: 'inline' }) %>
       </div>
       <div class="footer-links">
         <% if (isSuperAdmin) { %>

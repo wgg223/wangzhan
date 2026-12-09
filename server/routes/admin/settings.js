@@ -28,6 +28,13 @@ const { settingsCache } = require('../../config/cache');
 const { upload } = require('./upload');
 const cdnConfig = require('../../../cdn-config');
 const { getSettings, upsertSettings } = require('../../utils/settings');
+const {
+  DEFAULT_ICP_LINK,
+  MPS_QUERY_PREFIX,
+  sanitizeHttpUrl,
+  extractPoliceCode,
+  normalizePoliceBeian
+} = require('../../utils/beian');
 const { backupDir } = require('../../config/app-root');
 const { sanitize } = require('../../utils/html-sanitizer');
 
@@ -59,13 +66,28 @@ router.post('/settings', isAuthenticated, isSuperAdmin, (req, res) => {
   const db = req.db;
   const { site_name, site_description, icp_number, icp_link, footer_text, logo, user_agreement, privacy_policy, delete_account_agreement, welcome_popup_enabled, welcome_popup_title, welcome_popup_content } = req.body;
 
+  const icpVal = String(icp_number || '').trim();
+  const icpLinkVal = sanitizeHttpUrl(icp_link, DEFAULT_ICP_LINK);
+  const policeProvided = req.body.police_beian !== undefined;
+  const policeVal = policeProvided ? normalizePoliceBeian(req.body.police_beian) : undefined;
+  const policeCodeVal = policeProvided
+    ? (extractPoliceCode(req.body.police_beian_code) || extractPoliceCode(policeVal))
+    : undefined;
+  const policeLinkVal = policeProvided
+    ? (req.body.police_beian_link
+      ? sanitizeHttpUrl(req.body.police_beian_link, policeCodeVal ? (MPS_QUERY_PREFIX + policeCodeVal) : '')
+      : (policeCodeVal ? (MPS_QUERY_PREFIX + policeCodeVal) : ''))
+    : undefined;
+
   upsertSettings(db, {
     site_name: site_name || '',
     site_description: site_description || '',
-    icp_beian: icp_number || '',
-    police_beian: req.body.police_beian || '',
-    icp_number: icp_number || '',
-    icp_link: icp_link || 'https://beian.miit.gov.cn/',
+    icp_beian: icpVal,
+    police_beian: policeVal,
+    police_beian_code: policeCodeVal,
+    police_beian_link: policeLinkVal,
+    icp_number: icpVal,
+    icp_link: icpLinkVal,
     footer_text: footer_text || '',
     logo: logo || '',
     user_agreement: sanitize(user_agreement),

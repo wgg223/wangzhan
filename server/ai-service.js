@@ -41,6 +41,8 @@ const { globalLimiter } = require('./middlewares/rate-limiter');
 const { maintenanceMiddleware } = require('./middlewares/maintenance');
 const { generateToken } = require('./middlewares/security');
 const { getSettings } = require('./utils/settings');
+const { resolveBeianInfo } = require('./utils/beian');
+const securityChallengeRoutes = require('./routes/security-challenge');
 const { protectUploads } = require('./middlewares/upload-protect');
 const { activityLogger } = require('./middlewares/activity-logger');
 const cdnConfig = require('../cdn-config');
@@ -262,6 +264,7 @@ app.use((req, res, next) => {
   }
 
   res.locals.settings = getSettings(req.db);
+  res.locals.beian = resolveBeianInfo(res.locals.settings);
   res.locals.navPages = getCachedNavPages(req.db);
   // AI 站页面里的“返回主站”必须回到主站域名：AI 域名根路径已改为进入 AI 聊天，
   // 不能再用相对根路径 /（会回到聊天页）
@@ -288,6 +291,7 @@ app.use((req, res, next) => {
 // AI 微服务不承载安装向导；未安装时引导用户去主站完成初始化
 app.use((req, res, next) => {
   if (req.path.startsWith('/health') || isStaticPath(req.path) || req.path.startsWith('/auth') ||
+      req.path.startsWith('/security/challenge') ||
       req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest') {
     return next();
   }
@@ -350,6 +354,9 @@ app.get('/health', (req, res) => {
   });
 });
 
+// ============ 统一安全验证路由（位于限流器之前） ============
+app.use('/security/challenge', securityChallengeRoutes);
+
 // ============ 主站登录桥 / 票据核销 ============
 const { aiBridgeRouter } = require('./routes/ai-sso');
 app.use('/auth', globalLimiter, aiBridgeRouter);
@@ -379,7 +386,7 @@ app.use((req, res, next) => {
   if (req.method === 'GET' && req.path === '/') return res.redirect('/ai-chat');
   if (req.session && req.session.user) return next();
   if (req.method !== 'GET') return next();
-  if (req.path.startsWith('/auth') || req.path.startsWith('/health')) return next();
+  if (req.path.startsWith('/auth') || req.path.startsWith('/health') || req.path.startsWith('/security/challenge')) return next();
   if (req.path === '/share' || req.path.startsWith('/share/')) return next();
   if (req.path === '/characters' || req.path.startsWith('/characters/')) return next();
   const accept = String(req.headers.accept || '');

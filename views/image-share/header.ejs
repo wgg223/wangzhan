@@ -8,6 +8,10 @@
   <title><%= typeof pageTitle !== 'undefined' ? pageTitle + ' - ' : '' %><%= config.site_name || '图片分享网' %></title>
   <meta name="csrf-token" content="<%= csrfToken %>">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>" defer></script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>" defer></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: var(--font-sans); background: #fdf5f9; color: #43303e; min-height: 100vh; }

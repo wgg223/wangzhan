@@ -8,6 +8,10 @@
   <title><%= currentChapter ? currentChapter.title + ' - ' : '' %><%= novel.title %> - <%= settings.site_name || '我的网站' %></title>
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/style.css') : '/css/style.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/anime-theme.css') : '/css/anime-theme.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>" defer></script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>" defer></script>
   <style>
     body { background: var(--gray-50); }
     main { max-width: 1000px; }
@@ -431,9 +435,7 @@
     <% if (settings.footer_text) { %>
       <p><%= settings.footer_text %></p>
     <% } %>
-    <% if (settings.icp_number) { %>
-      <p><a href="<%= settings.icp_link || 'https://beian.miit.gov.cn/' %>" target="_blank" rel="noopener"><%= settings.icp_number %></a></p>
-    <% } %>
+    <%- include('../partials/beian-footer', { variant: 'inline' }) %>
   </footer>
 
   <script>

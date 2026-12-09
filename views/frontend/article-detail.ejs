@@ -131,7 +131,7 @@
               
               <!-- 回复表单 -->
               <div class="reply-form-container" id="reply-form-<%= comment.id %>" style="display: none;">
-                <form action="/articles/<%= article.id %>/comment" method="POST">
+                <form action="/articles/<%= article.id %>/comment" method="POST" <%= settings.comment_captcha_enabled === '1' ? 'data-require-captcha=comment' : '' %>>
                   <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                   <input type="hidden" name="parent_id" value="<%= comment.id %>">
                   <% if (!user) { %>
@@ -178,7 +178,7 @@
     <!-- 发表评论 -->
     <div class="comment-form-wrapper">
       <h3>发表评论</h3>
-      <form action="/articles/<%= article.id %>/comment" method="POST" class="comment-form">
+      <form action="/articles/<%= article.id %>/comment" method="POST" class="comment-form" <%= settings.comment_captcha_enabled === '1' ? 'data-require-captcha=comment' : '' %>>
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
         <% if (!user) { %>
           <div class="form-row">

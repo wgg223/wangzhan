@@ -1,0 +1,124 @@
+<%# ===== 页面模板：security/rate-limit-challenge.ejs =====%>
+<%# 说明：触发限流时渲染的全屏人机安全验证页面，通过后自动跳转回原页面继续访问 %>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>安全验证 - <%= typeof siteName !== 'undefined' ? siteName : '网站安全验证' %></title>
+  <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+  <script>
+    (function() {
+      try {
+        var t = localStorage.getItem('site_theme');
+        if (!t || (t !== 'light' && t !== 'dark' && t !== 'system')) {
+          var legacy = localStorage.getItem('theme');
+          t = (legacy === 'light' || legacy === 'dark') ? legacy : 'system';
+        }
+        var dark = t === 'dark' || (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/variables.css') : '/css/variables.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      color: var(--text-primary);
+      background:
+        radial-gradient(880px 480px at 15% -5%, rgba(249, 168, 212, 0.28) 0%, transparent 60%),
+        radial-gradient(820px 520px at 95% 110%, rgba(167, 139, 250, 0.25) 0%, transparent 58%),
+        var(--bg-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+    .rl-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 20px;
+      box-shadow: var(--shadow-xl);
+      overflow: hidden;
+      animation: rlCardIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes rlCardIn {
+      from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.98); }
+      to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+    .rl-head {
+      padding: 20px 24px;
+      background: linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);
+      color: #ffffff;
+      text-align: center;
+    }
+    .rl-head-icon { font-size: 28px; margin-bottom: 6px; }
+    .rl-head h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    .rl-head p { margin: 6px 0 0; font-size: 13px; opacity: 0.92; }
+    .rl-body { padding: 20px; }
+    .rl-tip {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 12px;
+      text-align: center;
+      line-height: 1.6;
+    }
+    .rl-footer {
+      margin-top: 20px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="rl-card">
+    <div class="rl-head">
+      <div class="rl-head-icon" aria-hidden="true">🛡️</div>
+      <h1>安全访问验证</h1>
+      <p><%= typeof message !== 'undefined' && message ? message : '检测到当前访问较为频繁，请完成下方验证后继续访问' %></p>
+    </div>
+    <div class="rl-body">
+      <div id="rlCaptchaSlot"></div>
+      <p class="rl-tip">验证通过后将自动恢复访问并为您跳转回原页面</p>
+    </div>
+  </main>
+
+  <footer class="rl-footer">
+    <%- include('../partials/beian-footer', { variant: 'inline' }) %>
+  </footer>
+
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>"></script>
+  <script>
+    (function() {
+      var initialChallenge = <%- jsJson(challenge) %>;
+      var returnTo = <%- jsJson(typeof returnTo !== 'undefined' ? returnTo : '/') %>;
+      var slot = document.getElementById('rlCaptchaSlot');
+      if (slot && window.SiteCaptchaWidget) {
+        window.SiteCaptchaWidget.create(slot, {
+          purpose: 'rate_limit',
+          scope: initialChallenge ? initialChallenge.scope : 'global',
+          initialChallenge: initialChallenge,
+          returnTo: returnTo,
+          onVerified: function(res) {
+            var target = (res && res.redirectUrl) || returnTo || '/';
+            if (typeof target !== 'string' || target.charAt(0) !== '/' || target.indexOf('//') === 0) {
+              target = '/';
+            }
+            setTimeout(function() {
+              window.location.replace(target);
+            }, 350);
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

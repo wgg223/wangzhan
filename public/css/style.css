@@ -60,8 +60,9 @@ img {
    ============================================ */
 header {
   background: var(--header-bg);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  contain: layout style;
   box-shadow: var(--shadow-xs);
   position: sticky;
   top: 0;

@@ -27,7 +27,7 @@ const SLIDE_W = 960; // 与编辑器 createEmptyPresentation 保持同一逻辑�
 const SLIDE_H = 540;
 
 // 导入文件大小上限：解析器需要整包 Buffer（SheetJS / mammoth / adm-zip 都不支持流式），
-// 2GB 服务器上再高就有堆溢出风险，可用 OFFICE_IMPORT_MAX_MB 在 1–200 之间调整
+// 过高存在堆溢出风险，可用 OFFICE_IMPORT_MAX_MB 在 1–200 之间调整
 const MAX_IMPORT_MB = Math.min(200, Math.max(1, Number(process.env.OFFICE_IMPORT_MAX_MB) || 50));
 const MAX_IMPORT_BYTES = MAX_IMPORT_MB * 1024 * 1024;
 

@@ -1,0 +1,411 @@
+/* ============================================
+   安全验证与多元化图形验证码组件样式
+   适配明暗双主题（data-theme="dark"）
+   ============================================ */
+
+.sc-hp-field {
+  position: absolute !important;
+  left: -9999px !important;
+  top: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.sc-widget {
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 14px;
+  padding: 14px;
+  color: var(--text-primary, #1e293b);
+  box-shadow: var(--shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.06));
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sc-prompt {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #1e293b);
+  line-height: 1.4;
+}
+
+.sc-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sc-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  background: var(--bg-secondary, #f8fafc);
+  color: var(--text-secondary, #475569);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.sc-icon-btn:hover {
+  border-color: var(--primary, #ec4899);
+  color: var(--primary, #ec4899);
+}
+
+.sc-icon-btn:active {
+  transform: scale(0.96);
+}
+
+.sc-stage {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--gray-50, #fdf5f9);
+  border: 1px solid var(--border-color, #e2e8f0);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+}
+
+.sc-svg-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  overflow: hidden;
+}
+
+.sc-svg-box svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+/* 文本 / 视觉算术输入行 */
+.sc-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.sc-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: var(--bg-primary, #ffffff);
+  color: var(--text-primary, #1e293b);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.sc-input:focus {
+  border-color: var(--primary, #ec4899);
+  box-shadow: 0 0 0 3px var(--primary-focus, rgba(236, 72, 153, 0.14));
+}
+
+.sc-submit-btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  background: linear-gradient(135deg, var(--primary, #ec4899) 0%, var(--accent, #8b5cf6) 100%);
+  box-shadow: 0 4px 12px -4px var(--primary-shadow, rgba(236, 72, 153, 0.4));
+  touch-action: manipulation;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+}
+
+.sc-submit-btn:hover {
+  transform: translateY(-1px);
+}
+
+.sc-submit-btn:active {
+  transform: scale(0.97);
+}
+
+.sc-submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* 滑块拼图 */
+.sc-slider-canvas {
+  position: relative;
+  width: 300px;
+  max-width: 100%;
+  aspect-ratio: 2 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.sc-slider-bg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sc-slider-piece {
+  position: absolute;
+  left: 0;
+  will-change: transform;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.35));
+}
+
+.sc-slider-track {
+  position: relative;
+  width: 300px;
+  max-width: 100%;
+  height: 40px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: var(--gray-100, #f1f5f9);
+  border: 1px solid var(--border-color, #e2e8f0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.sc-slider-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(236, 72, 153, 0.2), rgba(139, 92, 246, 0.28));
+  pointer-events: none;
+}
+
+.sc-slider-tip {
+  font-size: 12px;
+  color: var(--text-muted, #64748b);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sc-slider-thumb {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 44px;
+  height: 34px;
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(135deg, var(--primary, #ec4899), var(--accent, #8b5cf6));
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: grab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(236, 72, 153, 0.35);
+  will-change: transform;
+  touch-action: none;
+  z-index: 2;
+}
+
+.sc-slider-thumb:active {
+  cursor: grabbing;
+}
+
+.sc-slider-thumb.is-snapping {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 图形点选 */
+.sc-click-canvas {
+  position: relative;
+  width: 300px;
+  max-width: 100%;
+  cursor: crosshair;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.sc-click-canvas svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.sc-click-dot {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--primary, #ec4899), var(--accent, #8b5cf6));
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  animation: scPopIn 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* 角度旋转 */
+.sc-rotate-box {
+  width: 156px;
+  height: 156px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 16px rgba(139, 92, 246, 0.16);
+}
+
+.sc-rotate-inner {
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+}
+
+.sc-rotate-inner svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 底部状态栏 */
+.sc-status {
+  margin-top: 8px;
+  min-height: 18px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted, #64748b);
+}
+
+.sc-status.is-error { color: var(--danger, #e11d48); }
+.sc-status.is-success { color: var(--success, #059669); font-weight: 600; }
+
+/* 全站无感限流验证弹窗 */
+.sc-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.52);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sc-modal-overlay.is-open {
+  opacity: 1;
+}
+
+.sc-modal-dialog {
+  width: 372px;
+  max-width: 100%;
+  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 18px;
+  box-shadow: 0 24px 56px -14px rgba(15, 23, 42, 0.38);
+  overflow: hidden;
+  transform: translate3d(0, 14px, 0) scale(0.97);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sc-modal-overlay.is-open .sc-modal-dialog {
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.sc-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  background: linear-gradient(135deg, var(--primary, #ec4899) 0%, var(--accent, #8b5cf6) 100%);
+  color: #ffffff;
+}
+
+.sc-modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sc-modal-close {
+  background: rgba(255, 255, 255, 0.18);
+  border: none;
+  color: #ffffff;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.sc-modal-body {
+  padding: 16px;
+}
+
+.sc-modal-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary, #475569);
+}
+
+@keyframes scPopIn {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+[data-theme="dark"] .sc-widget,
+[data-theme="dark"] .sc-modal-dialog {
+  background: var(--bg-card, #211833);
+  border-color: var(--border-color, #2e2347);
+}
+
+[data-theme="dark"] .sc-stage {
+  background: var(--bg-secondary, #171024);
+}

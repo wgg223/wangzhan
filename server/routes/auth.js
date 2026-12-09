@@ -19,8 +19,15 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const router = express.Router();
 const { generateCaptcha, verifyCaptcha } = require('../config/captcha');
-const { createRateLimiter, loginLimiter } = require('../middlewares/rate-limiter');
+const { createRateLimiter, loginLimiter, handleRateLimitExceeded } = require('../middlewares/rate-limiter');
 const { doubleSubmitCookie } = require('../middlewares/security');
+const {
+  consumeVerifiedToken,
+  createFormGuardToken,
+  verifyFormGuard,
+  verifyRateLimitPass
+} = require('../services/captcha-challenge');
+const { resolveBeianInfo } = require('../utils/beian');
 
 // ============ 频率限制器 ============
 const registerLimiter = createRateLimiter({
@@ -140,20 +147,45 @@ function sendRegisterVerifyCode(db, email, code, username, callback) {
 
 // 辅助函数：获取站点元信息（名称/描述/备案号）
 function getSiteMeta(db, source) {
+  const mainSettings = getSettings(db);
   if (source === 'image-share') {
     const config = getImageConfigs(db);
+    const beian = resolveBeianInfo(config, mainSettings);
     return {
       siteName: config.site_name || '图片分享',
       siteDescription: config.site_description || '',
-      icpNumber: config.icp_number || ''
+      icpNumber: beian.icpNumber,
+      beian
     };
   }
-  const settings = getSettings(db);
+  const beian = resolveBeianInfo(mainSettings);
   return {
-    siteName: settings.site_name || '我的站点',
-    siteDescription: settings.site_description || '',
-    icpNumber: settings.icp_number || ''
+    siteName: mainSettings.site_name || '我的站点',
+    siteDescription: mainSettings.site_description || '',
+    icpNumber: beian.icpNumber,
+    beian
   };
+}
+
+// 统一认证验证码核验：优先核验多元化一次性 captcha_token，兼容传统会话图形验证码
+function verifyAuthCaptcha(req) {
+  const captchaToken = req.body && req.body.captcha_token ? String(req.body.captcha_token).trim() : '';
+  if (captchaToken && consumeVerifiedToken(req, captchaToken, 'auth')) {
+    if (req.session) {
+      delete req.session.captchaText;
+      delete req.session.captchaExpires;
+    }
+    return true;
+  }
+  const storedCaptcha = req.session && req.session.captchaText;
+  const captchaExpires = req.session && req.session.captchaExpires;
+  const userInput = req.body && req.body.captcha;
+  const ok = Boolean(storedCaptcha && captchaExpires && Date.now() <= captchaExpires && verifyCaptcha(userInput, storedCaptcha));
+  if (req.session) {
+    delete req.session.captchaText;
+    delete req.session.captchaExpires;
+  }
+  return ok;
 }
 
 // 辅助函数：获取站点名称
@@ -239,7 +271,7 @@ router.get('/:source/login', (req, res) => {
     return res.redirect('/');
   }
   const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
+  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
   const modeInfo = getModeInfo('login', source);
 
   // 获取启用的第三方登录配置
@@ -287,6 +319,8 @@ router.get('/:source/login', (req, res) => {
     oauthProviders,
     captchaRequired,
     captchaSvg,
+    beian,
+    formGuardToken: createFormGuardToken(),
     returnTo,
     csrfToken: req.session.doubleSubmitToken || ''
   });
@@ -299,7 +333,7 @@ router.get('/:source/register', (req, res) => {
     return res.redirect('/');
   }
   const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
+  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
   const modeInfo = getModeInfo('register', source);
 
   // 获取协议内容
@@ -332,6 +366,8 @@ router.get('/:source/register', (req, res) => {
       privacyPolicy,
       smtpConfigured: isSmtpConfigured(db),
       captchaSvg: '',
+      beian,
+      formGuardToken: createFormGuardToken(),
       oauthPending,
       csrfToken: req.session.doubleSubmitToken || ''
     });
@@ -381,6 +417,8 @@ router.get('/:source/register', (req, res) => {
     privacyPolicy,
     smtpConfigured,
     captchaSvg,
+    beian,
+    formGuardToken: createFormGuardToken(),
     oauthPending
   });
 });
@@ -392,7 +430,7 @@ router.get('/:source/forgot-password', (req, res) => {
     return res.redirect('/');
   }
   const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
+  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
   const modeInfo = getModeInfo('forgot-password', source, 'email');
 
   // 生成图形验证码
@@ -416,6 +454,8 @@ router.get('/:source/forgot-password', (req, res) => {
     email: '',
     userAgreement: '',
     privacyPolicy: '',
+    beian,
+    formGuardToken: createFormGuardToken(),
     captchaSvg: captcha.data
   });
 });
@@ -519,9 +559,9 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
   if (!['frontend', 'image-share'].includes(source)) {
     return res.redirect('/');
   }
-  const { username, password, agree_terms, agree_privacy, remember, captcha, returnTo } = req.body;
+  const { username, password, agree_terms, agree_privacy, remember, returnTo } = req.body;
   const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
+  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
 
   // AJAX 请求（带 X-Requested-With 或 Accept: application/json）返回 JSON，否则渲染 HTML
   const isAjax = req.xhr || (req.headers.accept && req.headers.accept.includes('application/json'));
@@ -574,6 +614,8 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
       oauthPrivacyPolicy: oauthPrivacy ? oauthPrivacy.setting_value : '',
       captchaRequired,
       captchaSvg: captchaSvgOut,
+      beian,
+      formGuardToken: createFormGuardToken(),
       returnTo: safeReturnTo,
       totpRequired: options.totpRequired || false,
       csrfToken: req.session.doubleSubmitToken || ''
@@ -592,18 +634,16 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
     return res.render('auth/auth-page', payload);
   }
 
+  // 蜜罐与表单提交耗时校验
+  const guardCheck = verifyFormGuard(req, db);
+  if (!guardCheck.ok) {
+    return renderLogin(guardCheck.reason);
+  }
+
   // 需要验证码时先校验（置于凭据校验之前，防止绕过）
   if (captchaRequired) {
-    const storedCaptcha = req.session.captchaText;
-    const captchaExpires = req.session.captchaExpires;
-    let captchaOk = false;
-    if (storedCaptcha && captchaExpires && Date.now() <= captchaExpires && verifyCaptcha(captcha, storedCaptcha)) {
-      captchaOk = true;
-    }
-    delete req.session.captchaText;
-    delete req.session.captchaExpires;
-    if (!captchaOk) {
-      return renderLogin('验证码错误，请重试');
+    if (!verifyAuthCaptcha(req)) {
+      return renderLogin('验证码错误或已过期，请重试');
     }
   }
 
@@ -1035,11 +1075,12 @@ router.post('/:source/register', registerLimiter, (req, res) => {
     return renderRegister('不支持该邮箱域名，请使用常见邮箱（如QQ邮箱、163邮箱、谷歌邮箱等）', 'info');
   }
 
-  // 图形验证码验证
-  const { captcha } = req.body;
-  const storedCaptcha = req.session.captchaText;
-  const captchaExpires = req.session.captchaExpires;
-  if (!storedCaptcha || !captchaExpires || Date.now() > captchaExpires || !verifyCaptcha(captcha, storedCaptcha)) {
+  // 图形验证码与蜜罐验证
+  const guardCheck = verifyFormGuard(req, db);
+  if (!guardCheck.ok) {
+    return renderRegister(guardCheck.reason, 'info');
+  }
+  if (!verifyAuthCaptcha(req)) {
     // 记录图形验证码失败到活动日志
     try {
       logActivity(db, {
@@ -1054,9 +1095,6 @@ router.post('/:source/register', registerLimiter, (req, res) => {
     } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
     return renderRegister('图形验证码错误或已过期', 'info');
   }
-  // 验证通过后清除 session 中的验证码
-  delete req.session.captchaText;
-  delete req.session.captchaExpires;
 
   // 检查用户名是否已存在（包括已注销/已禁用的用户）
   const existingUser = queryOne(db, 'SELECT id, status FROM users WHERE username = ?', [username]);
@@ -1338,7 +1376,7 @@ router.post('/:source/forgot-password/send-code', sendCodeLimiter, (req, res) =>
     return res.redirect('/');
   }
   const db = req.db;
-  const { email, captcha } = req.body;
+  const { email } = req.body;
   const siteName = getSiteName(db, source);
 
   function renderForgotPassword(step, errorMsg, successMsg) {
@@ -1373,10 +1411,13 @@ router.post('/:source/forgot-password/send-code', sendCodeLimiter, (req, res) =>
     return renderForgotPassword('email', '请输入邮箱地址', null);
   }
 
+  const guardCheck = verifyFormGuard(req, db);
+  if (!guardCheck.ok) {
+    return renderForgotPassword('email', guardCheck.reason, null);
+  }
+
   // 图形验证码验证
-  const storedCaptcha = req.session.captchaText;
-  const captchaExpires = req.session.captchaExpires;
-  if (!storedCaptcha || !captchaExpires || Date.now() > captchaExpires || !verifyCaptcha(captcha, storedCaptcha)) {
+  if (!verifyAuthCaptcha(req)) {
     // 记录图形验证码失败日志
     try {
       logActivity(db, {
@@ -1391,9 +1432,6 @@ router.post('/:source/forgot-password/send-code', sendCodeLimiter, (req, res) =>
     } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
     return renderForgotPassword('email', '图形验证码错误或已过期', null);
   }
-  // 验证通过后清除 session 中的验证码
-  delete req.session.captchaText;
-  delete req.session.captchaExpires;
 
   const user = queryOne(db, 'SELECT id, username FROM users WHERE email = ?', [email]);
   if (!user) {
@@ -2357,9 +2395,13 @@ function loginAnomalyDetection(req, res, next) {
       });
     } catch (e) { /* 告警失败不影响登录流程 */ }
 
-    // 如果失败次数过多，添加额外延迟
-    if (recentFails >= 20) {
-      return res.status(429).json({ error: '登录尝试过于频繁，请稍后再试' });
+    // 失败次数过多时不再硬拒绝，推送高安全图形验证码挑战（含 PoW）
+    if (recentFails >= 20 && !verifyRateLimitPass(req, 'login_anomaly')) {
+      return handleRateLimitExceeded(req, res, {
+        scope: 'login_anomaly',
+        message: '检测到高频异常登录，请完成安全验证后继续',
+        forcePow: true
+      });
     }
   }
 

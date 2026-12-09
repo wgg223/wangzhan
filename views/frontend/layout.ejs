@@ -17,14 +17,17 @@
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/site-settings.css') : '/css/site-settings.css' %>">
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/site-settings.js') : '/js/site-settings.js' %>"></script>
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/anime-theme.css') : '/css/anime-theme.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
   <style>
-    body {
-      <% if (settings.background_image) { %>
-        background-image: url('<%= settings.background_image %>');
-        background-size: cover;
-        background-attachment: fixed;
-        background-position: center;
-      <% } %>
+    .site-bg-layer {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      pointer-events: none;
+      background-size: cover;
+      background-position: center;
+      transform: translateZ(0);
     }
     .nav-font-switch select {
       font-size: 12px; padding: 4px 6px; border-radius: 6px;
@@ -45,6 +48,9 @@
   </style>
 </head>
 <body>
+  <% if (settings.background_image) { %>
+  <div class="site-bg-layer" aria-hidden="true" style="background-image: url('<%= settings.background_image %>');"></div>
+  <% } %>
   <header>
     <div class="nav-container">
       <div class="nav-left">
@@ -176,17 +182,7 @@
     <% if (settings.footer_text) { %>
       <p><%= settings.footer_text %></p>
     <% } %>
-    <% var icpNumber = settings.icp_beian || settings.icp_number || ''; %>
-    <% if (icpNumber) { %>
-      <p>
-        <a href="<%= settings.icp_link || 'https://beian.miit.gov.cn/' %>" target="_blank" rel="noopener">
-          <%= icpNumber %>
-        </a>
-      </p>
-    <% } %>
-    <% if (settings.police_beian) { %>
-      <p><%= settings.police_beian %></p>
-    <% } %>
+    <%- include('../partials/beian-footer', { variant: 'inline' }) %>
   </footer>
 
   <% if (typeof user !== 'undefined' && user && settings.message_popup_enabled === '1') { %>
@@ -288,6 +284,8 @@
   <% } %>
 
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/utils.js') : '/js/utils.js' %>"></script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>" defer></script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>" defer></script>
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/main.js') : '/js/main.js' %>"></script>
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/music-player.css') : '/css/music-player.css' %>?v=20261108a">
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/music-player.js') : '/js/music-player.js' %>?v=20261108a" defer></script>

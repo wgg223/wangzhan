@@ -38,13 +38,35 @@
       
       <div class="form-group">
         <label for="icp_number">ICP备案号</label>
-        <input type="text" id="icp_number" name="icp_number" value="<%= settings.icp_number || '' %>" placeholder="例如：京ICP备12345678号">
+        <input type="text" id="icp_number" name="icp_number" value="<%= settings.icp_beian || settings.icp_number || '' %>" placeholder="例如：京ICP备12345678号-1">
       </div>
       
       <div class="form-group">
-        <label for="icp_link">备案号链接</label>
+        <label for="icp_link">ICP备案跳转链接</label>
         <input type="url" id="icp_link" name="icp_link" value="<%= settings.icp_link || 'https://beian.miit.gov.cn/' %>" placeholder="https://beian.miit.gov.cn/">
       </div>
+
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="police_beian">公安联网备案号</label>
+          <input type="text" id="police_beian" name="police_beian" value="<%= settings.police_beian || '' %>" placeholder="例如：京公网安备 11010502000001号" oninput="syncAdminPoliceBeian()">
+        </div>
+        <div class="form-group half">
+          <label for="police_beian_link">公安备案跳转地址（自动生成）</label>
+          <input type="url" id="police_beian_link" name="police_beian_link" value="<%= settings.police_beian_link || '' %>" placeholder="https://beian.mps.gov.cn/#/query/webSearch?code=14位编号">
+        </div>
+      </div>
+      <script>
+      function syncAdminPoliceBeian() {
+        var inp = document.getElementById('police_beian');
+        var linkInp = document.getElementById('police_beian_link');
+        if (!inp || !linkInp) return;
+        var m = (inp.value || '').match(/\d{14}/);
+        if (m && (!linkInp.value || linkInp.value.indexOf('beian.mps.gov.cn/#/query/webSearch') !== -1)) {
+          linkInp.value = 'https://beian.mps.gov.cn/#/query/webSearch?code=' + m[0];
+        }
+      }
+      </script>
       
       <div class="form-group">
         <label>网站Logo</label>

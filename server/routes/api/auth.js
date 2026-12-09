@@ -26,6 +26,7 @@ const { apiAuth } = require('../../middlewares/api-auth');
 const { validatePassword } = require('../../middlewares/auth');
 const { generateCaptcha } = require('../../config/captcha');
 const { loginLimiter } = require('../../middlewares/rate-limiter');
+const { createChallenge, consumeVerifiedToken } = require('../../services/captcha-challenge');
 const { verifyTOTP } = require('../../services/two-factor-auth');
 const { isUnsafeUserText } = require('../../utils/html-sanitizer');
 
@@ -74,8 +75,18 @@ function sanitizeUser(u) {
 }
 
 // ============ 图形验证码 ============
-// 生成 SVG 验证码，返回 captcha_id（后续提交校验用）+ svg 内容
+// 生成 SVG 验证码，返回 captcha_id（后续提交校验用）+ svg 内容；支持 ?mode=rich&type=...
 router.get('/captcha', (req, res) => {
+  if (req.query.mode === 'rich') {
+    const preferredType = typeof req.query.type === 'string' ? req.query.type.trim() : null;
+    const challenge = createChallenge(req, {
+      purpose: 'auth',
+      scope: 'api_auth',
+      preferredType,
+      db: getDb()
+    });
+    return res.json({ ok: true, challenge });
+  }
   const captcha = generateCaptcha();
   const id = crypto.randomBytes(8).toString('hex');   // 随机验证码 ID
   // 超出上限时清理最旧条目防止 OOM
@@ -127,13 +138,16 @@ router.post('/register', (req, res) => {
     return res.status(400).json({ error: pwdCheck.reason });
   }
 
-  // 图形验证码校验（比对存储的文本，用后即焚）
-  const stored = captchaId ? captchaStore.get(captchaId) : null;
-  if (!stored || stored.expires < Date.now() || stored.text.toLowerCase() !== captchaInput.trim().toLowerCase()) {
-    if (captchaId) captchaStore.delete(captchaId);
-    return res.status(400).json({ error: '图形验证码错误或已过期' });
+  // 图形验证码校验（支持多元化 captcha_token 或传统 captcha_id + captcha）
+  const captchaToken = (req.body.captcha_token || '').toString().trim();
+  if (!captchaToken || !consumeVerifiedToken(req, captchaToken, 'auth')) {
+    const stored = captchaId ? captchaStore.get(captchaId) : null;
+    if (!stored || stored.expires < Date.now() || stored.text.toLowerCase() !== captchaInput.trim().toLowerCase()) {
+      if (captchaId) captchaStore.delete(captchaId);
+      return res.status(400).json({ error: '图形验证码错误或已过期' });
+    }
+    captchaStore.delete(captchaId);
   }
-  captchaStore.delete(captchaId);
 
   // 用户名唯一性检查
   const existing = queryOne(db, 'SELECT id FROM users WHERE username = ?', [username]);
@@ -207,13 +221,16 @@ router.post('/login', loginLimiter, (req, res) => {
     return res.status(400).json({ error: '请输入用户名和密码' });
   }
 
-  // 图形验证码校验
-  const stored = captchaId ? captchaStore.get(captchaId) : null;
-  if (!stored || stored.expires < Date.now() || stored.text.toLowerCase() !== captchaInput.trim().toLowerCase()) {
-    if (captchaId) captchaStore.delete(captchaId);
-    return res.status(400).json({ error: '图形验证码错误或已过期' });
+  // 图形验证码校验（支持多元化 captcha_token 或传统 captcha_id + captcha）
+  const captchaToken = (req.body.captcha_token || '').toString().trim();
+  if (!captchaToken || !consumeVerifiedToken(req, captchaToken, 'auth')) {
+    const stored = captchaId ? captchaStore.get(captchaId) : null;
+    if (!stored || stored.expires < Date.now() || stored.text.toLowerCase() !== captchaInput.trim().toLowerCase()) {
+      if (captchaId) captchaStore.delete(captchaId);
+      return res.status(400).json({ error: '图形验证码错误或已过期' });
+    }
+    captchaStore.delete(captchaId);
   }
-  captchaStore.delete(captchaId);
 
   // 按用户名或邮箱查用户（未激活账号与不存在统一提示，防用户枚举）
   const user = queryOne(db, 'SELECT * FROM users WHERE username = ? OR email = ?', [username, username]);

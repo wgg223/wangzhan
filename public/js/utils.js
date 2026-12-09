@@ -152,11 +152,17 @@ function withButtonLoading(btn, loadingText, asyncFn) {
 }
 
 /**
- * 打开模态框
+ * 打开模态框（支持平滑渐入过渡）
  */
 function openModal(id) {
   var modal = document.getElementById(id);
-  if (modal) modal.style.display = 'block';
+  if (!modal) return;
+  modal.style.opacity = '0';
+  modal.style.display = 'block';
+  window.requestAnimationFrame(function() {
+    modal.classList.add('is-open');
+    modal.style.opacity = '1';
+  });
 }
 
 /**
@@ -164,7 +170,13 @@ function openModal(id) {
  */
 function closeModal(id) {
   var modal = document.getElementById(id);
-  if (modal) modal.style.display = 'none';
+  if (!modal) return;
+  modal.classList.remove('is-open');
+  modal.style.opacity = '0';
+  setTimeout(function() {
+    modal.style.display = 'none';
+    modal.style.opacity = '';
+  }, 180);
 }
 
 /**

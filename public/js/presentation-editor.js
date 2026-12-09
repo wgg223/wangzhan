@@ -1566,7 +1566,7 @@
     pollChanges(); pollPresence(); beatPresence();
   }
 
-  /** 页签切到后台时停止轮询（2核小服务器减少无效请求），回到前台再恢复 */
+  /** 页签切到后台时停止轮询以减少无效请求，回到前台再恢复 */
   function stopPolling() {
     clearInterval(pollTimer);
     clearInterval(presenceTimer);

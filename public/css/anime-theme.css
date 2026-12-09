@@ -31,7 +31,8 @@ body::after {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  opacity: 0.55;
+  contain: strict;
+  opacity: 0.48;
   background-image:
     radial-gradient(2px 2px at 12% 28%, rgba(236, 72, 153, 0.7) 50%, transparent 51%),
     radial-gradient(1.5px 1.5px at 78% 12%, rgba(139, 92, 246, 0.8) 50%, transparent 51%),
@@ -40,16 +41,6 @@ body::after {
     radial-gradient(1px 1px at 62% 72%, rgba(236, 72, 153, 0.55) 50%, transparent 51%),
     radial-gradient(1.5px 1.5px at 44% 8%, rgba(249, 168, 212, 0.9) 50%, transparent 51%);
   background-repeat: repeat;
-  animation: animeTwinkle 6s ease-in-out infinite alternate;
-}
-
-@keyframes animeTwinkle {
-  0%   { opacity: 0.35; }
-  100% { opacity: 0.7; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body::after { animation: none; opacity: 0.4; }
 }
 
 /* ---------- 2. 文本选中与滚动条 ---------- */
@@ -58,7 +49,12 @@ body::after {
   color: #fff;
 }
 
-* {
+html,
+body,
+.sidebar,
+.notification-list,
+.chat-modal-messages,
+.auth-card {
   scrollbar-width: thin;
   scrollbar-color: var(--primary-light) var(--bg-secondary);
 }
@@ -98,7 +94,7 @@ header {
   background: linear-gradient(180deg, var(--header-bg) 0%, rgba(23, 16, 36, 0.7) 100%);
 }
 
-/* 导航顶部渐变细线 */
+/* 导航顶部渐变细线（静态 GPU 合成，避免每帧触发重绘） */
 header::before {
   content: '';
   position: absolute;
@@ -107,17 +103,6 @@ header::before {
   right: 0;
   height: 3px;
   background: linear-gradient(90deg, var(--primary-light), var(--primary), var(--accent), var(--primary-light));
-  background-size: 200% 100%;
-  animation: animeHeaderShimmer 8s linear infinite;
-}
-
-@keyframes animeHeaderShimmer {
-  0%   { background-position: 0% 0; }
-  100% { background-position: 200% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  header::before { animation: none; }
 }
 
 /* Logo 渐变文字 */

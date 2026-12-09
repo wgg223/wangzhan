@@ -1,215 +1,585 @@
 <%# ===== 页面模板：admin/settings-basic.ejs =====%>
-<%# 说明：后台-基础设置页：站点名称、Logo、备案等（EJS 服务端模板，由 Express 渲染，变量与部分逻辑见对应路由） %>
-<% var active = 'settings-basic' %>
+<%# 说明：后台-基础设置页：站点信息、外观、法规对齐备案设置、功能开关、安全验证与限流策略 %>
+<%
+  var active = 'settings-basic';
+  var _beian = (typeof beian !== 'undefined' && beian) ? beian : {};
+  var _provinces = (typeof beianProvinces !== 'undefined' && beianProvinces)
+    ? beianProvinces
+    : ['京','津','沪','渝','冀','豫','云','辽','黑','湘','皖','鲁','新','苏','浙','赣','鄂','桂','甘','晋','蒙','陕','吉','闽','贵','粤','青','藏','川','宁','琼'];
+  var _enabledTypesRaw = String(settings.captcha_types || 'text,slider,click_order,rotate,visual_math')
+    .split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+  var _typeOptions = [
+    { key: 'text', label: '扭曲字符', desc: '渐变底纹+干扰曲线抗OCR字符' },
+    { key: 'slider', label: '滑块拼图', desc: '矢量场景缺口精准拖拽拼接' },
+    { key: 'click_order', label: '图形点选', desc: '按提示顺序依次点击目标汉字' },
+    { key: 'rotate', label: '角度旋转', desc: '拖动滑块将矢量图案旋转朝上' },
+    { key: 'visual_math', label: '视觉算术', desc: '图形数量统计与无字形路径运算' }
+  ];
+%>
 <div class="admin-page">
   <div class="page-header">
-    <h1>基础设置</h1>
-    <p class="page-desc">配置网站的基本信息、SEO参数和外观样式</p>
+    <div>
+      <h1>基础设置</h1>
+      <p class="page-desc">配置站点基本信息、外观样式、工信部/公安联网备案公示与安全验证策略</p>
+    </div>
+    <div class="actions">
+      <a href="/admin/settings" class="btn btn-small">🌐 网站总设置 / SMTP / CDN</a>
+      <a href="/" target="_blank" rel="noopener" class="btn btn-small">🏠 前台预览</a>
+    </div>
   </div>
 
   <% if (typeof success !== 'undefined' && success) { %>
-    <div class="alert alert-success">设置已保存</div>
+    <div class="alert alert-success" role="status">✓ 基础设置已保存并立即生效</div>
   <% } %>
 
-  <form action="/admin/settings/basic" method="POST" class="admin-form">
+  <form action="/admin/settings/basic" method="POST" class="admin-form settings-basic-form" id="settingsBasicForm">
     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
 
-    <div class="settings-section">
-      <h2>网站信息</h2>
+    <div class="settings-card">
+      <div class="settings-card-head">
+        <h2>📝 网站信息</h2>
+        <span class="settings-card-tag">SEO 与基础识别</span>
+      </div>
 
-      <div class="form-group">
-        <label for="site_name">网站名称</label>
-        <input type="text" id="site_name" name="site_name" value="<%= settings.site_name || '' %>" required>
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="site_name">网站名称 <span style="color:var(--danger)">*</span></label>
+          <input type="text" id="site_name" name="site_name" value="<%= settings.site_name || '' %>" required>
+        </div>
+        <div class="form-group half">
+          <label for="site_url">网站网址</label>
+          <input type="url" id="site_url" name="site_url" value="<%= settings.site_url || '' %>" placeholder="https://example.com">
+        </div>
       </div>
 
       <div class="form-group">
         <label for="site_description">网站描述</label>
-        <textarea id="site_description" name="site_description" rows="3"><%= settings.site_description || '' %></textarea>
+        <textarea id="site_description" name="site_description" rows="2"><%= settings.site_description || '' %></textarea>
       </div>
 
-      <div class="form-group">
-        <label for="site_keywords">网站关键词</label>
-        <input type="text" id="site_keywords" name="site_keywords" value="<%= settings.site_keywords || '' %>" placeholder="多个关键词用逗号分隔">
-      </div>
-
-      <div class="form-group">
-        <label for="site_url">网站网址</label>
-        <input type="url" id="site_url" name="site_url" value="<%= settings.site_url || '' %>" placeholder="https://example.com">
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="site_keywords">网站关键词</label>
+          <input type="text" id="site_keywords" name="site_keywords" value="<%= settings.site_keywords || '' %>" placeholder="多个关键词用逗号分隔">
+        </div>
+        <div class="form-group half">
+          <label for="footer_text">页脚版权附加文字</label>
+          <input type="text" id="footer_text" name="footer_text" value="<%= settings.footer_text || '' %>" placeholder="例如：保留所有权利">
+        </div>
       </div>
     </div>
 
-    <div class="settings-section">
-      <h2>外观设置</h2>
+    <div class="settings-card">
+      <div class="settings-card-head">
+        <h2>🛡️ 备案信息（对齐工信部 / 公安部公示规范）</h2>
+        <span class="settings-card-tag">支持规范校验与点击自动跳转</span>
+      </div>
+      <div class="beian-rule-tip">
+        依据《非经营性互联网信息服务备案管理办法》及公安联网备案要求：网站底部须醒目公示备案编号，并分别链接至
+        <strong>工信部备案管理系统</strong>（<code>https://beian.miit.gov.cn/</code>）与
+        <strong>全国互联网安全管理服务平台</strong>（<code>https://beian.mps.gov.cn/#/query/webSearch?code=14位编号</code>）。
+      </div>
 
-      <div class="form-group">
-        <label>网站Logo</label>
-        <div class="logo-preview">
-          <% if (settings.logo) { %>
-            <img src="<%= settings.logo %>" alt="网站Logo" id="logo-preview" style="max-width:200px;max-height:60px;">
-          <% } else { %>
-            <div class="no-logo" id="logo-preview" style="padding:20px;background:var(--gray-50);text-align:center;border:1px dashed var(--border-color);">未设置Logo</div>
-          <% } %>
+      <!-- ICP 备案 -->
+      <div class="beian-subpanel">
+        <div class="beian-subpanel-title">
+          <strong>1. 工信部 ICP 备案</strong>
+          <span class="beian-badge" id="icpStatusBadge">检测中…</span>
         </div>
-        <input type="file" id="logo-upload" accept="image/*">
-        <button type="button" class="btn btn-small" onclick="uploadLogo()">上传Logo</button>
-        <input type="hidden" id="logo" name="logo" value="<%= settings.logo || '' %>">
-      </div>
 
-      <div class="form-group">
-        <label>网站图标 (Favicon)</label>
-        <div class="favicon-preview">
-          <% if (settings.site_favicon) { %>
-            <img src="<%= settings.site_favicon %>" alt="Favicon" id="favicon-preview" style="max-width:32px;max-height:32px;">
-          <% } else { %>
-            <span id="favicon-preview">未设置</span>
-          <% } %>
+        <div class="beian-builder-row">
+          <span class="beian-builder-label">快捷拼装：</span>
+          <select id="icpProvSelect" class="beian-mini-select" aria-label="ICP 省份简称">
+            <% _provinces.forEach(function(p) { %>
+              <option value="<%= p %>"><%= p %></option>
+            <% }); %>
+          </select>
+          <select id="icpTypeSelect" class="beian-mini-select" aria-label="ICP 备案类型">
+            <option value="ICP备">ICP备</option>
+            <option value="ICP证">ICP证</option>
+          </select>
+          <input type="text" id="icpDigitsInput" class="beian-mini-input" placeholder="8~10位主体编号" maxlength="10" inputmode="numeric">
+          <input type="text" id="icpSuffixInput" class="beian-mini-input beian-mini-suffix" placeholder="序号如 -1" maxlength="5">
+          <button type="button" class="btn btn-small" id="icpBuildBtn">生成备案号</button>
         </div>
-        <input type="text" id="site_favicon" name="site_favicon" value="<%= settings.site_favicon || '' %>" placeholder="favicon图片路径或URL">
-      </div>
 
-      <div class="form-group">
-        <label>背景图片</label>
-        <div class="background-preview">
-          <% if (settings.background_image) { %>
-            <img src="<%= settings.background_image %>" alt="背景图片" id="bg-preview">
-          <% } else { %>
-            <div class="no-bg" id="bg-preview">未设置背景图片</div>
-          <% } %>
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="icp_beian">ICP 备案号</label>
+            <input type="text" id="icp_beian" name="icp_beian" value="<%= _beian.icpNumber || '' %>" placeholder="例如：京ICP备2026000001号-1">
+            <p class="field-hint">标准格式：省简称 + ICP备 + 8-10位数字 + 号（多网站加 -1/-2）</p>
+          </div>
+          <div class="form-group half">
+            <label for="icp_link">ICP 官方跳转地址</label>
+            <div class="input-with-action">
+              <input type="url" id="icp_link" name="icp_link" value="<%= _beian.icpLink || 'https://beian.miit.gov.cn/' %>" placeholder="https://beian.miit.gov.cn/">
+              <button type="button" class="btn btn-small" id="icpResetLinkBtn" title="恢复工信部官方默认地址">默认</button>
+              <a href="<%= _beian.icpLink || 'https://beian.miit.gov.cn/' %>" id="icpTestLink" target="_blank" rel="noopener noreferrer" class="btn btn-small">测试跳转 ↗</a>
+            </div>
+          </div>
         </div>
-        <input type="file" id="bg-upload" accept="image/*">
-        <button type="button" class="btn btn-small" onclick="uploadBackground()">上传背景图片</button>
-        <% if (settings.background_image) { %>
-          <button type="button" class="btn btn-small btn-danger" onclick="removeBackground()">移除背景图片</button>
-        <% } %>
-        <input type="hidden" id="background_image" name="background_image" value="<%= settings.background_image || '' %>">
       </div>
 
-      <div class="form-group">
-        <label for="theme">网站主题</label>
-        <select id="theme" name="theme">
-          <option value="default" <%= settings.theme === 'default' || !settings.theme ? 'selected' : '' %>>默认主题</option>
-          <option value="dark" <%= settings.theme === 'dark' ? 'selected' : '' %>>深色主题</option>
-        </select>
+      <!-- 公安联网备案 -->
+      <div class="beian-subpanel">
+        <div class="beian-subpanel-title">
+          <strong>2. 公安联网备案</strong>
+          <span class="beian-badge" id="policeStatusBadge">检测中…</span>
+        </div>
+
+        <div class="beian-builder-row">
+          <span class="beian-builder-label">快捷拼装：</span>
+          <select id="policeProvSelect" class="beian-mini-select" aria-label="公安备案省份简称">
+            <% _provinces.forEach(function(p) { %>
+              <option value="<%= p %>"><%= p %></option>
+            <% }); %>
+          </select>
+          <input type="text" id="policeDigitsInput" class="beian-mini-input" style="max-width:190px;" placeholder="14位公安联网备案编号" maxlength="14" inputmode="numeric">
+          <button type="button" class="btn btn-small" id="policeBuildBtn">生成并自动绑定跳转链接</button>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="police_beian">公安联网备案号</label>
+            <input type="text" id="police_beian" name="police_beian" value="<%= _beian.policeNumber || '' %>" placeholder="例如：京公网安备 11010502000001号">
+            <p class="field-hint">标准格式：省简称 + 公网安备 + 空格 + 14位数字 + 号</p>
+          </div>
+          <div class="form-group half">
+            <label for="police_beian_code">14 位备案编号（自动提取）</label>
+            <input type="text" id="police_beian_code" name="police_beian_code" value="<%= _beian.policeCode || '' %>" placeholder="输入备案号后自动提取 14 位数字" maxlength="14" inputmode="numeric">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="police_beian_link">公安备案跳转地址（自动生成）</label>
+          <div class="input-with-action">
+            <input type="url" id="police_beian_link" name="police_beian_link" value="<%= settings.police_beian_link || _beian.policeLink || '' %>" placeholder="https://beian.mps.gov.cn/#/query/webSearch?code=11010502000001">
+            <button type="button" class="btn btn-small" id="policeAutoLinkBtn">自动生成</button>
+            <a href="<%= _beian.policeLink || 'https://beian.mps.gov.cn/' %>" id="policeTestLink" target="_blank" rel="noopener noreferrer" class="btn btn-small">测试跳转 ↗</a>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="inline-check">
+            <input type="checkbox" id="police_beian_icon" name="police_beian_icon" value="1" <%= settings.police_beian_icon !== '0' ? 'checked' : '' %>>
+            <span>页脚公安备案号前显示官方警徽图标（推荐开启，符合公安公示视觉规范）</span>
+          </label>
+        </div>
       </div>
 
-      <div class="form-group">
-        <label for="footer_html">底部自定义HTML</label>
-        <textarea id="footer_html" name="footer_html" rows="3"><%= settings.footer_html || '' %></textarea>
-        <p class="field-hint">显示在底部的自定义HTML代码</p>
+      <!-- 实时页脚备案效果预览 -->
+      <div class="beian-preview-box">
+        <div class="beian-preview-label">前台页脚实时展示预览（可直接点击测试跳转）：</div>
+        <div class="beian-preview-stage" id="beianPreviewStage">
+          <div class="beian-bar" id="beianPreviewBar"></div>
+        </div>
       </div>
     </div>
 
-    <div class="settings-section">
-      <h2>备案信息</h2>
+    <div class="settings-card">
+      <div class="settings-card-head">
+        <h2>🔐 安全验证与限流策略</h2>
+        <span class="settings-card-tag">限流平滑验证 · 多元防刷</span>
+      </div>
 
-      <div class="form-group">
-        <label for="icp_beian">ICP备案号</label>
-        <input type="text" id="icp_beian" name="icp_beian" value="<%= settings.icp_beian || '' %>" placeholder="例如：京ICP备12345678号">
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="rate_limit_mode">触发限流时处理方式</label>
+          <select id="rate_limit_mode" name="rate_limit_mode">
+            <option value="captcha" <%= settings.rate_limit_mode !== 'block' ? 'selected' : '' %>>推送图形验证码，通过即继续访问（推荐）</option>
+            <option value="block" <%= settings.rate_limit_mode === 'block' ? 'selected' : '' %>>直接返回 429 拒绝访问</option>
+          </select>
+          <p class="field-hint">选择推送验证码时，触发限流的真实用户完成校验即可无感恢复访问，无需刷新丢失进度</p>
+        </div>
+        <div class="form-group half">
+          <label for="rate_limit_pass_minutes">限流验证通过后宽限时长（分钟）</label>
+          <input type="number" id="rate_limit_pass_minutes" name="rate_limit_pass_minutes" value="<%= settings.rate_limit_pass_minutes || '5' %>" min="1" max="60">
+          <p class="field-hint">通过安全验证后，该时长内免重复弹码（范围 1–60 分钟，仍受单窗口高频保护）</p>
+        </div>
       </div>
 
       <div class="form-group">
-        <label for="police_beian">公安备案号</label>
-        <input type="text" id="police_beian" name="police_beian" value="<%= settings.police_beian || '' %>" placeholder="例如：京公网安备123456789号">
+        <label>启用的多元化图形验证码类型（至少保留 1 项，随机轮换或供用户切换）</label>
+        <div class="captcha-type-grid">
+          <% _typeOptions.forEach(function(opt) { %>
+            <label class="captcha-type-card">
+              <input type="checkbox" name="captcha_types" value="<%= opt.key %>" <%= _enabledTypesRaw.indexOf(opt.key) !== -1 ? 'checked' : '' %>>
+              <span class="captcha-type-body">
+                <strong><%= opt.label %></strong>
+                <small><%= opt.desc %></small>
+              </span>
+            </label>
+          <% }); %>
+        </div>
+      </div>
+
+      <div class="security-switches-grid">
+        <label class="inline-check">
+          <input type="checkbox" name="captcha_behavior_check" value="1" <%= settings.captcha_behavior_check !== '0' ? 'checked' : '' %>>
+          <span><strong>人机行为轨迹分析</strong>（检测耗时与拖拽/点选轨迹节奏，拦截脚本瞬时提交）</span>
+        </label>
+        <label class="inline-check">
+          <input type="checkbox" name="captcha_pow_enabled" value="1" <%= settings.captcha_pow_enabled !== '0' ? 'checked' : '' %>>
+          <span><strong>高风险自适应 PoW</strong>（连续高频触发时自动下发轻量 SHA-256 工作量证明）</span>
+        </label>
+        <label class="inline-check">
+          <input type="checkbox" name="captcha_honeypot_enabled" value="1" <%= settings.captcha_honeypot_enabled !== '0' ? 'checked' : '' %>>
+          <span><strong>表单隐形蜜罐与耗时防刷</strong>（拦截自动填表机器人并写入安全审计日志）</span>
+        </label>
       </div>
     </div>
 
-    <div class="settings-section">
-      <h2>功能设置</h2>
+    <div class="settings-card">
+      <div class="settings-card-head">
+        <h2>🎨 外观设置</h2>
+        <span class="settings-card-tag">Logo / 背景 / 主题</span>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group half">
+          <label>网站 Logo</label>
+          <div class="logo-preview">
+            <% if (settings.logo) { %>
+              <img src="<%= settings.logo %>" alt="网站Logo" id="logo-preview" style="max-width:200px;max-height:60px;">
+            <% } else { %>
+              <div class="no-logo" id="logo-preview" style="padding:18px;background:var(--gray-50);text-align:center;border:1px dashed var(--border-color);border-radius:8px;">未设置Logo</div>
+            <% } %>
+          </div>
+          <div class="input-with-action" style="margin-top:8px;">
+            <input type="file" id="logo-upload" accept="image/*">
+            <button type="button" class="btn btn-small" onclick="uploadLogo()">上传Logo</button>
+          </div>
+          <input type="hidden" id="logo" name="logo" value="<%= settings.logo || '' %>">
+        </div>
+
+        <div class="form-group half">
+          <label>背景图片</label>
+          <div class="background-preview">
+            <% if (settings.background_image) { %>
+              <img src="<%= settings.background_image %>" alt="背景图片" id="bg-preview">
+            <% } else { %>
+              <div class="no-bg" id="bg-preview">未设置背景图片</div>
+            <% } %>
+          </div>
+          <div class="input-with-action" style="margin-top:8px;">
+            <input type="file" id="bg-upload" accept="image/*">
+            <button type="button" class="btn btn-small" onclick="uploadBackground()">上传背景</button>
+            <% if (settings.background_image) { %>
+              <button type="button" class="btn btn-small btn-danger" onclick="removeBackground()">移除</button>
+            <% } %>
+          </div>
+          <input type="hidden" id="background_image" name="background_image" value="<%= settings.background_image || '' %>">
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="site_favicon">网站图标 (Favicon)</label>
+          <input type="text" id="site_favicon" name="site_favicon" value="<%= settings.site_favicon || '' %>" placeholder="favicon图片路径或URL">
+        </div>
+        <div class="form-group half">
+          <label for="theme">默认网站主题</label>
+          <select id="theme" name="theme">
+            <option value="default" <%= settings.theme === 'default' || !settings.theme ? 'selected' : '' %>>默认主题</option>
+            <option value="dark" <%= settings.theme === 'dark' ? 'selected' : '' %>>深色主题</option>
+          </select>
+        </div>
+      </div>
 
       <div class="form-group">
-        <label for="site_status">网站状态</label>
-        <select id="site_status" name="site_status">
-          <option value="open" <%= settings.site_status === 'open' || !settings.site_status ? 'selected' : '' %>>正常开放</option>
-          <option value="closed" <%= settings.site_status === 'closed' ? 'selected' : '' %>>关闭维护</option>
-        </select>
+        <label for="footer_html">底部自定义 HTML</label>
+        <textarea id="footer_html" name="footer_html" rows="2"><%= settings.footer_html || '' %></textarea>
+      </div>
+    </div>
+
+    <div class="settings-card">
+      <div class="settings-card-head">
+        <h2>⚙️ 功能与地区设置</h2>
+        <span class="settings-card-tag">站点开关 · 审核 · 国际化</span>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="site_status">网站状态</label>
+          <select id="site_status" name="site_status">
+            <option value="open" <%= settings.site_status === 'open' || !settings.site_status ? 'selected' : '' %>>正常开放</option>
+            <option value="closed" <%= settings.site_status === 'closed' ? 'selected' : '' %>>关闭维护</option>
+          </select>
+        </div>
+        <div class="form-group half">
+          <label for="default_user_role">新用户默认角色</label>
+          <select id="default_user_role" name="default_user_role">
+            <option value="user" <%= settings.default_user_role === 'user' || !settings.default_user_role ? 'selected' : '' %>>普通用户</option>
+            <option value="visitor" <%= settings.default_user_role === 'visitor' ? 'selected' : '' %>>访客</option>
+          </select>
+        </div>
       </div>
 
       <div class="form-group" id="close_reason_group" style="<%= settings.site_status === 'closed' ? '' : 'display:none' %>">
-        <label for="close_reason">关闭原因</label>
-        <textarea id="close_reason" name="close_reason" rows="3"><%= settings.close_reason || '网站正在维护中，请稍后再访问...' %></textarea>
+        <label for="close_reason">关闭维护原因</label>
+        <textarea id="close_reason" name="close_reason" rows="2"><%= settings.close_reason || '网站正在维护中，请稍后再访问...' %></textarea>
       </div>
 
-      <div class="form-group">
-        <label>
+      <div class="security-switches-grid" style="margin-bottom:16px;">
+        <label class="inline-check">
           <input type="checkbox" name="allow_register" value="1" <%= settings.allow_register === '1' || !settings.allow_register ? 'checked' : '' %>>
-          允许新用户注册
+          <span>允许新用户注册</span>
         </label>
-      </div>
-
-      <div class="form-group">
-        <label for="default_user_role">新用户默认角色</label>
-        <select id="default_user_role" name="default_user_role">
-          <option value="user" <%= settings.default_user_role === 'user' || !settings.default_user_role ? 'selected' : '' %>>普通用户</option>
-          <option value="visitor" <%= settings.default_user_role === 'visitor' ? 'selected' : '' %>>访客</option>
-        </select>
-      </div>
-
-      <div class="form-group">
-        <label>
+        <label class="inline-check">
           <input type="checkbox" name="comment_audit" value="1" <%= settings.comment_audit === '1' ? 'checked' : '' %>>
-          评论需要审核
+          <span>评论需要人工审核</span>
         </label>
-      </div>
-
-      <div class="form-group">
-        <label>
+        <label class="inline-check">
           <input type="checkbox" name="article_audit" value="1" <%= settings.article_audit === '1' ? 'checked' : '' %>>
-          文章需要审核
+          <span>文章发布需要审核</span>
         </label>
-      </div>
-
-      <div class="form-group">
-        <label>
+        <label class="inline-check">
           <input type="checkbox" name="comment_captcha_enabled" value="1" <%= settings.comment_captcha_enabled === '1' ? 'checked' : '' %>>
-          评论启用验证码
+          <span>评论启用图形验证码</span>
         </label>
       </div>
-    </div>
 
-    <div class="settings-section">
-      <h2>其他设置</h2>
-
-      <div class="form-group">
-        <label for="site_language">站点语言</label>
-        <select id="site_language" name="site_language">
-          <option value="zh-CN" <%= settings.site_language === 'zh-CN' || !settings.site_language ? 'selected' : '' %>>简体中文</option>
-          <option value="zh-TW" <%= settings.site_language === 'zh-TW' ? 'selected' : '' %>>繁体中文</option>
-          <option value="en" <%= settings.site_language === 'en' ? 'selected' : '' %>>English</option>
-        </select>
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="site_language">站点语言</label>
+          <select id="site_language" name="site_language">
+            <option value="zh-CN" <%= settings.site_language === 'zh-CN' || !settings.site_language ? 'selected' : '' %>>简体中文</option>
+            <option value="zh-TW" <%= settings.site_language === 'zh-TW' ? 'selected' : '' %>>繁体中文</option>
+            <option value="en" <%= settings.site_language === 'en' ? 'selected' : '' %>>English</option>
+          </select>
+        </div>
+        <div class="form-group half">
+          <label for="timezone">时区</label>
+          <select id="timezone" name="timezone">
+            <option value="Asia/Shanghai" <%= settings.timezone === 'Asia/Shanghai' || !settings.timezone ? 'selected' : '' %>>Asia/Shanghai (UTC+8)</option>
+            <option value="Asia/Tokyo" <%= settings.timezone === 'Asia/Tokyo' ? 'selected' : '' %>>Asia/Tokyo (UTC+9)</option>
+            <option value="America/New_York" <%= settings.timezone === 'America/New_York' ? 'selected' : '' %>>America/New_York</option>
+            <option value="Europe/London" <%= settings.timezone === 'Europe/London' ? 'selected' : '' %>>Europe/London</option>
+          </select>
+        </div>
       </div>
 
-      <div class="form-group">
-        <label for="timezone">时区</label>
-        <select id="timezone" name="timezone">
-          <option value="Asia/Shanghai" <%= settings.timezone === 'Asia/Shanghai' || !settings.timezone ? 'selected' : '' %>>Asia/Shanghai (UTC+8)</option>
-          <option value="Asia/Tokyo" <%= settings.timezone === 'Asia/Tokyo' ? 'selected' : '' %>>Asia/Tokyo (UTC+9)</option>
-          <option value="America/New_York" <%= settings.timezone === 'America/New_York' ? 'selected' : '' %>>America/New_York</option>
-          <option value="Europe/London" <%= settings.timezone === 'Europe/London' ? 'selected' : '' %>>Europe/London</option>
-        </select>
-      </div>
-
-      <div class="form-group">
-        <label for="date_format">日期格式</label>
-        <input type="text" id="date_format" name="date_format" value="<%= settings.date_format || 'YYYY-MM-DD' %>">
-      </div>
-
-      <div class="form-group">
-        <label for="posts_per_page">每页显示数量</label>
-        <input type="number" id="posts_per_page" name="posts_per_page" value="<%= settings.posts_per_page || '10' %>" min="1" max="100">
+      <div class="form-row">
+        <div class="form-group half">
+          <label for="date_format">日期格式</label>
+          <input type="text" id="date_format" name="date_format" value="<%= settings.date_format || 'YYYY-MM-DD' %>">
+        </div>
+        <div class="form-group half">
+          <label for="posts_per_page">每页显示数量</label>
+          <input type="number" id="posts_per_page" name="posts_per_page" value="<%= settings.posts_per_page || '10' %>" min="1" max="100">
+        </div>
       </div>
     </div>
 
-    <div class="form-actions">
-      <button type="submit" class="btn btn-primary">保存设置</button>
+    <div class="form-actions sticky-save-bar">
+      <button type="submit" class="btn btn-primary" id="saveBasicBtn">💾 保存全部设置</button>
     </div>
   </form>
 </div>
 
 <script>
-function getCsrfToken() {
-  var meta = document.querySelector('meta[name="csrf-token"]');
-  return meta ? meta.getAttribute('content') : '';
-}
+(function() {
+  var PROVINCE_CHARS = <%- jsJson(_provinces.join('')) %>;
+  var DEFAULT_ICP_LINK = 'https://beian.miit.gov.cn/';
+  var MPS_PREFIX = 'https://beian.mps.gov.cn/#/query/webSearch?code=';
+  var icpRegex = new RegExp('^[' + PROVINCE_CHARS + '](?:ICP备\\d{8,10}号(?:-\\d{1,3})?|ICP证\\d{6,10}号|B2-\\d{8})$');
+  var policeRegex = new RegExp('^[' + PROVINCE_CHARS + ']公网安备\\s*(\\d{14})号$');
+
+  var icpInput = document.getElementById('icp_beian');
+  var icpLinkInput = document.getElementById('icp_link');
+  var icpBadge = document.getElementById('icpStatusBadge');
+  var icpTestLink = document.getElementById('icpTestLink');
+
+  var policeInput = document.getElementById('police_beian');
+  var policeCodeInput = document.getElementById('police_beian_code');
+  var policeLinkInput = document.getElementById('police_beian_link');
+  var policeIconCheck = document.getElementById('police_beian_icon');
+  var policeBadge = document.getElementById('policeStatusBadge');
+  var policeTestLink = document.getElementById('policeTestLink');
+
+  var previewBar = document.getElementById('beianPreviewBar');
+
+  function safeUrl(raw, fallback) {
+    var val = String(raw || '').trim();
+    if (!val) return fallback;
+    try {
+      var u = new URL(val);
+      if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString();
+    } catch (e) {}
+    return fallback;
+  }
+
+  function updateBadgesAndPreview() {
+    var icpVal = (icpInput.value || '').trim();
+    var icpHref = safeUrl(icpLinkInput.value, DEFAULT_ICP_LINK);
+    if (icpTestLink) icpTestLink.href = icpHref;
+
+    if (!icpVal) {
+      icpBadge.textContent = '未填写';
+      icpBadge.className = 'beian-badge is-neutral';
+    } else if (icpRegex.test(icpVal)) {
+      icpBadge.textContent = '✓ 符合工信部规范';
+      icpBadge.className = 'beian-badge is-valid';
+    } else {
+      icpBadge.textContent = '⚠ 建议格式：省简称+ICP备+8~10位数字+号';
+      icpBadge.className = 'beian-badge is-warn';
+    }
+
+    var pVal = (policeInput.value || '').trim().replace(/\s+/g, ' ');
+    var codeMatch = (policeCodeInput.value || '').match(/\d{14}/) || pVal.match(/\d{14}/);
+    var pCode = codeMatch ? codeMatch[0] : '';
+    var pHref = safeUrl(policeLinkInput.value, pCode ? (MPS_PREFIX + pCode) : 'https://beian.mps.gov.cn/');
+    if (policeTestLink) policeTestLink.href = pHref;
+
+    if (!pVal) {
+      policeBadge.textContent = '未填写';
+      policeBadge.className = 'beian-badge is-neutral';
+    } else if (policeRegex.test(pVal)) {
+      policeBadge.textContent = '✓ 符合公安联网备案规范';
+      policeBadge.className = 'beian-badge is-valid';
+    } else {
+      policeBadge.textContent = '⚠ 建议格式：省简称+公网安备 14位数字+号';
+      policeBadge.className = 'beian-badge is-warn';
+    }
+
+    if (!previewBar) return;
+    if (!icpVal && !pVal) {
+      previewBar.innerHTML = '<span style="color:var(--text-muted);font-size:12px;">填写上方备案号后，此处将实时展示可点击跳转的合规页脚效果</span>';
+      return;
+    }
+
+    previewBar.innerHTML = '';
+    if (icpVal) {
+      var a1 = document.createElement('a');
+      a1.className = 'beian-link beian-icp';
+      a1.href = icpHref;
+      a1.target = '_blank';
+      a1.rel = 'noopener noreferrer';
+      a1.textContent = icpVal;
+      previewBar.appendChild(a1);
+    }
+    if (icpVal && pVal) {
+      var sep = document.createElement('span');
+      sep.className = 'beian-sep';
+      sep.textContent = '·';
+      previewBar.appendChild(sep);
+    }
+    if (pVal) {
+      var a2 = document.createElement('a');
+      a2.className = 'beian-link beian-police';
+      a2.href = pHref;
+      a2.target = '_blank';
+      a2.rel = 'noopener noreferrer';
+      if (policeIconCheck && policeIconCheck.checked) {
+        a2.innerHTML = '<svg class="beian-police-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">' +
+          '<path d="M12 2L4 5.5v5.8c0 5.2 3.4 9.9 8 11.2 4.6-1.3 8-6 8-11.2V5.5L12 2z" fill="#dc2626"/>' +
+          '<path d="M12 3.6L5.5 6.4v4.9c0 4.3 2.7 8.2 6.5 9.4 3.8-1.2 6.5-5.1 6.5-9.4V6.4L12 3.6z" fill="#1d4ed8"/>' +
+          '<polygon points="12,6.2 13.4,9.6 17,9.9 14.2,12.2 15.1,15.7 12,13.8 8.9,15.7 9.8,12.2 7,9.9 10.6,9.6" fill="#facc15"/>' +
+          '</svg>';
+      }
+      var sp = document.createElement('span');
+      sp.textContent = pVal;
+      a2.appendChild(sp);
+      previewBar.appendChild(a2);
+    }
+  }
+
+  function syncFromPoliceNumber() {
+    var m = (policeInput.value || '').match(/\d{14}/);
+    if (m) {
+      policeCodeInput.value = m[0];
+      if (!policeLinkInput.value || policeLinkInput.value.indexOf('beian.mps.gov.cn/#/query/webSearch') !== -1) {
+        policeLinkInput.value = MPS_PREFIX + m[0];
+      }
+    }
+    updateBadgesAndPreview();
+  }
+
+  if (icpInput) icpInput.addEventListener('input', updateBadgesAndPreview);
+  if (icpLinkInput) icpLinkInput.addEventListener('input', updateBadgesAndPreview);
+  if (policeInput) policeInput.addEventListener('input', syncFromPoliceNumber);
+  if (policeCodeInput) {
+    policeCodeInput.addEventListener('input', function() {
+      var code = (policeCodeInput.value || '').replace(/\D/g, '').slice(0, 14);
+      if (code.length === 14) {
+        policeLinkInput.value = MPS_PREFIX + code;
+      }
+      updateBadgesAndPreview();
+    });
+  }
+  if (policeLinkInput) policeLinkInput.addEventListener('input', updateBadgesAndPreview);
+  if (policeIconCheck) policeIconCheck.addEventListener('change', updateBadgesAndPreview);
+
+  var icpResetBtn = document.getElementById('icpResetLinkBtn');
+  if (icpResetBtn) {
+    icpResetBtn.addEventListener('click', function() {
+      icpLinkInput.value = DEFAULT_ICP_LINK;
+      updateBadgesAndPreview();
+    });
+  }
+
+  var policeAutoLinkBtn = document.getElementById('policeAutoLinkBtn');
+  if (policeAutoLinkBtn) {
+    policeAutoLinkBtn.addEventListener('click', function() {
+      var m = (policeCodeInput.value || policeInput.value || '').match(/\d{14}/);
+      if (!m) {
+        if (window.showToast) window.showToast('请先填写含 14 位数字的公安备案编号', 'warning');
+        return;
+      }
+      policeCodeInput.value = m[0];
+      policeLinkInput.value = MPS_PREFIX + m[0];
+      updateBadgesAndPreview();
+    });
+  }
+
+  var icpBuildBtn = document.getElementById('icpBuildBtn');
+  if (icpBuildBtn) {
+    icpBuildBtn.addEventListener('click', function() {
+      var prov = document.getElementById('icpProvSelect').value;
+      var kind = document.getElementById('icpTypeSelect').value;
+      var digits = (document.getElementById('icpDigitsInput').value || '').replace(/\D/g, '');
+      var suffixRaw = (document.getElementById('icpSuffixInput').value || '').replace(/[^\d-]/g, '');
+      if (digits.length < 6) {
+        if (window.showToast) window.showToast('请输入至少 6 位备案数字编号', 'warning');
+        return;
+      }
+      var suffix = suffixRaw ? (suffixRaw.charAt(0) === '-' ? suffixRaw : '-' + suffixRaw) : '';
+      icpInput.value = prov + kind + digits + '号' + suffix;
+      if (!icpLinkInput.value) icpLinkInput.value = DEFAULT_ICP_LINK;
+      updateBadgesAndPreview();
+    });
+  }
+
+  var policeBuildBtn = document.getElementById('policeBuildBtn');
+  if (policeBuildBtn) {
+    policeBuildBtn.addEventListener('click', function() {
+      var prov = document.getElementById('policeProvSelect').value;
+      var digits = (document.getElementById('policeDigitsInput').value || '').replace(/\D/g, '');
+      if (digits.length !== 14) {
+        if (window.showToast) window.showToast('公安联网备案编号须为精确 14 位数字', 'warning');
+        return;
+      }
+      policeInput.value = prov + '公网安备 ' + digits + '号';
+      policeCodeInput.value = digits;
+      policeLinkInput.value = MPS_PREFIX + digits;
+      updateBadgesAndPreview();
+    });
+  }
+
+  // 确保验证码类型至少勾选一项
+  var basicForm = document.getElementById('settingsBasicForm');
+  if (basicForm) {
+    basicForm.addEventListener('submit', function(e) {
+      var checked = basicForm.querySelectorAll('input[name="captcha_types"]:checked');
+      if (checked.length === 0) {
+        e.preventDefault();
+        if (window.showToast) window.showToast('请至少保留一种图形验证码类型', 'warning');
+      }
+    });
+  }
+
+  updateBadgesAndPreview();
+})();
 
 function uploadBackground() {
   var fileInput = document.getElementById('bg-upload');
@@ -222,29 +592,25 @@ function uploadBackground() {
   formData.append('_csrf', getCsrfToken());
   fetch('/admin/upload-background', {
     method: 'POST',
-    headers: {
-      'X-CSRF-Token': getCsrfToken()
-    },
+    headers: { 'X-CSRF-Token': getCsrfToken() },
     body: formData
   })
-  .then(response => response.json())
-  .then(data => {
-    if (data.success) {
-      document.getElementById('background_image').value = data.path;
-      var preview = document.getElementById('bg-preview');
-      if (preview.tagName === 'IMG') {
-        preview.src = data.path;
+    .then(function(response) { return response.json(); })
+    .then(function(data) {
+      if (data.success) {
+        document.getElementById('background_image').value = data.path;
+        var preview = document.getElementById('bg-preview');
+        if (preview.tagName === 'IMG') {
+          preview.src = data.path;
+        } else {
+          preview.innerHTML = '<img src="' + data.path + '" alt="背景图片" style="max-width:100%;">';
+        }
+        if (window.showToast) window.showToast('背景图片上传成功', 'success');
       } else {
-        preview.innerHTML = '<img src="' + data.path + '" alt="背景图片" style="max-width:100%;">';
+        alert('上传失败：' + (data.error || '未知错误'));
       }
-      alert('背景图片上传成功');
-    } else {
-      alert('上传失败：' + (data.error || '未知错误'));
-    }
-  })
-  .catch(err => {
-    alert('上传失败，请重试');
-  });
+    })
+    .catch(function() { alert('上传失败，请重试'); });
 }
 
 function removeBackground() {
@@ -266,36 +632,31 @@ function uploadLogo() {
   formData.append('_csrf', getCsrfToken());
   fetch('/admin/upload-logo', {
     method: 'POST',
-    headers: {
-      'X-CSRF-Token': getCsrfToken()
-    },
+    headers: { 'X-CSRF-Token': getCsrfToken() },
     body: formData
   })
-  .then(response => response.json())
-  .then(data => {
-    if (data.success) {
-      document.getElementById('logo').value = data.path;
-      var preview = document.getElementById('logo-preview');
-      if (preview.tagName === 'IMG') {
-        preview.src = data.path;
+    .then(function(response) { return response.json(); })
+    .then(function(data) {
+      if (data.success) {
+        document.getElementById('logo').value = data.path;
+        var preview = document.getElementById('logo-preview');
+        if (preview.tagName === 'IMG') {
+          preview.src = data.path;
+        } else {
+          preview.innerHTML = '<img src="' + data.path + '" alt="网站Logo" style="max-width:200px;max-height:60px;">';
+        }
+        if (window.showToast) window.showToast('Logo 上传成功', 'success');
       } else {
-        preview.innerHTML = '<img src="' + data.path + '" alt="网站Logo" style="max-width:200px;max-height:60px;">';
+        alert('上传失败：' + (data.error || '未知错误'));
       }
-      alert('Logo上传成功');
-    } else {
-      alert('上传失败：' + (data.error || '未知错误'));
-    }
-  })
-  .catch(err => {
-    alert('上传失败，请重试');
-  });
+    })
+    .catch(function() { alert('上传失败，请重试'); });
 }
 
-// 网站状态切换显示/隐藏关闭原因
 document.addEventListener('DOMContentLoaded', function() {
   var siteStatus = document.getElementById('site_status');
   var closeReasonGroup = document.getElementById('close_reason_group');
-  if (siteStatus) {
+  if (siteStatus && closeReasonGroup) {
     siteStatus.addEventListener('change', function() {
       closeReasonGroup.style.display = this.value === 'closed' ? '' : 'none';
     });
@@ -304,45 +665,101 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <style>
-.background-preview, .logo-preview, .favicon-preview {
-  margin: 10px 0;
-  max-width: 400px;
+.settings-basic-form { display: flex; flex-direction: column; gap: 20px; }
+.settings-card {
+  background: var(--bg-card, #fff);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: var(--shadow-sm);
 }
+.settings-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 16px; padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color, #e2e8f0);
+}
+.settings-card-head h2 { margin: 0; font-size: 18px; border: none; padding: 0; }
+.settings-card-tag {
+  font-size: 12px; color: var(--primary, #ec4899);
+  background: var(--primary-bg, #fdf2f8);
+  padding: 3px 10px; border-radius: 999px; font-weight: 500;
+}
+.beian-rule-tip {
+  font-size: 13px; line-height: 1.65; color: var(--text-secondary, #475569);
+  background: var(--gray-50, #f8fafc); border-left: 3px solid var(--primary, #ec4899);
+  padding: 10px 14px; border-radius: 6px; margin-bottom: 16px;
+}
+.beian-subpanel {
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 10px; padding: 16px; margin-bottom: 14px;
+  background: var(--bg-primary, #fff);
+}
+.beian-subpanel-title {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-bottom: 12px; flex-wrap: wrap;
+}
+.beian-badge {
+  font-size: 12px; padding: 3px 10px; border-radius: 999px; font-weight: 500;
+}
+.beian-badge.is-valid { background: rgba(16,185,129,0.12); color: #059669; }
+.beian-badge.is-warn { background: rgba(245,158,11,0.14); color: #b45309; }
+.beian-badge.is-neutral { background: var(--gray-100, #f1f5f9); color: var(--text-muted, #64748b); }
+.beian-builder-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 12px; padding: 10px 12px;
+  background: var(--gray-50, #f8fafc); border-radius: 8px;
+}
+.beian-builder-label { font-size: 12px; color: var(--text-secondary, #475569); font-weight: 500; }
+.beian-mini-select, .beian-mini-input {
+  height: 32px; padding: 4px 8px; font-size: 13px;
+  border: 1px solid var(--border-color, #cbd5e1); border-radius: 6px;
+  background: var(--bg-card, #fff); color: var(--text-primary, #1e293b);
+}
+.beian-mini-input { width: 150px; }
+.beian-mini-suffix { width: 88px; }
+.input-with-action { display: flex; align-items: center; gap: 8px; }
+.input-with-action input { flex: 1; min-width: 0; }
+.beian-preview-box {
+  background: var(--gray-50, #f8fafc); border: 1px dashed var(--border-color, #cbd5e1);
+  border-radius: 10px; padding: 14px 16px;
+}
+.beian-preview-label { font-size: 12px; color: var(--text-muted, #64748b); margin-bottom: 8px; }
+.beian-preview-stage { display: flex; justify-content: center; padding: 8px 0; }
+.captcha-type-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px; margin-top: 8px;
+}
+.captcha-type-card {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px 12px; border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 10px; cursor: pointer; background: var(--bg-primary, #fff);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.captcha-type-card:hover { border-color: var(--primary, #ec4899); }
+.captcha-type-card input { margin-top: 3px; }
+.captcha-type-body { display: flex; flex-direction: column; gap: 2px; }
+.captcha-type-body strong { font-size: 13px; color: var(--text-primary, #1e293b); }
+.captcha-type-body small { font-size: 11px; color: var(--text-muted, #64748b); line-height: 1.4; }
+.security-switches-grid {
+  display: flex; flex-direction: column; gap: 10px; margin-top: 8px;
+}
+.inline-check {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 13px; color: var(--text-primary, #1e293b); cursor: pointer;
+}
+.background-preview, .logo-preview { margin: 6px 0; max-width: 380px; }
 .background-preview img {
-  max-width: 100%;
-  max-height: 200px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
+  max-width: 100%; max-height: 160px; border: 1px solid var(--border-color); border-radius: 6px;
 }
 .no-bg {
-  padding: 40px;
-  background: var(--gray-50);
-  text-align: center;
-  color: var(--text-muted);
-  border: 1px dashed var(--border-color);
-  border-radius: 4px;
+  padding: 28px; background: var(--gray-50); text-align: center;
+  color: var(--text-muted); border: 1px dashed var(--border-color); border-radius: 8px;
 }
-.form-group input[type="file"] {
-  margin: 10px 0;
+.sticky-save-bar {
+  position: sticky; bottom: 12px; z-index: 20;
+  background: var(--bg-card, #fff); border: 1px solid var(--border-color, #e2e8f0);
+  padding: 12px 18px; border-radius: 12px; box-shadow: var(--shadow-md);
 }
-.settings-section {
-  margin-top: 30px;
-  padding-top: 20px;
-  border-top: 2px solid var(--gray-100);
-}
-.settings-section h2 {
-  font-size: 18px;
-  margin-bottom: 15px;
-}
-.page-desc {
-  color: var(--gray-400);
-  font-size: 13px;
-  margin-top: -10px;
-  margin-bottom: 20px;
-}
-.field-hint {
-  font-size: 12px;
-  color: var(--gray-400);
-  margin-top: 4px;
-}
+.page-desc { color: var(--text-muted); font-size: 13px; margin-top: 4px; }
+.field-hint { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
 </style>

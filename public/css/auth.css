@@ -346,7 +346,7 @@ html {
   font-size: 15px;
   color: var(--auth-text);
   background: var(--auth-input-bg);
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: border-color 0.22s ease, background-color 0.22s ease, box-shadow 0.22s ease;
   outline: none;
   font-family: inherit;
 }
@@ -437,7 +437,7 @@ html {
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: border-color 0.22s ease, background-color 0.22s ease, box-shadow 0.22s ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -690,7 +690,7 @@ html {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: border-color 0.22s ease, background-color 0.22s ease, box-shadow 0.22s ease;
   font-family: inherit;
   min-width: 104px;
 }

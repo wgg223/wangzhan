@@ -217,10 +217,19 @@
       placeDefault();
     }
 
-    // 悬浮球：拖动 / 点击展开收起
+    // 悬浮球：GPU translate3d + requestAnimationFrame 合帧拖动，零重排卡顿
+    var dragTx = 0;
+    var dragTy = 0;
+    var dragRafPending = false;
+    var applyDragTransform = function () {
+      dragRafPending = false;
+      root.style.transform = 'translate3d(' + dragTx + 'px,' + dragTy + 'px,0)';
+    };
+
     ball.addEventListener('pointerdown', function (e) {
       dragging = true; dragMoved = false;
       dragX = e.clientX; dragY = e.clientY;
+      dragTx = 0; dragTy = 0;
       var r = root.getBoundingClientRect();
       startLeft = r.left; startTop = r.top;
       ball.setPointerCapture(e.pointerId);
@@ -230,14 +239,27 @@
       if (!dragging) return;
       var dx = e.clientX - dragX, dy = e.clientY - dragY;
       if (Math.abs(dx) + Math.abs(dy) > 4) dragMoved = true;
-      if (dragMoved) moveRoot(startLeft + dx, startTop + dy);
+      if (!dragMoved) return;
+      var clampedX = Math.max(8, Math.min(startLeft + dx, window.innerWidth - 62));
+      var clampedY = Math.max(8, Math.min(startTop + dy, window.innerHeight - 62));
+      dragTx = clampedX - startLeft;
+      dragTy = clampedY - startTop;
+      if (!dragRafPending) {
+        dragRafPending = true;
+        window.requestAnimationFrame(applyDragTransform);
+      }
     });
     ball.addEventListener('pointerup', function (e) {
       if (!dragging) return;
       dragging = false;
       try { ball.releasePointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
-      if (dragMoved) saveUI();
-      else panel.hidden = !panel.hidden;
+      if (dragMoved) {
+        root.style.transform = '';
+        moveRoot(startLeft + dragTx, startTop + dragTy);
+        saveUI();
+      } else {
+        panel.hidden = !panel.hidden;
+      }
     });
 
     closeBtn.addEventListener('click', function () { panel.hidden = true; });
@@ -253,10 +275,16 @@
       savePos();
     });
 
+    var resizeRafPending = false;
     window.addEventListener('resize', function () {
-      var r = root.getBoundingClientRect();
-      moveRoot(Math.min(r.left, window.innerWidth - 62), Math.min(r.top, window.innerHeight - 62));
-    });
+      if (resizeRafPending) return;
+      resizeRafPending = true;
+      window.requestAnimationFrame(function () {
+        resizeRafPending = false;
+        var r = root.getBoundingClientRect();
+        moveRoot(Math.min(r.left, window.innerWidth - 62), Math.min(r.top, window.innerHeight - 62));
+      });
+    }, { passive: true });
   }
 
   function mkBtn(cls, text, label) {

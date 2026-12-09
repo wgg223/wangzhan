@@ -14,6 +14,9 @@ const router = express.Router();
 const { queryOne, queryAll, getDb } = require('../config/database');
 const { isAuthenticated, hasPermission, getUserPermKeys, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
+const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
+const { consumeVerifiedToken } = require('../services/captcha-challenge');
+const { getSettings } = require('../utils/settings');
 const { validateMagicBytesFile } = require('../utils/file-validator');
 const multer = require('multer');
 const path = require('path');
@@ -705,6 +708,17 @@ router.post('/api/community/posts/:id/comments', isAuthenticated, (req, res) => 
 
   if (!content || !content.trim()) {
     return res.status(400).json({ success: false, error: '评论内容不能为空' });
+  }
+
+  if (getSettings(db).comment_captcha_enabled === '1') {
+    const cToken = (req.body && req.body.captcha_token) || req.headers['x-captcha-token'] || '';
+    if (!consumeVerifiedToken(req, String(cToken), 'comment')) {
+      return handleRateLimitExceeded(req, res, {
+        scope: 'comment',
+        purpose: 'comment',
+        message: '请先完成安全验证后再发表评论'
+      });
+    }
   }
 
   try {

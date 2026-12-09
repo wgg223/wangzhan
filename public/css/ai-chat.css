@@ -497,8 +497,6 @@ a:hover { text-decoration: underline; }
   opacity: 0; transition: opacity var(--dur-2) ease;
   border: 1px solid var(--glass-border); border-radius: var(--radius-full);
   background: var(--glass-bg-strong); box-shadow: var(--shadow-xs);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  backdrop-filter: blur(12px) saturate(140%);
 }
 .ac-msg:hover .ac-msg-actions { opacity: 1; }
 .ac-msg-act {
@@ -515,8 +513,6 @@ a:hover { text-decoration: underline; }
   font-size: 14.5px; line-height: var(--line-height-relaxed); word-break: break-word; white-space: pre-wrap; color: var(--text-primary);
   width: fit-content; max-width: 100%;
   box-shadow: var(--glass-highlight), var(--shadow-sm);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
 }
 .ac-msg.user .ac-msg-content {
   background: linear-gradient(150deg, var(--primary-bg), var(--glass-bg-strong));
@@ -557,8 +553,8 @@ a:hover { text-decoration: underline; }
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--glass-highlight), var(--shadow-md);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
   transition: box-shadow var(--dur-2) ease, border-color var(--dur-2) ease;
 }
 .ac-input-bar:focus-within { border-color: var(--primary-border); box-shadow: var(--glass-highlight), var(--shadow-lg), 0 0 0 3px var(--primary-focus); }

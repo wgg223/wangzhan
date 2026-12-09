@@ -94,6 +94,7 @@ function getImageConfigs(db) {
 function saveImageShareConfigs(db, body) {
   const configKeys = [
     'site_name', 'site_description', 'site_logo', 'icp_number',
+    'icp_link', 'police_beian', 'police_beian_code', 'police_beian_link',
     'review_enabled', 'comment_enabled', 'comment_review_enabled',
     'guest_view_enabled', 'guest_upload_enabled', 'max_size',
     'allowed_formats', 'images_per_page', 'hot_images_count'

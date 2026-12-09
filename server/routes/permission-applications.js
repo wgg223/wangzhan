@@ -16,6 +16,8 @@ const { saveDatabase, queryAll, queryOne } = require('../config/database');
 const { logActivity } = require('../config/activity');
 const { createNotification } = require('./community');
 const { isHighRiskPerm, notifyStageApprover, getCurrentApproverName } = require('../utils/permission-flow');
+const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
+const { verifyRateLimitPass } = require('../services/captcha-challenge');
 
 // 简单的速率限制：每个用户每小时最多提交5个申请
 const applicationRateLimit = new Map();
@@ -158,7 +160,14 @@ router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res
 
   // 检查速率限制
   if (!checkRateLimit(userId)) {
-    return res.status(429).json({ error: '申请过于频繁，请稍后再试' });
+    if (verifyRateLimitPass(req, 'permission_apply')) {
+      applicationRateLimit.set(userId, { count: 1, windowStart: Date.now() });
+    } else {
+      return handleRateLimitExceeded(req, res, {
+        scope: 'permission_apply',
+        message: '申请过于频繁，请完成安全验证后继续提交'
+      });
+    }
   }
 
   // 检查权限是否存在

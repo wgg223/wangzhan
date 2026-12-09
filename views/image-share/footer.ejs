@@ -3,10 +3,21 @@
   </div>
   <footer class="footer">
     <p style="margin-bottom: 8px;"><a href="/" style="color: #fff; text-decoration: underline;">🏠 返回主站</a></p>
-    <% if (config.icp_number) { %>
-      <p><%= config.icp_number %></p>
-    <% } %>
-    <p>&copy; 2024 <%= config.site_name || '图片分享网' %> - Powered by Node.js</p>
+    <%
+      var _imgBeian = {
+        icpNumber: (typeof config !== 'undefined' && config && (config.icp_beian || config.icp_number)) || (typeof beian !== 'undefined' && beian ? beian.icpNumber : ''),
+        icpLink: (typeof config !== 'undefined' && config && config.icp_link) || (typeof beian !== 'undefined' && beian ? beian.icpLink : 'https://beian.miit.gov.cn/'),
+        policeNumber: (typeof config !== 'undefined' && config && config.police_beian) || (typeof beian !== 'undefined' && beian ? beian.policeNumber : ''),
+        policeLink: (typeof config !== 'undefined' && config && config.police_beian_link) || (typeof beian !== 'undefined' && beian ? beian.policeLink : 'https://beian.mps.gov.cn/'),
+        showPoliceIcon: typeof beian !== 'undefined' && beian ? beian.showPoliceIcon : true
+      };
+      var _imgPoliceCode = String(_imgBeian.policeNumber || '').match(/\d{14}/);
+      if (typeof config !== 'undefined' && config && config.police_beian && !config.police_beian_link && _imgPoliceCode) {
+        _imgBeian.policeLink = 'https://beian.mps.gov.cn/#/query/webSearch?code=' + _imgPoliceCode[0];
+      }
+    %>
+    <%- include('../partials/beian-footer', { beianObj: _imgBeian, variant: 'light' }) %>
+    <p>&copy; <%= new Date().getFullYear() %> <%= config.site_name || '图片分享网' %> - Powered by Node.js</p>
   </footer>
 </body>
 </html>

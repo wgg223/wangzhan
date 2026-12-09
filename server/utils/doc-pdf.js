@@ -5,7 +5,7 @@
  * 因此这里拼一个自分页的打印页，把同一份 doc-layout.js 内联进去执行，
  * 再用 Chromium 的 --print-to-pdf 输出——打印页和编辑器里看到的分页是同一套代码算出来的。
  *
- * Chromium 不随包分发（2 核 2G 服务器装不下），沿用 LibreOffice 的做法：
+ * Chromium 不随包分发，沿用 LibreOffice 的做法：
  * 探测到就用，探测不到由调用方给出「改用浏览器打印」的中文提示。
  */
 const fs = require('fs/promises');
@@ -24,7 +24,7 @@ const PT_TO_MM = 25.4 / 72;
 
 // probePromise：undefined=尚未探测，解析为 null=已探测但未安装
 let probePromise = null;
-// 同一时刻只跑一个浏览器实例，避免小服务器被并发 PDF 打满内存
+// 同一时刻只允许运行一个浏览器实例，避免并发 PDF 渲染占用过多内存
 let running = null;
 
 /** 布局脚本源码缓存：打印页必须内联同一份分页算法，不能各写一套 */

@@ -148,16 +148,40 @@ document.addEventListener('DOMContentLoaded', function() {
   backToTop.setAttribute('aria-label', '返回顶部');
   document.body.appendChild(backToTop);
 
-  window.addEventListener('scroll', function() {
-    if (window.pageYOffset > 300) {
-      backToTop.classList.add('visible');
-    } else {
-      backToTop.classList.remove('visible');
+  var isBackToTopVisible = false;
+  var scrollRafPending = false;
+  var updateBackToTop = function() {
+    scrollRafPending = false;
+    var shouldShow = window.pageYOffset > 300;
+    if (shouldShow !== isBackToTopVisible) {
+      isBackToTopVisible = shouldShow;
+      if (shouldShow) backToTop.classList.add('visible');
+      else backToTop.classList.remove('visible');
     }
-  });
+  };
+
+  window.addEventListener('scroll', function() {
+    if (!scrollRafPending) {
+      scrollRafPending = true;
+      window.requestAnimationFrame(updateBackToTop);
+    }
+  }, { passive: true });
 
   backToTop.addEventListener('click', function() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  document.addEventListener('keydown', function(ev) {
+    if (ev.key === 'Escape') {
+      document.querySelectorAll('.nav-dropdown.open').forEach(function(dd) {
+        dd.classList.remove('open');
+      });
+      var notifDropdown = document.getElementById('notification-dropdown');
+      if (notifDropdown && notifDropdown.style.display !== 'none') {
+        notifDropdown.style.display = 'none';
+      }
+      closeMessagePopup();
+    }
   });
 });
 

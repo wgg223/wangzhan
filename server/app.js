@@ -41,6 +41,8 @@ const { generateToken } = require('./middlewares/security');
 const cdnConfig = require('../cdn-config');
 // 设置读取工具（settings 表 → 键值对象）
 const { getSettings } = require('./utils/settings');
+const { resolveBeianInfo } = require('./utils/beian');
+const securityChallengeRoutes = require('./routes/security-challenge');
 
 // 创建 Express 应用实例；默认监听端口 3000（可用 PORT 环境变量覆盖）
 const app = express();
@@ -314,6 +316,7 @@ app.use((req, res, next) => {
 
   res.locals.user = req.session.user || null;   // 当前登录用户（模板可用）
   res.locals.settings = getSettings(req.db);    // 站点设置对象
+  res.locals.beian = resolveBeianInfo(res.locals.settings); // 统一备案信息与合规跳转链接
   res.locals.navPages = getCachedNavPages(req.db); // 导航菜单页面
   // CSRF 双提交令牌：必须在这里就生成并暴露给模板。
   // 原先是 '' 占位，只有 /admin 与少数 POST 路由会跑 doubleSubmitCookie 去填充，
@@ -374,6 +377,7 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (req.path.startsWith('/setup') ||
       req.path.startsWith('/health') ||
+      req.path.startsWith('/security/challenge') ||
       req.path.startsWith('/api/') ||
       req.path.startsWith('/css/') ||
       req.path.startsWith('/js/') ||
@@ -450,7 +454,7 @@ function getMainPublicHost(req, res) {
 // 文章、社区、后台、私信等主站页面一律 302 回主站。
 const AI_HOST_ALLOWED_PREFIXES = [
   '/ai-chat', '/ai-image', '/ai-canvas', '/characters',
-  '/share', '/auth', '/oauth', '/api/',
+  '/share', '/auth', '/oauth', '/security/challenge', '/api/',
   '/css/', '/js/', '/fonts/', '/uploads/', '/vendor/', '/assets/', '/pwa/'
 ];
 const AI_HOST_ALLOWED_EXACT = [
@@ -547,6 +551,7 @@ const aiSsoRoutes = aiSso.router;
 const aiLoginRoutes = aiSso.aiLoginRouter;
 const { apiAccessLogger } = require('./middlewares/api-access-logger');
 
+app.use('/security/challenge', securityChallengeRoutes);                 // 统一安全验证（位于限流器之前，防止死锁）
 app.use('/setup', setupRoutes);                                            // 安装向导
 app.use('/auth', globalLimiter, aiSsoRoutes);                              // AI 微服务票据签发（/auth/ai-handoff）
 app.use('/auth', globalLimiter, authRoutes);                               // 注册/登录/2FA（全局限流）
@@ -619,13 +624,13 @@ app.use((err, req, res, next) => {
   monitor.recordError(); // 记录错误到监控
 
   // 请求体超过 express.json/urlencoded 的 50MB 上限（PayloadTooLargeError）
-  // 注意：不可通过调高 limit 解决 —— 2GB 服务器放行超大 JSON 会直接堆内存溢出（raw-body 缓冲 + JSON.parse 对象膨胀）
+  // 注意：不可通过无限制调高 limit 解决 —— 放行超大 JSON 易引发堆内存溢出（raw-body 缓冲 + JSON.parse 对象膨胀）
   if (err.type === 'entity.too.large') {
     const wantJson = req.path.startsWith('/api/') || req.xhr
       || String(req.headers.accept || '').includes('json');
     if (wantJson) {
       return res.status(413).json({
-        error: '请求数据过大：单次提交上限为 50MB。表格文档过大通常因行列/内容过多，请精简表格或拆分后重试；服务器内存有限，无法通过调高上限解决',
+        error: '请求数据过大：单次提交上限为 50MB。表格文档过大通常因行列/内容过多，请精简表格或拆分后重试',
         code: 'PAYLOAD_TOO_LARGE'
       });
     }

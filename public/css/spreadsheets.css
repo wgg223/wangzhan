@@ -397,7 +397,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   color: #fff;
   font-size: var(--text-sm);
   font-weight: 500;
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .of-cap:hover {
@@ -428,7 +428,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   text-align: left;
   cursor: pointer;
   text-decoration: none;
-  transition: all 0.25s ease;
+  transition: transform 0.22s ease, background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
 }
 
 .of-new:hover {
@@ -552,7 +552,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .of-tab em {
@@ -563,7 +563,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   background: #e2e8f0;
   color: var(--text-muted);
   font-weight: 600;
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .of-tab:hover {
@@ -602,7 +602,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   border-radius: var(--radius-lg);
   text-decoration: none;
   color: var(--text-primary);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.26s ease;
   overflow: hidden;
 }
 
@@ -750,7 +750,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   background: transparent;
   border: 1.5px dashed var(--primary-dark, #1e6bb8);
   color: var(--primary-dark, #1e6bb8);
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .sheet-tag.tag-apply:hover {
@@ -816,7 +816,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   cursor: pointer;
   padding: 6px 12px;
   border-radius: var(--radius-full);
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .oa-toggle:hover {
@@ -903,7 +903,7 @@ button.sheet-tag.sheet-tag-apply:disabled {
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 

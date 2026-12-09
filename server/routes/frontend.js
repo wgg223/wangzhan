@@ -25,6 +25,8 @@ const { marked } = require('marked');
 const sanitizeHtml = require('sanitize-html');
 const multer = require('multer');
 const { fileToArticle, univerDocumentToHtml, MAX_IMPORT_BYTES } = require('../utils/article-import');
+const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
+const { consumeVerifiedToken } = require('../services/captcha-challenge');
 
 // Markdown 渲染：marked 输出后过白名单净化，防存储型 XSS
 function renderMarkdown(md) {
@@ -147,6 +149,16 @@ router.post('/ai-prompts/api/comments/:promptId', isAuthenticated, hasFrontendPe
   }
   if (content.length > 500) {
     return res.status(400).json({ error: '评论内容不能超过 500 字' });
+  }
+  if (getSettings(db).comment_captcha_enabled === '1') {
+    const cToken = (req.body && req.body.captcha_token) || req.headers['x-captcha-token'] || '';
+    if (!consumeVerifiedToken(req, String(cToken), 'comment')) {
+      return handleRateLimitExceeded(req, res, {
+        scope: 'comment',
+        purpose: 'comment',
+        message: '请先完成安全验证后再发表评论'
+      });
+    }
   }
   const prompt = queryOne(db, 'SELECT id, title FROM prompts WHERE id = ?', [promptId]);
   if (!prompt) {
@@ -471,6 +483,13 @@ router.post('/articles/:id/comment', doubleSubmitCookie, (req, res) => {
 
   if (content.trim().length > 2000) {
     return res.redirect(`/articles/${articleId}?error=评论内容不能超过2000字`);
+  }
+
+  if (getSettings(db).comment_captcha_enabled === '1') {
+    const cToken = (req.body && req.body.captcha_token) || req.headers['x-captcha-token'] || '';
+    if (!consumeVerifiedToken(req, String(cToken), 'comment')) {
+      return res.redirect(`/articles/${articleId}?error=请先完成安全验证后再提交评论`);
+    }
   }
 
   // 检查文章是否存在
