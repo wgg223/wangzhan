@@ -63,46 +63,12 @@ function compressionMiddleware(req, res, next) {
   let decided = false;
   let zStream = null;
   let ended = false;
-  let pendingHeadArgs = null;
+  let singleShotSize = null;
+  let headSentByWrapper = false;
 
-  function flushPendingHead() {
-    res.writeHead = origWriteHead;
-    if (!pendingHeadArgs) return;
-    const args = pendingHeadArgs;
-    pendingHeadArgs = null;
-    origWriteHead.apply(res, args);
-  }
-
-  res.writeHead = function wrappedWriteHead(statusCode, reasonPhrase, headersObj) {
-    res.statusCode = statusCode;
-    let headers = headersObj;
-    let phrase = reasonPhrase;
-    if (typeof reasonPhrase === 'object' && reasonPhrase !== null) {
-      headers = reasonPhrase;
-      phrase = undefined;
-    }
-    if (headers && typeof headers === 'object') {
-      for (const k of Object.keys(headers)) {
-        res.setHeader(k, headers[k]);
-      }
-    }
-    pendingHeadArgs = phrase ? [statusCode, phrase] : [statusCode];
-    return res;
-  };
-
-  function initDecision(isEndCall, chunk, chunkEncoding) {
+  function initDecision(firstChunkSize) {
     decided = true;
-    let singleShotSize = null;
-    if (isEndCall) {
-      if (chunk === undefined || chunk === null) {
-        singleShotSize = 0;
-      } else {
-        singleShotSize = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk), chunkEncoding);
-      }
-    }
-
-    if (shouldSkipCompression(res, singleShotSize)) {
-      flushPendingHead();
+    if (shouldSkipCompression(res, firstChunkSize)) {
       return false;
     }
 
@@ -156,9 +122,32 @@ function compressionMiddleware(req, res, next) {
       }
     });
 
-    flushPendingHead();
     return true;
   }
+
+  // 不恢复/覆盖 res.writeHead：确保后续中间件（如 express-session 通过 on-headers 注入 Set-Cookie）的包装链完整执行
+  res.writeHead = function wrappedWriteHead(statusCode, reasonPhrase, headersObj) {
+    if (headSentByWrapper) {
+      return origWriteHead.apply(this, arguments);
+    }
+    res.statusCode = statusCode;
+    let headers = headersObj;
+    let phrase = reasonPhrase;
+    if (typeof reasonPhrase === 'object' && reasonPhrase !== null) {
+      headers = reasonPhrase;
+      phrase = undefined;
+    }
+    if (headers && typeof headers === 'object') {
+      for (const k of Object.keys(headers)) {
+        res.setHeader(k, headers[k]);
+      }
+    }
+    if (!decided) {
+      initDecision(singleShotSize);
+    }
+    headSentByWrapper = true;
+    return phrase ? origWriteHead.call(res, statusCode, phrase) : origWriteHead.call(res, statusCode);
+  };
 
   res.write = function wrappedWrite(chunk, chunkEncoding, cb) {
     if (ended) return false;
@@ -169,7 +158,12 @@ function compressionMiddleware(req, res, next) {
       enc = undefined;
     }
     if (!decided) {
-      initDecision(false, chunk, enc);
+      singleShotSize = null;
+      if (!res.headersSent) {
+        res.writeHead(res.statusCode);
+      } else {
+        decided = true;
+      }
     }
     if (!zStream) {
       return origWrite.call(res, chunk, enc, callback);
@@ -193,7 +187,16 @@ function compressionMiddleware(req, res, next) {
     }
 
     if (!decided) {
-      initDecision(true, data, enc);
+      if (data === undefined || data === null) {
+        singleShotSize = 0;
+      } else {
+        singleShotSize = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data), enc);
+      }
+      if (!res.headersSent) {
+        res.writeHead(res.statusCode);
+      } else {
+        decided = true;
+      }
     }
     if (!zStream) {
       return origEnd.call(res, data, enc, callback);
