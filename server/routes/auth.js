@@ -204,9 +204,91 @@ function getModeInfo(mode, source, step) {
       subtitle: step === 'verify' ? '请查收邮箱中的验证码并重置密码' : '输入邮箱获取验证码重置密码'
     },
     'change-password': { title: '修改密码', subtitle: '更新您的密码' },
+    'change-username': { title: '修改用户名', subtitle: '设置一个新的用户名' },
     'force-change-password': { title: '需要修改密码', subtitle: '请设置一个新密码后继续使用' }
   };
   return info[mode] || info['login'];
+}
+
+function issueSessionCaptcha(req) {
+  const captcha = generateCaptcha();
+  if (req.session) {
+    req.session.captchaText = captcha.text;
+    req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
+  }
+  return captcha.data;
+}
+
+function getAgreements(db, includeOauth = false) {
+  const keys = includeOauth
+    ? ['user_agreement', 'privacy_policy', 'oauth_privacy_policy']
+    : ['user_agreement', 'privacy_policy'];
+  const ph = keys.map(() => '?').join(',');
+  const map = {};
+  queryAll(db, `SELECT setting_key, setting_value FROM settings WHERE setting_key IN (${ph})`, keys)
+    .forEach(r => { map[r.setting_key] = r.setting_value || ''; });
+  return {
+    userAgreement: map.user_agreement || '',
+    privacyPolicy: map.privacy_policy || '',
+    oauthPrivacyPolicy: map.oauth_privacy_policy || ''
+  };
+}
+
+function logAuthActivity(db, req, payload) {
+  try {
+    logActivity(db, Object.assign({ ip: req.ip }, payload));
+  } catch (logErr) {
+    console.error('[auth] logActivity 错误:', logErr.message);
+  }
+}
+
+function renderAuthPage(req, res, mode, source, extra = {}) {
+  const db = req.db;
+  const meta = getSiteMeta(db, source);
+  const step = extra.step !== undefined ? extra.step : null;
+  const modeInfo = getModeInfo(mode, source, step);
+  return res.render('auth/auth-page', Object.assign({
+    layout: false,
+    source,
+    mode,
+    modeTitle: modeInfo.title,
+    modeSubtitle: modeInfo.subtitle,
+    siteName: meta.siteName,
+    siteDescription: meta.siteDescription,
+    icpNumber: meta.icpNumber,
+    beian: meta.beian,
+    error: null,
+    success: null,
+    user: req.session ? (req.session.user || null) : null,
+    username: '',
+    step,
+    email: '',
+    userAgreement: '',
+    privacyPolicy: '',
+    formGuardToken: createFormGuardToken(),
+    csrfToken: (req.session && req.session.doubleSubmitToken) || ''
+  }, extra));
+}
+
+function applyPasswordUpdate(db, userId, newPassword, extraSetSql) {
+  const hashed = bcrypt.hashSync(newPassword, 10);
+  const suffix = extraSetSql ? ', ' + extraSetSql : '';
+  db.run(`UPDATE users SET password = ?${suffix}, token_version = token_version + 1 WHERE id = ?`, [hashed, userId]);
+  saveDatabase();
+}
+
+function renderDeleteAccountPage(req, res, baseState, extra = {}) {
+  return res.render('frontend/delete-account', Object.assign({
+    user: baseState.user,
+    settings: res.locals.settings || {},
+    error: null,
+    success: null,
+    step: 'confirm',
+    csrfToken: (req.session && req.session.doubleSubmitToken) || '',
+    agreementContent: baseState.agreementContent || '',
+    smtpConfigured: Boolean(baseState.smtpConfigured),
+    userHasEmail: Boolean(baseState.userHasEmail)
+  }, extra));
 }
 
 // 校验登录后跳转地址：仅允许站内相对路径，非法回退默认页
@@ -236,24 +318,9 @@ function bindOAuthToUser(db, userId, oauthData) {
 // 兼容路由重定向 - 无 source 参数时默认使用 frontend
 // ============================================================
 
-// 旧 /auth/login 重定向到 /auth/frontend/login
-router.get('/login', (req, res) => {
-  return res.redirect('/auth/frontend/login');
-});
-
-// 旧 /auth/register 重定向到 /auth/frontend/register
-router.get('/register', (req, res) => {
-  return res.redirect('/auth/frontend/register');
-});
-
-// 兼容 /auth/change-password -> /auth/frontend/change-password
-router.get('/change-password', (req, res) => {
-  return res.redirect('/auth/frontend/change-password');
-});
-
-// 兼容 /auth/change-username -> /auth/frontend/change-username
-router.get('/change-username', (req, res) => {
-  return res.redirect('/auth/frontend/change-username');
+// 兼容 /auth/{login,register,change-password,change-username} -> /auth/frontend/*
+['/login', '/register', '/change-password', '/change-username'].forEach((p) => {
+  router.get(p, (req, res) => res.redirect('/auth/frontend' + p));
 });
 
 // ============================================================
@@ -263,158 +330,67 @@ router.get('/change-username', (req, res) => {
 // 登录页面
 router.get('/:source/login', (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
   const db = req.db;
-  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
-  const modeInfo = getModeInfo('login', source);
-
-  // 获取启用的第三方登录配置
   const { getEnabledProviders, initDefaultProviders } = require('./oauth');
   try { initDefaultProviders(db); } catch (e) { /* 初始化失败不影响登录 */ }
   const oauthProviders = getEnabledProviders(db);
-
-  // 获取协议内容
-  const agreement = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'user_agreement'");
-  const privacy = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'privacy_policy'");
-  const oauthPrivacy = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'oauth_privacy_policy'");
-
-  // 登录失败达到阈值时显示图形验证码
+  const agreements = getAgreements(db, true);
   const captchaRequired = isCaptchaRequired(db, req.ip);
-  let captchaSvg = '';
-  if (captchaRequired) {
-    const captcha = generateCaptcha();
-    req.session.captchaText = captcha.text;
-    req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
-    captchaSvg = captcha.data;
-  }
+  const captchaSvg = captchaRequired ? issueSessionCaptcha(req) : '';
+  const maintenanceNotice = getMaintenanceStatus().enabled ? '系统维护中，辛苦等待' : null;
 
-  const returnTo = getSafeReturnTo(req.query.returnTo, source);
-  const maintenanceNotice = getMaintenanceStatus().enabled
-    ? '系统维护中，辛苦等待'
-    : null;
-
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'login',
-    modeTitle: modeInfo.title,
-    modeSubtitle: modeInfo.subtitle,
-    siteName,
-    siteDescription,
-    icpNumber,
+  return renderAuthPage(req, res, 'login', source, {
     error: req.query.error || maintenanceNotice,
     success: req.query.success || null,
-    user: req.session.user || null,
-    username: '',
-    step: null,
-    email: '',
-    userAgreement: agreement ? agreement.setting_value : '',
-    privacyPolicy: privacy ? privacy.setting_value : '',
-    oauthPrivacyPolicy: oauthPrivacy ? oauthPrivacy.setting_value : '',
+    userAgreement: agreements.userAgreement,
+    privacyPolicy: agreements.privacyPolicy,
+    oauthPrivacyPolicy: agreements.oauthPrivacyPolicy,
     oauthProviders,
     captchaRequired,
     captchaSvg,
-    beian,
-    formGuardToken: createFormGuardToken(),
-    returnTo,
-    csrfToken: req.session.doubleSubmitToken || ''
+    returnTo: getSafeReturnTo(req.query.returnTo, source)
   });
 });
 
 // 注册页面
 router.get('/:source/register', (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
   const db = req.db;
-  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
-  const modeInfo = getModeInfo('register', source);
-
-  // 获取协议内容
-  const agreement = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'user_agreement'");
-  const privacy = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'privacy_policy'");
-  const userAgreement = agreement ? agreement.setting_value : '';
-  const privacyPolicy = privacy ? privacy.setting_value : '';
-
-  // 检查是否有待完成的OAuth注册
+  const agreements = getAgreements(db, false);
   const oauthPending = req.session.oauthPending || null;
+  const smtpConfigured = isSmtpConfigured(db);
 
-  // 第三方登录未绑定账号：默认进入「直接登录 / 注册」选择页（用户选择注册后再进入注册表单）
-  const choice = req.query.choice || '';
-  if (oauthPending && choice !== 'register') {
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'register',
+  if (oauthPending && (req.query.choice || '') !== 'register') {
+    return renderAuthPage(req, res, 'register', source, {
       modeTitle: '选择登录方式',
       modeSubtitle: '第三方账号尚未绑定本站账号',
-      siteName,
-      siteDescription,
-      icpNumber,
-      error: null,
-      success: null,
-      user: req.session.user || null,
-      username: '',
       step: 'oauth-choice',
-      email: '',
-      userAgreement,
-      privacyPolicy,
-      smtpConfigured: isSmtpConfigured(db),
+      userAgreement: agreements.userAgreement,
+      privacyPolicy: agreements.privacyPolicy,
+      smtpConfigured,
       captchaSvg: '',
-      beian,
-      formGuardToken: createFormGuardToken(),
-      oauthPending,
-      csrfToken: req.session.doubleSubmitToken || ''
+      oauthPending
     });
   }
 
-  // 判断是否是验证码步骤（从注册信息提交后跳转）
-  const step = req.query.step || null;
-  const tempUsername = req.session.tempRegister ? req.session.tempRegister.username : (oauthPending ? (oauthPending.userInfo.nickname || '') : '');
-  const tempEmail = req.session.tempRegister ? req.session.tempRegister.email : (oauthPending ? (oauthPending.userInfo.email || '') : '');
-  const smtpConfigured = isSmtpConfigured(db);
+  const showStep = (req.query.step === 'verify' && req.session.tempRegister) ? 'verify' : 'info';
+  const tempUsername = req.session.tempRegister
+    ? req.session.tempRegister.username
+    : (oauthPending ? (oauthPending.userInfo.nickname || '') : '');
+  const tempEmail = req.session.tempRegister
+    ? req.session.tempRegister.email
+    : (oauthPending ? (oauthPending.userInfo.email || '') : '');
 
-  // 如果是从基本信息页面进入且有暂存数据，显示验证码步骤
-  let showStep = null;
-  if (step === 'verify' && req.session.tempRegister) {
-    showStep = 'verify';
-  } else if (step === 'verify' && !req.session.tempRegister) {
-    // 没有暂存数据，回到信息填写
-    showStep = 'info';
-  } else {
-    showStep = 'info';
-  }
-
-  // 生成图形验证码（仅信息填写步骤时生成）
-  let captchaSvg = '';
-  if (showStep === 'info') {
-    const captcha = generateCaptcha();
-    req.session.captchaText = captcha.text;
-    req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
-    captchaSvg = captcha.data;
-  }
-
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'register',
-    modeTitle: modeInfo.title,
-    modeSubtitle: modeInfo.subtitle,
-    siteName,
-    siteDescription,
-    icpNumber,
-    error: null,
-    success: null,
-    user: req.session.user || null,
+  return renderAuthPage(req, res, 'register', source, {
     username: tempUsername,
     step: showStep,
     email: tempEmail,
-    userAgreement,
-    privacyPolicy,
+    userAgreement: agreements.userAgreement,
+    privacyPolicy: agreements.privacyPolicy,
     smtpConfigured,
-    captchaSvg,
-    beian,
-    formGuardToken: createFormGuardToken(),
+    captchaSvg: showStep === 'info' ? issueSessionCaptcha(req) : '',
     oauthPending
   });
 });
@@ -422,127 +398,34 @@ router.get('/:source/register', (req, res) => {
 // 忘记密码页面
 router.get('/:source/forgot-password', (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  const db = req.db;
-  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
-  const modeInfo = getModeInfo('forgot-password', source, 'email');
-
-  // 生成图形验证码
-  const captcha = generateCaptcha();
-  req.session.captchaText = captcha.text;
-  req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
-
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'forgot-password',
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  return renderAuthPage(req, res, 'forgot-password', source, {
     step: 'email',
-    modeTitle: modeInfo.title,
-    modeSubtitle: modeInfo.subtitle,
-    siteName,
-    siteDescription,
-    icpNumber,
-    error: null,
-    success: null,
-    user: req.session.user || null,
-    username: '',
-    email: '',
-    userAgreement: '',
-    privacyPolicy: '',
-    beian,
-    formGuardToken: createFormGuardToken(),
-    captchaSvg: captcha.data
+    captchaSvg: issueSessionCaptcha(req)
   });
 });
 
 // 修改密码页面
 router.get('/:source/change-password', (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
-  const modeInfo = getModeInfo('change-password', source);
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'change-password',
-    modeTitle: modeInfo.title,
-    modeSubtitle: modeInfo.subtitle,
-    siteName,
-    siteDescription,
-    icpNumber,
-    error: null,
-    success: null,
-    user: req.session.user || null,
-    username: '',
-    step: null,
-    email: '',
-    userAgreement: '',
-    privacyPolicy: ''
-  });
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  return renderAuthPage(req, res, 'change-password', source);
 });
 
 // 修改用户名页面
 router.get('/:source/change-username', (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  if (!req.session.user) {
-    return res.redirect('/auth/' + source + '/login');
-  }
-  const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'change-username',
-    modeTitle: '修改用户名',
-    modeSubtitle: '设置一个新的用户名',
-    siteName,
-    siteDescription,
-    icpNumber,
-    error: null,
-    success: null,
-    user: req.session.user,
-    username: '',
-    step: null,
-    email: '',
-    userAgreement: '',
-    privacyPolicy: ''
-  });
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  if (!req.session.user) return res.redirect('/auth/' + source + '/login');
+  return renderAuthPage(req, res, 'change-username', source);
 });
 
 // 强制修改密码页面
 router.get('/:source/force-change-password', (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  if (!req.session.user) {
-    return res.redirect('/auth/' + source + '/login');
-  }
-  const db = req.db;
-  const { siteName, siteDescription, icpNumber } = getSiteMeta(db, source);
-  const modeInfo = getModeInfo('force-change-password', source);
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'force-change-password',
-    modeTitle: modeInfo.title,
-    modeSubtitle: modeInfo.subtitle,
-    siteName,
-    siteDescription,
-    icpNumber,
-    error: null,
-    success: null,
-    user: req.session.user,
-    username: '',
-    step: null,
-    email: '',
-    userAgreement: '',
-    privacyPolicy: ''
-  });
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  if (!req.session.user) return res.redirect('/auth/' + source + '/login');
+  return renderAuthPage(req, res, 'force-change-password', source);
 });
 
 // ============================================================
@@ -552,73 +435,21 @@ router.get('/:source/force-change-password', (req, res) => {
 // 处理登录
 router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
   const { username, password, agree_terms, agree_privacy, remember, returnTo } = req.body;
   const db = req.db;
-  const { siteName, siteDescription, icpNumber, beian } = getSiteMeta(db, source);
-
-  // AJAX 请求（带 X-Requested-With 或 Accept: application/json）返回 JSON，否则渲染 HTML
   const isAjax = req.xhr || (req.headers.accept && req.headers.accept.includes('application/json'));
   const safeReturnTo = getSafeReturnTo(returnTo, source);
   const captchaRequired = isCaptchaRequired(db, req.ip);
 
-  // 获取启用的第三方登录配置
   const { getEnabledProviders, initDefaultProviders } = require('./oauth');
   try { initDefaultProviders(db); } catch (e) { /* 初始化失败不影响登录 */ }
   const oauthProviders = getEnabledProviders(db);
-
-  // 获取协议内容
-  const agreement = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'user_agreement'");
-  const privacy = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'privacy_policy'");
-  const oauthPrivacy = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'oauth_privacy_policy'");
-  const userAgreement = agreement ? agreement.setting_value : '';
-  const privacyPolicy = privacy ? privacy.setting_value : '';
+  const agreements = getAgreements(db, true);
 
   function renderLogin(errorMsg, opts) {
     const options = opts || {};
-    const modeInfo = getModeInfo('login', source);
-
-    // 需要验证码时保证页面带有一个新的验证码（旧的已消费/过期）
-    let captchaSvgOut = options.captchaSvg || '';
-    if (captchaRequired && !captchaSvgOut) {
-      const freshCaptcha = generateCaptcha();
-      req.session.captchaText = freshCaptcha.text;
-      req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
-      captchaSvgOut = freshCaptcha.data;
-    }
-
-    const payload = {
-      layout: false,
-      source,
-      mode: 'login',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      siteDescription,
-      icpNumber,
-      error: errorMsg,
-      success: null,
-      user: null,
-      username: username || '',
-      step: null,
-      email: '',
-      userAgreement,
-      privacyPolicy,
-      oauthProviders,
-      oauthPrivacyPolicy: oauthPrivacy ? oauthPrivacy.setting_value : '',
-      captchaRequired,
-      captchaSvg: captchaSvgOut,
-      beian,
-      formGuardToken: createFormGuardToken(),
-      returnTo: safeReturnTo,
-      totpRequired: options.totpRequired || false,
-      csrfToken: req.session.doubleSubmitToken || ''
-    };
-
     if (isAjax) {
-      // 业务校验失败返回 200 + ok:false（前端按 ok 分支处理），避免控制台 4xx 噪音；限流等中间件仍返回 429
       return res.json({
         ok: false,
         error: errorMsg,
@@ -627,23 +458,29 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
         totpRequired: options.totpRequired || false
       });
     }
-    return res.render('auth/auth-page', payload);
+    const captchaSvgOut = options.captchaSvg || (captchaRequired ? issueSessionCaptcha(req) : '');
+    return renderAuthPage(req, res, 'login', source, {
+      error: errorMsg,
+      user: null,
+      username: username || '',
+      userAgreement: agreements.userAgreement,
+      privacyPolicy: agreements.privacyPolicy,
+      oauthProviders,
+      oauthPrivacyPolicy: agreements.oauthPrivacyPolicy,
+      captchaRequired,
+      captchaSvg: captchaSvgOut,
+      returnTo: safeReturnTo,
+      totpRequired: options.totpRequired || false
+    });
   }
 
-  // 蜜罐与表单提交耗时校验
   const guardCheck = verifyFormGuard(req, db);
-  if (!guardCheck.ok) {
-    return renderLogin(guardCheck.reason);
+  if (!guardCheck.ok) return renderLogin(guardCheck.reason);
+
+  if (captchaRequired && !verifyAuthCaptcha(req)) {
+    return renderLogin('验证码错误或已过期，请重试');
   }
 
-  // 需要验证码时先校验（置于凭据校验之前，防止绕过）
-  if (captchaRequired) {
-    if (!verifyAuthCaptcha(req)) {
-      return renderLogin('验证码错误或已过期，请重试');
-    }
-  }
-
-  // 登录需要同意用户协议和隐私政策
   if (agree_terms !== '1' || agree_privacy !== '1') {
     const fieldErrors = {};
     if (agree_terms !== '1') fieldErrors.agree_terms = '请阅读并同意《用户协议》';
@@ -658,59 +495,19 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
     return renderLogin('请输入用户名和密码', { fieldErrors });
   }
 
+  const sourceTitle = source === 'image-share' ? '图片分享' : '主站';
   const user = queryOne(db, 'SELECT * FROM users WHERE username = ?', [username]);
   if (!user) {
-    // 记录登录失败日志 - 用户不存在
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: username || '未知',
-        action: 'login_fail',
-        target_type: 'auth',
-        target_title: source === 'image-share' ? '图片分享' : '主站',
-        detail: `用户 ${username} 登录失败 - 用户不存在`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: 0, username: username || '未知', action: 'login_fail', target_type: 'auth', target_title: sourceTitle, detail: `用户 ${username} 登录失败 - 用户不存在` });
     return renderLogin('用户名或密码错误');
   }
 
-  // 检查账号状态：disabled（含已注销）、pending
-  if (user.status === 'disabled' || user.status === 0) {
-    // 检查是否有 deactivated_at 字段，判断是否因注销而被禁用
-    const deactivated = user.deactivated_at && user.deactivated_at !== null;
-
-    // 记录登录失败日志
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'login_fail',
-        target_type: 'auth',
-        target_title: source === 'image-share' ? '图片分享' : '主站',
-        detail: `用户 ${user.username} 登录失败 - ${deactivated ? '账号已注销' : '账号已被禁用'}`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-    return renderLogin('用户名或密码错误');
-  }
-  if (user.status === 'pending') {
-    // 记录登录失败日志 - 账户未激活
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'login_fail',
-        target_type: 'auth',
-        target_title: source === 'image-share' ? '图片分享' : '主站',
-        detail: `用户 ${user.username} 登录失败 - 账户未激活`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+  if (user.status === 'disabled' || user.status === 0 || user.status === 'pending') {
+    const reason = user.status === 'pending' ? '账户未激活' : (user.deactivated_at ? '账号已注销' : '账号已被禁用');
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'login_fail', target_type: 'auth', target_title: sourceTitle, detail: `用户 ${user.username} 登录失败 - ${reason}` });
     return renderLogin('用户名或密码错误');
   }
 
-  // 兼容 SHA-256 和 bcrypt（SHA-256 密码登录后自动升级为 bcrypt）
   let loginOk = false;
   let needsShaUpgrade = false;
   if (bcrypt.compareSync(password, user.password)) {
@@ -721,46 +518,22 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
   }
 
   if (!loginOk) {
-    // 记录登录失败日志 - 密码错误
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'login_fail',
-        target_type: 'auth',
-        target_title: source === 'image-share' ? '图片分享' : '主站',
-        detail: `用户 ${user.username} 登录失败 - 密码错误`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'login_fail', target_type: 'auth', target_title: sourceTitle, detail: `用户 ${user.username} 登录失败 - 密码错误` });
     return renderLogin('用户名或密码错误');
   }
 
-  // 维护模式：普通账号凭据正确也拒绝登录并给出维护提示（超级管理员仍可进入后台处理维护事务）
   const maintenance = getMaintenanceStatus();
   if (maintenance.enabled && user.role !== 'super_admin') {
     delete req.session.totpChallenge;
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'login_fail',
-        target_type: 'auth',
-        target_title: source === 'image-share' ? '图片分享' : '主站',
-        detail: `用户 ${user.username} 登录被拒绝 - 系统维护中，登录服务暂停`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'login_fail', target_type: 'auth', target_title: sourceTitle, detail: `用户 ${user.username} 登录被拒绝 - 系统维护中，登录服务暂停` });
     return renderLogin('系统维护中，辛苦等待');
   }
 
-  // 双因素认证（TOTP）：开启两步验证后必须通过
   if (user.totp_enabled === 1) {
     const totpCode = req.body.totp_code;
     const challenge = req.session.totpChallenge;
     const challengeValid = challenge && challenge.userId === user.id && challenge.expires > Date.now();
     if (!challengeValid) {
-      // 密码已验证，建立短时会话挑战，要求输入 TOTP
       req.session.totpChallenge = { userId: user.id, expires: Date.now() + 5 * 60 * 1000 };
       return renderLogin('请输入两步验证码', { totpRequired: true });
     }
@@ -770,40 +543,17 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
     delete req.session.totpChallenge;
   }
 
-  // SHA-256 密码自动升级为 bcrypt，并要求用户设置新密码（弱哈希不再作为长期凭据）
   if (needsShaUpgrade) {
     try {
-      const newHash = bcrypt.hashSync(password, 10);
-      db.run('UPDATE users SET password = ?, must_change_password = 1, token_version = token_version + 1 WHERE id = ?', [newHash, user.id]);
-      saveDatabase();
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'password_sha',
-        target_type: 'password',
-        target_title: '密码升级',
-        detail: `用户 ${user.username} 的 SHA-256 密码已自动升级为 bcrypt（已要求重设密码）`,
-        ip: req.ip
-      });
+      applyPasswordUpdate(db, user.id, password, 'must_change_password = 1');
+      logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'password_sha', target_type: 'password', target_title: '密码升级', detail: `用户 ${user.username} 的 SHA-256 密码已自动升级为 bcrypt（已要求重设密码）` });
     } catch (upgradeErr) {
       console.error('[auth] SHA-256密码升级失败:', upgradeErr.message);
     }
   }
 
-  // 记录登录成功日志
-  try {
-    logActivity(db, {
-      user_id: user.id,
-      username: user.username,
-      action: 'login',
-      target_type: 'auth',
-      target_title: source === 'image-share' ? '图片分享' : '主站',
-      detail: `用户 ${user.username} 登录成功`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+  logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'login', target_type: 'auth', target_title: sourceTitle, detail: `用户 ${user.username} 登录成功` });
 
-  // 重建 session 防会话固定（与 OAuth 登录路径保持一致）
   req.session.regenerate((regErr) => {
     if (regErr) {
       console.error('[auth] session.regenerate 失败:', regErr.message);
@@ -819,16 +569,11 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
       role: user.role,
       avatar: user.avatar || '/assets/images/default-avatar.png'
     };
-
-    // 未绑定邮箱：本次登录后的首个页面导航提示绑定（由 app.js 消费一次）
     req.session.promptBindEmail = !user.email;
-
-    // 记住登录：勾选后会话保持 30 天（不勾保持默认 24 小时）
     if (remember === '1' || remember === 'on') {
       req.session.cookie.maxAge = 30 * 24 * 60 * 60 * 1000;
     }
 
-    // 如果用户被标记为需要修改密码，重定向到修改密码页面
     if (user.must_change_password === 1) {
       db.run('UPDATE users SET must_change_password = 0 WHERE id = ?', [user.id]);
       saveDatabase();
@@ -836,349 +581,118 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
       return isAjax ? res.json({ ok: true, redirect: forceUrl }) : res.redirect(forceUrl);
     }
 
-    if (isAjax) {
-      return res.json({ ok: true, redirect: safeReturnTo });
-    }
-
-    // 登录后跳转来源页（getSafeReturnTo 已保证仅站内路径，无 returnTo 时回退默认页）
-    return res.redirect(safeReturnTo);
+    return isAjax ? res.json({ ok: true, redirect: safeReturnTo }) : res.redirect(safeReturnTo);
   });
 });
 
 // 处理注册
 router.post('/:source/register', registerLimiter, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
   const { username, password, email, confirm_password, agree_terms, agree_privacy, nickname, code } = req.body;
   const db = req.db;
-  const siteName = getSiteName(db, source);
   const oauthPending = req.session.oauthPending || null;
+  const agreements = source === 'frontend' ? getAgreements(db, false) : { userAgreement: '', privacyPolicy: '' };
 
-  let userAgreement = '';
-  let privacyPolicy = '';
-  if (source === 'frontend') {
-    const agreement = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'user_agreement'");
-    const privacy = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'privacy_policy'");
-    userAgreement = agreement ? agreement.setting_value : '';
-    privacyPolicy = privacy ? privacy.setting_value : '';
+  function createActiveUser(uName, rawPwd, uEmail, uNick) {
+    const hashed = rawPwd ? bcrypt.hashSync(rawPwd, 10) : bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+    db.run("INSERT INTO users (uid, username, password, email, nickname, role, status, avatar) VALUES (?, ?, ?, ?, ?, 'user', 'active', '/assets/images/default-avatar.png')",
+      [generateUid(db), uName, hashed, uEmail, uNick || uName]);
+    saveDatabase();
+    const newUser = queryOne(db, 'SELECT id FROM users WHERE username = ?', [uName]);
+    if (newUser) {
+      grantDefaultPermissions(db, newUser.id, newUser.id);
+      if (oauthPending) bindOAuthToUser(db, newUser.id, oauthPending);
+      saveDatabase();
+    }
   }
 
-  // 检查是否是验证码验证提交（有code字段表示是第二步）
+  // 第二步：邮箱验证码核验
   if (code) {
-    // 验证码验证步骤
-    const modeInfo = getModeInfo('register', source);
-
-    if (!req.session.tempRegister) {
-      return res.redirect('/auth/' + source + '/register');
-    }
-
+    if (!req.session.tempRegister) return res.redirect('/auth/' + source + '/register');
     const tempData = req.session.tempRegister;
 
     if (code !== tempData.verifyCode) {
-      // 记录注册验证码错误日志
-      try {
-        logActivity(db, {
-          user_id: 0,
-          username: tempData.username || '匿名',
-          action: 'register_verify',
-          target_type: 'auth',
-          target_title: '邮箱验证',
-          detail: `用户 ${tempData.username} 注册邮箱验证失败 - 验证码错误 (邮箱: ${tempData.email})`,
-          ip: req.ip
-        });
-      } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-      return res.render('auth/auth-page', { layout: false,
-        source,
-        mode: 'register',
-        modeTitle: modeInfo.title,
-        modeSubtitle: modeInfo.subtitle,
-        siteName,
-        error: '验证码错误',
-        success: null,
-        user: null,
-        username: tempData.username,
-        step: 'verify',
-        email: tempData.email,
-        userAgreement,
-        privacyPolicy,
-        smtpConfigured: true,
-        oauthPending
+      logAuthActivity(db, req, { user_id: 0, username: tempData.username || '匿名', action: 'register_verify', target_type: 'auth', target_title: '邮箱验证', detail: `用户 ${tempData.username} 注册邮箱验证失败 - 验证码错误 (邮箱: ${tempData.email})` });
+      return renderAuthPage(req, res, 'register', source, {
+        error: '验证码错误', user: null, username: tempData.username, step: 'verify', email: tempData.email,
+        userAgreement: agreements.userAgreement, privacyPolicy: agreements.privacyPolicy, smtpConfigured: true, oauthPending
       });
     }
 
-    const now = new Date();
-    const expires = new Date(tempData.codeExpires);
-    if (now > expires) {
-      // 记录验证码过期日志
-      try {
-        logActivity(db, {
-          user_id: 0,
-          username: tempData.username || '匿名',
-          action: 'register_verify',
-          target_type: 'auth',
-          target_title: '邮箱验证',
-          detail: `用户 ${tempData.username} 注册邮箱验证失败 - 验证码已过期 (邮箱: ${tempData.email})`,
-          ip: req.ip
-        });
-      } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-      // 验证码过期，回到信息填写页
+    if (new Date() > new Date(tempData.codeExpires)) {
+      logAuthActivity(db, req, { user_id: 0, username: tempData.username || '匿名', action: 'register_verify', target_type: 'auth', target_title: '邮箱验证', detail: `用户 ${tempData.username} 注册邮箱验证失败 - 验证码已过期 (邮箱: ${tempData.email})` });
       delete req.session.tempRegister;
-      const modeInfoRegister = getModeInfo('register', source);
-      return res.render('auth/auth-page', { layout: false,
-        source,
-        mode: 'register',
-        modeTitle: modeInfoRegister.title,
-        modeSubtitle: modeInfoRegister.subtitle,
-        siteName,
-        error: '验证码已过期，请重新填写信息注册',
-        success: null,
-        user: null,
-        username: '',
-        step: 'info',
-        email: '',
-        userAgreement,
-        privacyPolicy,
-        smtpConfigured: isSmtpConfigured(db)
+      return renderAuthPage(req, res, 'register', source, {
+        error: '验证码已过期，请重新填写信息注册', user: null, step: 'info',
+        userAgreement: agreements.userAgreement, privacyPolicy: agreements.privacyPolicy, smtpConfigured: isSmtpConfigured(db)
       });
     }
 
-    // 验证通过，创建用户（状态为 active 自动激活）
-    const hashedPassword = tempData.password ? bcrypt.hashSync(tempData.password, 10) : bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
-    const uid1 = generateUid(db);
-    db.run("INSERT INTO users (uid, username, password, email, nickname, role, status, avatar) VALUES (?, ?, ?, ?, ?, 'user', 'active', '/assets/images/default-avatar.png')",
-      [uid1, tempData.username, hashedPassword, tempData.email, tempData.nickname || tempData.username]);
-    saveDatabase();
-
-    // 为新用户授予默认权限
-    const newUser = queryOne(db, 'SELECT id FROM users WHERE username = ?', [tempData.username]);
-    if (newUser) {
-      grantDefaultPermissions(db, newUser.id, newUser.id);
-      // 绑定OAuth
-      if (oauthPending) {
-        bindOAuthToUser(db, newUser.id, oauthPending);
-      }
-      saveDatabase();
-    }
-
-    // 记录注册成功日志（SMTP验证通过）
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: tempData.username,
-        action: 'register_success',
-        target_type: 'auth',
-        target_title: '用户注册',
-        detail: `用户 ${tempData.username} 注册成功 (邮箱: ${tempData.email}) - SMTP验证激活`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-    // 清除暂存数据
+    createActiveUser(tempData.username, tempData.password, tempData.email, tempData.nickname);
+    logAuthActivity(db, req, { user_id: 0, username: tempData.username, action: 'register_success', target_type: 'auth', target_title: '用户注册', detail: `用户 ${tempData.username} 注册成功 (邮箱: ${tempData.email}) - SMTP验证激活` });
     delete req.session.tempRegister;
     delete req.session.oauthPending;
 
-    const modeInfoLogin = getModeInfo('login', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'login',
-      modeTitle: modeInfoLogin.title,
-      modeSubtitle: modeInfoLogin.subtitle,
-      siteName,
-      error: null,
-      success: '注册成功，请登录',
-      user: null,
-      username: tempData.username,
-      step: null,
-      email: '',
-      userAgreement: '',
-      privacyPolicy: ''
-    });
+    return renderAuthPage(req, res, 'login', source, { success: '注册成功，请登录', user: null, username: tempData.username });
   }
 
-  // 以下是第一步：信息填写步骤
+  // 第一步：信息填写校验
   function renderRegister(errorMsg, step) {
-    const modeInfo = getModeInfo('register', source);
-    // 每次渲染信息步骤时重新生成图形验证码
-    const captcha = generateCaptcha();
-    req.session.captchaText = captcha.text;
-    req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
-    res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'register',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      error: errorMsg,
-      success: null,
-      user: null,
-      username: username || '',
-      step: step || null,
-      email: email || '',
-      userAgreement,
-      privacyPolicy,
-      smtpConfigured: isSmtpConfigured(db),
-      captchaSvg: captcha.data,
-      oauthPending
+    return renderAuthPage(req, res, 'register', source, {
+      error: errorMsg, user: null, username: username || '', step: step || null, email: email || '',
+      userAgreement: agreements.userAgreement, privacyPolicy: agreements.privacyPolicy,
+      smtpConfigured: isSmtpConfigured(db), captchaSvg: issueSessionCaptcha(req), oauthPending
     });
   }
 
-  // 需要同意用户协议和隐私政策
-  if (agree_terms !== '1' || agree_privacy !== '1') {
-    return renderRegister('请阅读并同意用户协议和隐私政策', 'info');
-  }
-
-  if (!username || !email || (!oauthPending && !password)) {
-    return renderRegister('请填写所有必填项', 'info');
-  }
-
-  if (password !== confirm_password) {
-    return renderRegister('两次输入的密码不一致', 'info');
-  }
-
+  if (agree_terms !== '1' || agree_privacy !== '1') return renderRegister('请阅读并同意用户协议和隐私政策', 'info');
+  if (!username || !email || (!oauthPending && !password)) return renderRegister('请填写所有必填项', 'info');
+  if (password !== confirm_password) return renderRegister('两次输入的密码不一致', 'info');
   if (!oauthPending) {
     const pwdCheck = validatePassword(password);
-    if (!pwdCheck.ok) {
-      return renderRegister(pwdCheck.reason, 'info');
-    }
+    if (!pwdCheck.ok) return renderRegister(pwdCheck.reason, 'info');
   }
+  if (username.length < 3 || username.length > 20) return renderRegister('用户名长度应在3-20个字符之间', 'info');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return renderRegister('邮箱格式不正确', 'info');
 
-  if (username.length < 3 || username.length > 20) {
-    return renderRegister('用户名长度应在3-20个字符之间', 'info');
-  }
-
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email)) {
-    return renderRegister('邮箱格式不正确', 'info');
-  }
-
-  // 邮箱域名白名单验证（OAuth来源的邮箱跳过检查）
   if (!oauthPending && !isEmailAllowed(email)) {
-    // 记录被拦截的邮箱域名到活动日志
-    try {
-      const emailDomain = email.match(/@([\w.-]+)$/);
-      logActivity(db, {
-        user_id: 0,
-        username: username || '匿名',
-        action: 'email_domain_blocked',
-        target_type: 'system',
-        target_title: emailDomain ? emailDomain[1] : email,
-        detail: `注册时使用被拦截的邮箱: ${email}`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    const emailDomain = email.match(/@([\w.-]+)$/);
+    logAuthActivity(db, req, { user_id: 0, username: username || '匿名', action: 'email_domain_blocked', target_type: 'system', target_title: emailDomain ? emailDomain[1] : email, detail: `注册时使用被拦截的邮箱: ${email}` });
     return renderRegister('不支持该邮箱域名，请使用常见邮箱（如QQ邮箱、163邮箱、谷歌邮箱等）', 'info');
   }
 
-  // 图形验证码与蜜罐验证
   const guardCheck = verifyFormGuard(req, db);
-  if (!guardCheck.ok) {
-    return renderRegister(guardCheck.reason, 'info');
-  }
+  if (!guardCheck.ok) return renderRegister(guardCheck.reason, 'info');
   if (!verifyAuthCaptcha(req)) {
-    // 记录图形验证码失败到活动日志
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: username || '匿名',
-        action: 'captcha_fail',
-        target_type: 'system',
-        target_title: '注册',
-        detail: `用户 ${username} 图形验证码验证失败 (邮箱: ${email})`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: 0, username: username || '匿名', action: 'captcha_fail', target_type: 'system', target_title: '注册', detail: `用户 ${username} 图形验证码验证失败 (邮箱: ${email})` });
     return renderRegister('图形验证码错误或已过期', 'info');
   }
 
-  // 检查用户名是否已存在（包括已注销/已禁用的用户）
   const existingUser = queryOne(db, 'SELECT id, status FROM users WHERE username = ?', [username]);
   if (existingUser) {
-    if (existingUser.status === 'disabled') {
-      return renderRegister('该用户名已被注册且账号已注销，不可重新使用', 'info');
-    }
-    return renderRegister('用户名已存在', 'info');
+    return renderRegister(existingUser.status === 'disabled' ? '该用户名已被注册且账号已注销，不可重新使用' : '用户名已存在', 'info');
   }
-
-  const existingEmail = queryOne(db, 'SELECT id FROM users WHERE email = ?', [email]);
-  if (existingEmail) {
-    return renderRegister('邮箱已被注册', 'info');
-  }
+  if (queryOne(db, 'SELECT id FROM users WHERE email = ?', [email])) return renderRegister('邮箱已被注册', 'info');
 
   if (source === 'image-share') {
-    // 图片分享注册直接激活
-    const hashedPassword = password ? bcrypt.hashSync(password, 10) : bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
-    const uid2 = generateUid(db);
-    db.run("INSERT INTO users (uid, username, password, email, nickname, role, status, avatar) VALUES (?, ?, ?, ?, ?, 'user', 'active', '/assets/images/default-avatar.png')",
-      [uid2, username, hashedPassword, email, nickname || username]);
-    saveDatabase();
-
-    // 为新用户授予默认权限
-    const newUser = queryOne(db, 'SELECT id FROM users WHERE username = ?', [username]);
-    if (newUser) {
-      grantDefaultPermissions(db, newUser.id, newUser.id);
-      // 绑定OAuth
-      if (oauthPending) {
-        bindOAuthToUser(db, newUser.id, oauthPending);
-      }
-      saveDatabase();
-    }
-
-    // 记录图片分享注册成功日志
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: username,
-        action: 'register_success',
-        target_type: 'auth',
-        target_title: '图片分享注册',
-        detail: `用户 ${username} 注册成功 (邮箱: ${email}) - 图片分享直接激活`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-    // 清除OAuth暂存
+    createActiveUser(username, password, email, nickname);
+    logAuthActivity(db, req, { user_id: 0, username, action: 'register_success', target_type: 'auth', target_title: '图片分享注册', detail: `用户 ${username} 注册成功 (邮箱: ${email}) - 图片分享直接激活` });
     delete req.session.oauthPending;
-
-    const modeInfo = getModeInfo('login', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'login',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      error: null,
-      success: '注册成功，请登录',
-      user: null,
-      username: username,
-      step: null,
-      email: '',
-      userAgreement: '',
-      privacyPolicy: ''
-    });
+    return renderAuthPage(req, res, 'login', source, { success: '注册成功，请登录', user: null, username });
   }
 
-  // 主站点：检查是否配置了SMTP
   const smtpConfigured = isSmtpConfigured(db);
-
   if (!smtpConfigured) {
-    // 未配置SMTP，回退到管理员审核模式
-    const hashedPassword = password ? bcrypt.hashSync(password, 10) : bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
-    const uid3 = generateUid(db);
+    const hashed = password ? bcrypt.hashSync(password, 10) : bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
     db.run('INSERT INTO users (uid, username, password, email, role, status, avatar) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [uid3, username, hashedPassword, email, 'user', 'pending', '/assets/images/default-avatar.png']);
-
-    // 绑定OAuth
+      [generateUid(db), username, hashed, email, 'user', 'pending', '/assets/images/default-avatar.png']);
     if (oauthPending) {
       const pendingUser = queryOne(db, 'SELECT id FROM users WHERE username = ?', [username]);
-      if (pendingUser) {
-        bindOAuthToUser(db, pendingUser.id, oauthPending);
-      }
+      if (pendingUser) bindOAuthToUser(db, pendingUser.id, oauthPending);
     }
     saveDatabase();
 
-    // 通知全部管理员：有新注册待审核（站内通知；未配置 SMTP 时邮件自动跳过）
     try {
       const { notifyAdmins } = require('../services/notify');
       notifyAdmins(db, {
@@ -1188,10 +702,8 @@ router.post('/:source/register', registerLimiter, (req, res) => {
         targetType: 'admin_users',
         targetId: 'pending',
         emailDetails: [
-          { label: '用户名', value: username },
-          { label: '邮箱', value: email },
-          { label: '注册来源', value: source },
-          { label: '状态', value: '待审核' }
+          { label: '用户名', value: username }, { label: '邮箱', value: email },
+          { label: '注册来源', value: source }, { label: '状态', value: '待审核' }
         ],
         emailActionPath: '/admin/users?status=pending',
         emailActionText: '前往审核'
@@ -1200,108 +712,27 @@ router.post('/:source/register', registerLimiter, (req, res) => {
       console.error('[auth] 注册待审通知失败:', notifyErr.message);
     }
 
-    // 清除OAuth暂存
     delete req.session.oauthPending;
-
-    // 记录注册成功日志（管理员审核模式）
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: username,
-        action: 'register_info',
-        target_type: 'auth',
-        target_title: '用户注册',
-        detail: `用户 ${username} 注册成功 (邮箱: ${email}) - 待管理员审核`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-    const modeInfo = getModeInfo('login', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'login',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      error: null,
-      success: '注册成功！请等待管理员审核后登录',
-      user: null,
-      username: username,
-      step: null,
-      email: '',
-      userAgreement: '',
-      privacyPolicy: ''
-    });
+    logAuthActivity(db, req, { user_id: 0, username, action: 'register_info', target_type: 'auth', target_title: '用户注册', detail: `用户 ${username} 注册成功 (邮箱: ${email}) - 待管理员审核` });
+    return renderAuthPage(req, res, 'login', source, { success: '注册成功！请等待管理员审核后登录', user: null, username });
   }
 
-  // 配置了SMTP，发送验证码
   const verifyCode = generateCode();
-  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-  // 暂存注册信息到session
   req.session.tempRegister = {
-    username: username,
-    email: email,
-    password: password,
+    username, email, password,
     nickname: nickname || username,
-    verifyCode: verifyCode,
-    codeExpires: expires
+    verifyCode,
+    codeExpires: new Date(Date.now() + 10 * 60 * 1000).toISOString()
   };
-
-  // 记录注册信息填写完成，发送验证码
-  try {
-    logActivity(db, {
-      user_id: 0,
-      username: username,
-      action: 'register_info',
-      target_type: 'auth',
-      target_title: '用户注册',
-      detail: `用户 ${username} 填写注册信息完成，发送验证码到 ${email}`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+  logAuthActivity(db, req, { user_id: 0, username, action: 'register_info', target_type: 'auth', target_title: '用户注册', detail: `用户 ${username} 填写注册信息完成，发送验证码到 ${email}` });
 
   sendRegisterVerifyCode(db, email, verifyCode, username, (err) => {
-    if (err) {
-      if (!logger.isProd) logger.debug(`[dev] 注册验证码已生成 for ${username}`);
-      // 即使邮件发送失败，在开发模式下也跳转到验证步骤
-      const modeInfo = getModeInfo('register', source);
-      return res.render('auth/auth-page', { layout: false,
-        source,
-        mode: 'register',
-        modeTitle: modeInfo.title,
-        modeSubtitle: '验证码已发送（开发模式）',
-        siteName,
-        error: null,
-        success: '邮件发送失败，但在开发模式下验证码已输出到控制台',
-        user: null,
-        username: username,
-        step: 'verify',
-        email: email,
-        userAgreement,
-        privacyPolicy,
-        smtpConfigured: true,
-        oauthPending
-      });
-    }
-    // 跳转到验证码步骤
-    const modeInfo = getModeInfo('register', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'register',
-      modeTitle: modeInfo.title,
-      modeSubtitle: '请查收邮箱中的验证码',
-      siteName,
-      error: null,
-      success: '验证码已发送到您的邮箱，请查收',
-      user: null,
-      username: username,
-      step: 'verify',
-      email: email,
-      userAgreement,
-      privacyPolicy,
-      smtpConfigured: true,
-      oauthPending
+    if (err && !logger.isProd) logger.debug(`[dev] 注册验证码已生成 for ${username}`);
+    return renderAuthPage(req, res, 'register', source, {
+      modeSubtitle: err ? '验证码已发送（开发模式）' : '请查收邮箱中的验证码',
+      success: err ? '邮件发送失败，但在开发模式下验证码已输出到控制台' : '验证码已发送到您的邮箱，请查收',
+      user: null, username, step: 'verify', email,
+      userAgreement: agreements.userAgreement, privacyPolicy: agreements.privacyPolicy, smtpConfigured: true, oauthPending
     });
   });
 });
@@ -1309,58 +740,23 @@ router.post('/:source/register', registerLimiter, (req, res) => {
 // 注册 - 重新发送验证码
 router.post('/:source/register/resend-code', sendCodeLimiter, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  if (!req.session.tempRegister) return res.redirect('/auth/' + source + '/register');
   const db = req.db;
-  const siteName = getSiteName(db, source);
-
-  if (!req.session.tempRegister) {
-    return res.redirect('/auth/' + source + '/register');
-  }
-
   const tempData = req.session.tempRegister;
   const code = generateCode();
-  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-  // 更新验证码
   req.session.tempRegister.verifyCode = code;
-  req.session.tempRegister.codeExpires = expires;
+  req.session.tempRegister.codeExpires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-  // 记录重新发送验证码日志
-  try {
-    logActivity(db, {
-      user_id: 0,
-      username: tempData.username || '匿名',
-      action: 'email_resend',
-      target_type: 'email',
-      target_title: '注册验证码',
-      detail: `用户 ${tempData.username} 重新发送注册验证码到 ${tempData.email}`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+  logAuthActivity(db, req, { user_id: 0, username: tempData.username || '匿名', action: 'email_resend', target_type: 'email', target_title: '注册验证码', detail: `用户 ${tempData.username} 重新发送注册验证码到 ${tempData.email}` });
 
   sendRegisterVerifyCode(db, tempData.email, code, tempData.username, (err) => {
-    if (err) {
-      if (!logger.isProd) logger.debug(`[dev] 重新生成验证码 for ${tempData.username}`);
-    }
-    const modeInfo = getModeInfo('register', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'register',
-      modeTitle: modeInfo.title,
+    if (err && !logger.isProd) logger.debug(`[dev] 重新生成验证码 for ${tempData.username}`);
+    return renderAuthPage(req, res, 'register', source, {
       modeSubtitle: '验证码已重新发送',
-      siteName,
-      error: null,
       success: '验证码已重新发送到您的邮箱，请查收',
-      user: null,
-      username: tempData.username,
-      step: 'verify',
-      email: tempData.email,
-      userAgreement: '',
-      privacyPolicy: '',
-      smtpConfigured: true,
-      oauthPending: req.session.oauthPending || null
+      user: null, username: tempData.username, step: 'verify', email: tempData.email,
+      smtpConfigured: true, oauthPending: req.session.oauthPending || null
     });
   });
 });
@@ -1368,492 +764,171 @@ router.post('/:source/register/resend-code', sendCodeLimiter, (req, res) => {
 // 忘记密码 - 发送验证码
 router.post('/:source/forgot-password/send-code', sendCodeLimiter, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
   const db = req.db;
   const { email } = req.body;
-  const siteName = getSiteName(db, source);
 
   function renderForgotPassword(step, errorMsg, successMsg) {
-    const modeInfo = getModeInfo('forgot-password', source, step);
-    // 如果返回邮箱步骤，重新生成图形验证码
-    let captchaSvg = '';
-    if (step === 'email') {
-      const newCaptcha = generateCaptcha();
-      req.session.captchaText = newCaptcha.text;
-      req.session.captchaExpires = Date.now() + 5 * 60 * 1000;
-      captchaSvg = newCaptcha.data;
-    }
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'forgot-password',
+    return renderAuthPage(req, res, 'forgot-password', source, {
       step,
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
       error: errorMsg,
       success: successMsg,
-      user: req.session.user || null,
-      username: '',
       email: email || '',
-      userAgreement: '',
-      privacyPolicy: '',
-      captchaSvg
+      captchaSvg: step === 'email' ? issueSessionCaptcha(req) : ''
     });
   }
 
-  if (!email) {
-    return renderForgotPassword('email', '请输入邮箱地址', null);
-  }
-
+  if (!email) return renderForgotPassword('email', '请输入邮箱地址', null);
   const guardCheck = verifyFormGuard(req, db);
-  if (!guardCheck.ok) {
-    return renderForgotPassword('email', guardCheck.reason, null);
-  }
+  if (!guardCheck.ok) return renderForgotPassword('email', guardCheck.reason, null);
 
-  // 图形验证码验证
   if (!verifyAuthCaptcha(req)) {
-    // 记录图形验证码失败日志
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: '匿名',
-        action: 'captcha_fail',
-        target_type: 'system',
-        target_title: '忘记密码',
-        detail: `忘记密码时图形验证码验证失败 (邮箱: ${email})`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: 0, username: '匿名', action: 'captcha_fail', target_type: 'system', target_title: '忘记密码', detail: `忘记密码时图形验证码验证失败 (邮箱: ${email})` });
     return renderForgotPassword('email', '图形验证码错误或已过期', null);
   }
 
   const user = queryOne(db, 'SELECT id, username FROM users WHERE email = ?', [email]);
   if (!user) {
-    // 记录日志但不向用户泄露邮箱是否注册（防枚举）
-    try {
-      logActivity(db, {
-        user_id: 0,
-        username: '匿名',
-        action: 'forgot_send_code',
-        target_type: 'password',
-        target_title: '忘记密码',
-        detail: `忘记密码发送验证码请求 - 邮箱 ${email} 未注册（已隐藏）`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: 0, username: '匿名', action: 'forgot_send_code', target_type: 'password', target_title: '忘记密码', detail: `忘记密码发送验证码请求 - 邮箱 ${email} 未注册（已隐藏）` });
     return renderForgotPassword('verify', null, '验证码已发送到您的邮箱，请查收');
   }
 
   const code = generateCode();
   const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-  db.run('UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?',
-    [code, expires, user.id]);
+  db.run('UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?', [code, expires, user.id]);
   saveDatabase();
-
-  // 记录忘记密码发送验证码日志
-  try {
-    logActivity(db, {
-      user_id: user.id,
-      username: user.username,
-      action: 'forgot_send_code',
-      target_type: 'password',
-      target_title: '忘记密码',
-      detail: `用户 ${user.username} 发送密码重置验证码到 ${email}`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+  logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'forgot_send_code', target_type: 'password', target_title: '忘记密码', detail: `用户 ${user.username} 发送密码重置验证码到 ${email}` });
 
   sendEmailCode(db, email, code, (err) => {
-    if (err) {
-      if (!logger.isProd) logger.debug(`[dev] 忘记密码验证码已生成 for ${user.username}`);
-      return renderForgotPassword('verify', null, '邮件发送失败，请联系管理员或稍后重试');
-    }
-    renderForgotPassword('verify', null, '验证码已发送到您的邮箱，请查收');
+    if (err && !logger.isProd) logger.debug(`[dev] 忘记密码验证码已生成 for ${user.username}`);
+    renderForgotPassword('verify', null, err ? '邮件发送失败，请联系管理员或稍后重试' : '验证码已发送到您的邮箱，请查收');
   });
 });
 
 // 忘记密码 - 验证并重置
 router.post('/:source/forgot-password/reset', resetPasswordLimiter, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
   const db = req.db;
   const { email, code, new_password, confirm_password } = req.body;
-  const siteName = getSiteName(db, source);
 
   function renderVerify(errorMsg, successMsg) {
-    const modeInfo = getModeInfo('forgot-password', source, 'verify');
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'forgot-password',
-      step: 'verify',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      error: errorMsg,
-      success: successMsg,
-      user: req.session.user || null,
-      username: '',
-      email: email || '',
-      userAgreement: '',
-      privacyPolicy: ''
+    return renderAuthPage(req, res, 'forgot-password', source, {
+      step: 'verify', error: errorMsg, success: successMsg, email: email || ''
     });
   }
 
-  if (!email || !code || !new_password || !confirm_password) {
-    return renderVerify('请填写所有字段', null);
-  }
-
-  if (new_password !== confirm_password) {
-    return renderVerify('两次输入的密码不一致', null);
-  }
-
-  // P0-3 口令策略统一：与注册入口一致的强口令校验（≥10位 + 至少3类字符 + 弱口令黑名单）
+  if (!email || !code || !new_password || !confirm_password) return renderVerify('请填写所有字段', null);
+  if (new_password !== confirm_password) return renderVerify('两次输入的密码不一致', null);
   const pwdCheck = validatePassword(new_password);
-  if (!pwdCheck.ok) {
-    return renderVerify(pwdCheck.reason, null);
-  }
+  if (!pwdCheck.ok) return renderVerify(pwdCheck.reason, null);
 
   const user = queryOne(db, 'SELECT * FROM users WHERE email = ?', [email]);
-  if (!user) {
-    // 不泄露邮箱是否注册：与验证码错误提示一致（防枚举）
-    return renderVerify('验证码错误', null);
-  }
+  if (!user) return renderVerify('验证码错误', null);
 
   if (user.reset_token !== code) {
-    // 记录验证码错误日志
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'forgot_reset',
-        target_type: 'password',
-        target_title: '忘记密码',
-        detail: `用户 ${user.username} 重置密码失败 - 验证码错误`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'forgot_reset', target_type: 'password', target_title: '忘记密码', detail: `用户 ${user.username} 重置密码失败 - 验证码错误` });
     return renderVerify('验证码错误', null);
   }
-
-  const now = new Date();
-  const expires = new Date(user.reset_token_expires);
-  if (now > expires) {
-    // 记录验证码过期日志
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'forgot_reset',
-        target_type: 'password',
-        target_title: '忘记密码',
-        detail: `用户 ${user.username} 重置密码失败 - 验证码已过期`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+  if (new Date() > new Date(user.reset_token_expires)) {
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'forgot_reset', target_type: 'password', target_title: '忘记密码', detail: `用户 ${user.username} 重置密码失败 - 验证码已过期` });
     return renderVerify('验证码已过期，请重新获取', null);
   }
 
-  const hashedPassword = bcrypt.hashSync(new_password, 10);
-  db.run('UPDATE users SET password = ?, reset_token = NULL, reset_token_expires = NULL, token_version = token_version + 1 WHERE id = ?',
-    [hashedPassword, user.id]);
-  saveDatabase();
+  applyPasswordUpdate(db, user.id, new_password, 'reset_token = NULL, reset_token_expires = NULL');
+  logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'forgot_reset', target_type: 'password', target_title: '忘记密码', detail: `用户 ${user.username} 通过邮箱验证重置密码成功` });
 
-  // 记录密码重置成功日志
-  try {
-    logActivity(db, {
-      user_id: user.id,
-      username: user.username,
-      action: 'forgot_reset',
-      target_type: 'password',
-      target_title: '忘记密码',
-      detail: `用户 ${user.username} 通过邮箱验证重置密码成功`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-  const modeInfo = getModeInfo('login', source);
-  res.render('auth/auth-page', { layout: false,
-    source,
-    mode: 'login',
-    modeTitle: modeInfo.title,
-    modeSubtitle: modeInfo.subtitle,
-    siteName,
-    error: null,
-    success: '密码重置成功！请使用新密码登录',
-    user: null,
-    username: '',
-    step: null,
-    email: '',
-    userAgreement: '',
-    privacyPolicy: ''
-  });
+  return renderAuthPage(req, res, 'login', source, { success: '密码重置成功！请使用新密码登录', user: null });
 });
 
 // 修改密码
 router.post('/:source/change-password', doubleSubmitCookie, changePasswordLimiter, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  if (!req.session.user) {
-    return res.redirect('/auth/' + source + '/login');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  if (!req.session.user) return res.redirect('/auth/' + source + '/login');
   const db = req.db;
   const { current_password, new_password, confirm_password } = req.body;
-  const siteName = getSiteName(db, source);
 
-  function renderChangePassword(errorMsg, successMsg) {
-    const modeInfo = getModeInfo('change-password', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'change-password',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      error: errorMsg,
-      success: successMsg,
-      user: req.session.user || null,
-      username: '',
-      step: null,
-      email: '',
-      userAgreement: '',
-      privacyPolicy: ''
-    });
-  }
+  const renderChangePassword = (errorMsg, successMsg) => renderAuthPage(req, res, 'change-password', source, { error: errorMsg, success: successMsg });
 
-  // P0-3 口令策略统一：与注册入口一致的强口令校验（≥10位 + 至少3类字符 + 弱口令黑名单）
-  if (!new_password) {
-    return renderChangePassword('请输入新密码', null);
-  }
+  if (!new_password) return renderChangePassword('请输入新密码', null);
   const pwdCheck = validatePassword(new_password);
-  if (!pwdCheck.ok) {
-    return renderChangePassword(pwdCheck.reason, null);
-  }
+  if (!pwdCheck.ok) return renderChangePassword(pwdCheck.reason, null);
+  if (new_password !== confirm_password) return renderChangePassword('两次输入的新密码不一致', null);
 
-  if (new_password !== confirm_password) {
-    return renderChangePassword('两次输入的新密码不一致', null);
-  }
-
-  let targetUser = queryOne(db, 'SELECT * FROM users WHERE id = ?', [req.session.user.id]);
-
+  const targetUser = queryOne(db, 'SELECT * FROM users WHERE id = ?', [req.session.user.id]);
   if (!bcrypt.compareSync(current_password, targetUser.password)) {
-    // 记录修改密码失败日志 - 密码错误
-    try {
-      logActivity(db, {
-        user_id: targetUser.id,
-        username: targetUser.username,
-        action: 'change_password',
-        target_type: 'password',
-        target_title: '修改密码',
-        detail: `用户 ${targetUser.username} 修改密码失败 - 当前密码错误`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: targetUser.id, username: targetUser.username, action: 'change_password', target_type: 'password', target_title: '修改密码', detail: `用户 ${targetUser.username} 修改密码失败 - 当前密码错误` });
     return renderChangePassword('当前密码错误', null);
   }
 
-  const hashedPassword = bcrypt.hashSync(new_password, 10);
-  db.run('UPDATE users SET password = ?, token_version = token_version + 1 WHERE id = ?', [hashedPassword, targetUser.id]);
-  saveDatabase();
+  applyPasswordUpdate(db, targetUser.id, new_password);
+  logAuthActivity(db, req, { user_id: targetUser.id, username: targetUser.username, action: 'change_password', target_type: 'password', target_title: '修改密码', detail: `用户 ${targetUser.username} 修改密码成功` });
 
-  // 记录修改密码成功日志
-  try {
-    logActivity(db, {
-      user_id: targetUser.id,
-      username: targetUser.username,
-      action: 'change_password',
-      target_type: 'password',
-      target_title: '修改密码',
-      detail: `用户 ${targetUser.username} 修改密码成功`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-  // 通知用户密码已修改
   try {
     createNotification(db, {
-      userId: targetUser.id,
-      type: 'account',
-      title: '密码已修改',
+      userId: targetUser.id, type: 'account', title: '密码已修改',
       content: '您的密码已成功修改。如非本人操作，请立即联系管理员。',
-      fromUserId: null,
-      targetType: 'account',
-      targetId: ''
+      fromUserId: null, targetType: 'account', targetId: ''
     });
   } catch (notifErr) { console.error('[auth] 通知创建失败:', notifErr.message); }
 
-  renderChangePassword(null, '密码修改成功！请使用新密码登录');
+  return renderChangePassword(null, '密码修改成功！请使用新密码登录');
 });
 
 // 修改用户名
 router.post('/:source/change-username', doubleSubmitCookie, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  if (!req.session.user) {
-    return res.redirect('/auth/' + source + '/login');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  if (!req.session.user) return res.redirect('/auth/' + source + '/login');
   const db = req.db;
   const { new_username, password } = req.body;
-  const siteName = getSiteName(db, source);
 
-  function renderChangeUsername(errorMsg, successMsg) {
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'change-username',
-      modeTitle: '修改用户名',
-      modeSubtitle: '设置一个新的用户名',
-      siteName,
-      error: errorMsg,
-      success: successMsg,
-      user: req.session.user,
-      username: new_username || '',
-      step: null,
-      email: '',
-      userAgreement: '',
-      privacyPolicy: ''
-    });
-  }
+  const renderChangeUsername = (errorMsg, successMsg) => renderAuthPage(req, res, 'change-username', source, {
+    error: errorMsg, success: successMsg, username: new_username || ''
+  });
 
-  if (!new_username || !password) {
-    return renderChangeUsername('请填写所有字段', null);
-  }
-
-  if (new_username.length < 3 || new_username.length > 20) {
-    return renderChangeUsername('用户名长度应在3-20个字符之间', null);
-  }
-
-  // 检查用户名是否包含非法字符（只允许字母、数字、下划线、中文）
-  if (!/^[\u4e00-\u9fa5a-zA-Z0-9_]+$/.test(new_username)) {
-    return renderChangeUsername('用户名只能包含中文、字母、数字和下划线', null);
-  }
+  if (!new_username || !password) return renderChangeUsername('请填写所有字段', null);
+  if (new_username.length < 3 || new_username.length > 20) return renderChangeUsername('用户名长度应在3-20个字符之间', null);
+  if (!/^[\u4e00-\u9fa5a-zA-Z0-9_]+$/.test(new_username)) return renderChangeUsername('用户名只能包含中文、字母、数字和下划线', null);
 
   const user = queryOne(db, 'SELECT * FROM users WHERE id = ?', [req.session.user.id]);
-  if (!user) {
-    return renderChangeUsername('用户不存在', null);
-  }
-
-  // 验证密码
+  if (!user) return renderChangeUsername('用户不存在', null);
   if (!bcrypt.compareSync(password, user.password)) {
-    // 记录修改用户名失败日志
-    try {
-      logActivity(db, {
-        user_id: user.id,
-        username: user.username,
-        action: 'change_username',
-        target_type: 'profile',
-        target_title: '修改用户名',
-        detail: `用户 ${user.username} 修改用户名失败 - 密码错误`,
-        ip: req.ip
-      });
-    } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'change_username', target_type: 'profile', target_title: '修改用户名', detail: `用户 ${user.username} 修改用户名失败 - 密码错误` });
     return renderChangeUsername('密码错误', null);
   }
-
-  // 检查新用户名是否已被使用
-  const existingUser = queryOne(db, 'SELECT id FROM users WHERE username = ? AND id != ?', [new_username, user.id]);
-  if (existingUser) {
+  if (queryOne(db, 'SELECT id FROM users WHERE username = ? AND id != ?', [new_username, user.id])) {
     return renderChangeUsername('该用户名已被使用', null);
   }
 
-  // 更新用户名
   db.run('UPDATE users SET username = ? WHERE id = ?', [new_username, user.id]);
   saveDatabase();
-
-  // 更新 session 中的用户名
   req.session.user.username = new_username;
+  logAuthActivity(db, req, { user_id: user.id, username: new_username, action: 'change_username', target_type: 'profile', target_title: '修改用户名', detail: `用户 ${user.username} 修改用户名为 ${new_username}` });
 
-  // 记录修改用户名成功日志
-  try {
-    logActivity(db, {
-      user_id: user.id,
-      username: new_username,
-      action: 'change_username',
-      target_type: 'profile',
-      target_title: '修改用户名',
-      detail: `用户 ${user.username} 修改用户名为 ${new_username}`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-  renderChangeUsername(null, '用户名修改成功！');
+  return renderChangeUsername(null, '用户名修改成功！');
 });
 
 // 强制修改密码
 router.post('/:source/force-change-password', doubleSubmitCookie, changePasswordLimiter, (req, res) => {
   const { source } = req.params;
-  if (!['frontend', 'image-share'].includes(source)) {
-    return res.redirect('/');
-  }
-  if (!req.session.user) {
-    return res.redirect('/auth/' + source + '/login');
-  }
+  if (!['frontend', 'image-share'].includes(source)) return res.redirect('/');
+  if (!req.session.user) return res.redirect('/auth/' + source + '/login');
   const db = req.db;
   const { new_password, confirm_password } = req.body;
-  const siteName = getSiteName(db, source);
 
-  function renderForceChange(errorMsg) {
-    const modeInfo = getModeInfo('force-change-password', source);
-    return res.render('auth/auth-page', { layout: false,
-      source,
-      mode: 'force-change-password',
-      modeTitle: modeInfo.title,
-      modeSubtitle: modeInfo.subtitle,
-      siteName,
-      error: errorMsg,
-      success: null,
-      user: req.session.user,
-      username: '',
-      step: null,
-      email: '',
-      userAgreement: '',
-      privacyPolicy: ''
-    });
-  }
+  const renderForceChange = (errorMsg) => renderAuthPage(req, res, 'force-change-password', source, { error: errorMsg });
 
-  if (!new_password || !confirm_password) {
-    return renderForceChange('请填写所有字段');
-  }
-
-  // P0-3 口令策略统一：与注册入口一致的强口令校验（≥10位 + 至少3类字符 + 弱口令黑名单）
+  if (!new_password || !confirm_password) return renderForceChange('请填写所有字段');
   const pwdCheck = validatePassword(new_password);
-  if (!pwdCheck.ok) {
-    return renderForceChange(pwdCheck.reason);
-  }
+  if (!pwdCheck.ok) return renderForceChange(pwdCheck.reason);
+  if (new_password !== confirm_password) return renderForceChange('两次输入的密码不一致');
 
-  if (new_password !== confirm_password) {
-    return renderForceChange('两次输入的密码不一致');
-  }
+  applyPasswordUpdate(db, req.session.user.id, new_password, 'must_change_password = 0');
+  logAuthActivity(db, req, { user_id: req.session.user.id, username: req.session.user.username, action: 'force_change_password', target_type: 'password', target_title: '强制修改密码', detail: `用户 ${req.session.user.username} 完成强制修改密码` });
 
-  const hashedPassword = bcrypt.hashSync(new_password, 10);
-  db.run('UPDATE users SET password = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?',
-    [hashedPassword, req.session.user.id]);
-  saveDatabase();
-
-  // 记录强制修改密码成功日志
-  try {
-    logActivity(db, {
-      user_id: req.session.user.id,
-      username: req.session.user.username,
-      action: 'force_change_password',
-      target_type: 'password',
-      target_title: '强制修改密码',
-      detail: `用户 ${req.session.user.username} 完成强制修改密码`,
-      ip: req.ip
-    });
-  } catch (logErr) { console.error('[auth] logActivity 错误:', logErr.message); }
-
-  // 根据来源重定向
-  if (source === 'image-share') {
-    return res.redirect('/image-share');
-  }
-  return res.redirect('/');
+  return res.redirect(source === 'image-share' ? '/image-share' : '/');
 });
 
 // ============================================================
@@ -2070,42 +1145,26 @@ function checkDeleteAccountCsrf(req) {
 
 // 注销账号 - 发送邮箱验证码
 router.post('/delete-account/send-code', sendCodeLimiter, (req, res) => {
-  if (!req.session.user) {
-    return res.redirect('/auth/frontend/login');
-  }
-
-  // CSRF 校验（双提交 Cookie 模式）
+  if (!req.session.user) return res.redirect('/auth/frontend/login');
   if (!checkDeleteAccountCsrf(req)) {
     return res.redirect('/auth/delete-account?error=' + encodeURIComponent('安全验证失败，请刷新页面后重试'));
   }
 
   const db = req.db;
   const user = req.session.user;
-
   if (user.role === 'super_admin') {
-    return res.render('frontend/delete-account', {
-      user: user,
-      settings: res.locals.settings || {},
-      error: '超级管理员账户不可注销。如需注销，请先将角色变更为普通管理员后再操作。',
-      success: null,
-      step: 'confirm',
-      csrfToken: req.session.doubleSubmitToken,
-      agreementContent: '',
-      smtpConfigured: false,
-      userHasEmail: false
+    return renderDeleteAccountPage(req, res, { user }, {
+      error: '超级管理员账户不可注销。如需注销，请先将角色变更为普通管理员后再操作。'
     });
   }
 
   const code = generateCode();
   const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-  db.run('UPDATE users SET delete_token = ?, delete_token_expires = ? WHERE id = ?',
-    [code, expires, user.id]);
+  db.run('UPDATE users SET delete_token = ?, delete_token_expires = ? WHERE id = ?', [code, expires, user.id]);
   saveDatabase();
 
-  const deleteAccountAgreement = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'delete_account_agreement'");
-  const agreementContent = deleteAccountAgreement ? deleteAccountAgreement.setting_value : '';
-
+  const rowAg = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'delete_account_agreement'");
+  const baseState = { user, agreementContent: rowAg ? rowAg.setting_value : '', smtpConfigured: true, userHasEmail: true };
   const { sendMail, buildDeleteAccountEmail } = require('../config/mailer');
   const siteName = res.locals.settings.site_name || '本站';
   const siteUrl = process.env.SITE_URL || `http://${req.headers.host}`;
@@ -2115,32 +1174,10 @@ router.post('/delete-account/send-code', sendCodeLimiter, (req, res) => {
     subject: `【${siteName}】账号注销确认`,
     html: buildDeleteAccountEmail(code, user.username, siteUrl)
   })
-    .then(() => {
-      res.render('frontend/delete-account', {
-        user: user,
-        settings: res.locals.settings || {},
-        error: null,
-        success: '验证码已发送到您的邮箱，请查收',
-        step: 'verify',
-        csrfToken: req.session.doubleSubmitToken,
-        agreementContent: agreementContent,
-        smtpConfigured: true,
-        userHasEmail: true
-      });
-    })
-    .catch((err) => {
-      res.render('frontend/delete-account', {
-        user: user,
-        settings: res.locals.settings || {},
-        error: null,
-        success: '邮件发送失败，但验证码已生成，请查看控制台',
-        step: 'verify',
-        csrfToken: req.session.doubleSubmitToken,
-        agreementContent: agreementContent,
-        smtpConfigured: true,
-        userHasEmail: true
-      });
+    .then(() => renderDeleteAccountPage(req, res, baseState, { success: '验证码已发送到您的邮箱，请查收', step: 'verify' }))
+    .catch(() => {
       if (!logger.isProd) logger.debug(`[dev] 注销验证码 for ${user.username}: ${code}`);
+      renderDeleteAccountPage(req, res, baseState, { success: '邮件发送失败，但验证码已生成，请查看控制台', step: 'verify' });
     });
 });
 
@@ -2148,135 +1185,72 @@ router.post('/delete-account/send-code', sendCodeLimiter, (req, res) => {
 router.post('/delete-account', (req, res) => {
   const db = req.db;
   const user = req.session.user;
-
-  if (!user) {
-    return res.redirect('/auth/frontend/login');
-  }
-
-  // CSRF 校验（双提交 Cookie 模式）
+  if (!user) return res.redirect('/auth/frontend/login');
   if (!checkDeleteAccountCsrf(req)) {
     return res.redirect('/auth/delete-account?error=' + encodeURIComponent('安全验证失败，请刷新页面后重试'));
   }
 
-  const deleteAccountAgreement = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'delete_account_agreement'");
-  const agreementContent = deleteAccountAgreement ? deleteAccountAgreement.setting_value : '';
+  const rowAg = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'delete_account_agreement'");
+  const baseState = {
+    user,
+    agreementContent: rowAg ? rowAg.setting_value : '',
+    smtpConfigured: isSmtpConfigured(db),
+    userHasEmail: Boolean(user.email && user.email.trim() !== '')
+  };
+  const renderDelete = (errorMsg, successMsg, step) => renderDeleteAccountPage(req, res, baseState, { error: errorMsg, success: successMsg, step });
 
-  const smtpConfigured = isSmtpConfigured(db);
-  const userHasEmail = user.email && user.email.trim() !== '';
-
-  function renderDelete(errorMsg, successMsg, step) {
-    return res.render('frontend/delete-account', {
-      user: user,
-      settings: res.locals.settings || {},
-      error: errorMsg,
-      success: successMsg,
-      step: step || 'confirm',
-      csrfToken: req.session.doubleSubmitToken,
-      agreementContent: agreementContent,
-      smtpConfigured: smtpConfigured,
-      userHasEmail: userHasEmail
-    });
-  }
-
-  // 超级管理员不可注销
   if (user.role === 'super_admin') {
     return renderDelete('超级管理员账户不可注销。如需注销，请先将角色变更为普通管理员后再操作。', null, 'confirm');
   }
 
   const { password, confirm, agree, code } = req.body;
-
-  // 如果有验证码，说明是邮箱验证步骤
   if (code) {
     const row = queryOne(db, 'SELECT * FROM users WHERE id = ?', [user.id]);
-    if (!row) {
-      return renderDelete('用户不存在', null, 'confirm');
-    }
-
-    if (row.delete_token !== code) {
-      return renderDelete('验证码错误，请重新输入', null, 'verify');
-    }
-
-    const now = new Date();
-    const expires = new Date(row.delete_token_expires);
-    if (now > expires) {
-      return renderDelete('验证码已过期，请重新获取', null, 'confirm');
-    }
-
-    // 验证通过，执行逻辑注销（禁用账号）
-    return performDeleteAccount(db, user, req, res, agreementContent, smtpConfigured, userHasEmail);
+    if (!row) return renderDelete('用户不存在', null, 'confirm');
+    if (row.delete_token !== code) return renderDelete('验证码错误，请重新输入', null, 'verify');
+    if (new Date() > new Date(row.delete_token_expires)) return renderDelete('验证码已过期，请重新获取', null, 'confirm');
+    return performDeleteAccount(db, user, req, res, baseState);
   }
 
-  // 第一步：确认身份
-  if (confirm !== '我已知晓风险，确认注销账号') {
-    return renderDelete('请输入正确的确认文字', null, 'confirm');
-  }
-
-  // 检查是否同意注销协议
-  if (agreementContent && agree !== '1' && agree !== 'on') {
-    return renderDelete('请阅读并同意账户注销协议', null, 'confirm');
-  }
+  if (confirm !== '我已知晓风险，确认注销账号') return renderDelete('请输入正确的确认文字', null, 'confirm');
+  if (baseState.agreementContent && agree !== '1' && agree !== 'on') return renderDelete('请阅读并同意账户注销协议', null, 'confirm');
 
   const row = queryOne(db, 'SELECT password FROM users WHERE id = ?', [user.id]);
-  if (!row) {
-    return renderDelete('用户不存在', null, 'confirm');
-  }
+  if (!row) return renderDelete('用户不存在', null, 'confirm');
+  if (!bcrypt.compareSync(password, row.password)) return renderDelete('密码错误', null, 'confirm');
 
-  if (!bcrypt.compareSync(password, row.password)) {
-    return renderDelete('密码错误', null, 'confirm');
-  }
-
-  // 如果配置了SMTP且用户有邮箱，发送验证码进入第二步
-  if (smtpConfigured && userHasEmail) {
+  if (baseState.smtpConfigured && baseState.userHasEmail) {
     const verifyCode = generateCode();
     const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-    db.run('UPDATE users SET delete_token = ?, delete_token_expires = ? WHERE id = ?',
-      [verifyCode, expires, user.id]);
+    db.run('UPDATE users SET delete_token = ?, delete_token_expires = ? WHERE id = ?', [verifyCode, expires, user.id]);
     saveDatabase();
 
     const { sendMail, buildDeleteAccountEmail } = require('../config/mailer');
     const siteName = res.locals.settings.site_name || '本站';
     const siteUrl = process.env.SITE_URL || `http://${req.headers.host}`;
-
     sendMail(db, {
       to: user.email,
       subject: `【${siteName}】账号注销确认`,
       html: buildDeleteAccountEmail(verifyCode, user.username, siteUrl)
     })
-      .then(() => {
-        return renderDelete(null, '验证码已发送到您的邮箱，请查收邮件并输入验证码完成注销', 'verify');
-      })
-      .catch((err) => {
+      .then(() => renderDelete(null, '验证码已发送到您的邮箱，请查收邮件并输入验证码完成注销', 'verify'))
+      .catch(() => {
         if (!logger.isProd) logger.debug(`[dev] 注销验证码 for ${user.username}: ${verifyCode}`);
         return renderDelete(null, '邮件发送失败，但验证码已生成，请查看控制台', 'verify');
       });
   } else {
-    // 未配置SMTP或用户无邮箱，直接执行逻辑注销
-    return performDeleteAccount(db, user, req, res, agreementContent, smtpConfigured, userHasEmail);
+    return performDeleteAccount(db, user, req, res, baseState);
   }
 });
 
 // 辅助函数：执行账户注销（逻辑删除：禁用账号而非物理删除）
-function performDeleteAccount(db, user, req, res, agreementContent, smtpConfigured, userHasEmail) {
+function performDeleteAccount(db, user, req, res, baseState) {
   try {
-    const uid = user.id;
-
-    // 改为禁用账号而非物理删除，保留用户所有数据
-    db.run("UPDATE users SET status = 'disabled', deactivated_at = CURRENT_TIMESTAMP, delete_token = NULL, delete_token_expires = NULL WHERE id = ?", [uid]);
+    db.run("UPDATE users SET status = 'disabled', deactivated_at = CURRENT_TIMESTAMP, delete_token = NULL, delete_token_expires = NULL WHERE id = ?", [user.id]);
     saveDatabase();
+    logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'delete_account', target_type: 'user_account', target_title: user.username, detail: `用户 ${user.username} 自行注销了账号（账号已禁用，数据保留）` });
 
-    logActivity(db, {
-      user_id: uid,
-      username: user.username,
-      action: 'delete_account',
-      target_type: 'user_account',
-      target_title: user.username,
-      detail: `用户 ${user.username} 自行注销了账号（账号已禁用，数据保留）`,
-      ip: req.ip
-    });
-
-    // 发送注销成功通知邮件（异步发送，不阻塞流程）
-    if (smtpConfigured && userHasEmail) {
+    if (baseState.smtpConfigured && baseState.userHasEmail) {
       try {
         const { sendMail, buildAccountDeactivatedEmail } = require('../config/mailer');
         const siteName = res.locals.settings?.site_name || '本站';
@@ -2284,39 +1258,23 @@ function performDeleteAccount(db, user, req, res, agreementContent, smtpConfigur
           to: user.email,
           subject: `【${siteName}】账号已成功注销`,
           html: buildAccountDeactivatedEmail(user.username, siteName)
-        }).catch(err => {
-          console.error('[auth] 注销通知邮件发送失败:', err.message);
-        });
+        }).catch(err => console.error('[auth] 注销通知邮件发送失败:', err.message));
       } catch (mailErr) {
         console.error('[auth] 邮件模块加载失败:', mailErr.message);
       }
     }
 
-    // 销毁会话并显示注销成功页面
     req.session.destroy((err) => {
-      if (err) {
-        console.error('[auth] session.destroy 失败:', err.message);
-      }
+      if (err) console.error('[auth] session.destroy 失败:', err.message);
       return res.render('frontend/delete-account-success', {
-        user: user,
+        user,
         settings: res.locals.settings || {},
         siteName: res.locals.settings?.site_name || '本站'
       });
     });
-
   } catch (err) {
     console.error('[auth] performDeleteAccount 错误:', err.message);
-    return res.render('frontend/delete-account', {
-      user: user,
-      settings: res.locals.settings || {},
-      error: '注销失败，请稍后重试',
-      success: null,
-      step: 'confirm',
-      csrfToken: req.session.doubleSubmitToken,
-      agreementContent: agreementContent,
-      smtpConfigured: smtpConfigured,
-      userHasEmail: userHasEmail
-    });
+    return renderDeleteAccountPage(req, res, baseState, { error: '注销失败，请稍后重试', step: 'confirm' });
   }
 }
 

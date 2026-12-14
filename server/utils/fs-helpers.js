@@ -31,6 +31,26 @@ function getDirSize(dirPath) {
 }
 
 /**
+ * 异步递归计算目录大小（不阻塞事件循环）
+ * @param {string} dirPath - 目录路径
+ * @returns {Promise<number>} 目录总字节数
+ */
+async function getDirSizeAsync(dirPath) {
+  let size = 0;
+  try {
+    const items = await fs.promises.readdir(dirPath);
+    for (const item of items) {
+      const itemPath = path.join(dirPath, item);
+      try {
+        const stat = await fs.promises.stat(itemPath);
+        size += stat.isDirectory() ? await getDirSizeAsync(itemPath) : stat.size;
+      } catch (e) { /* 忽略单个失效/无权限条目 */ }
+    }
+  } catch (e) { /* ignore */ }
+  return size;
+}
+
+/**
  * 递归复制目录（纯 Node 实现，适合中小目录）
  * @param {string} src - 源目录
  * @param {string} dest - 目标目录（不存在会自动创建）
@@ -83,4 +103,4 @@ function copyDirCrossPlatform(src, dest) {
   });
 }
 
-module.exports = { getDirSize, copyDir, removeDir, copyDirCrossPlatform };
+module.exports = { getDirSize, getDirSizeAsync, copyDir, removeDir, copyDirCrossPlatform };

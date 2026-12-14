@@ -18,7 +18,7 @@ const AdmZip = require('adm-zip');   // zip 压缩库（生成备份包）
 const { queryOne, queryAll, getDb, saveDatabase, getDbPath } = require('../../config/database');
 const { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit } = require('../../middlewares/api-auth');
 const { canOperateUser } = require('../../middlewares/auth');
-const { toInt, formatSize } = require('../../utils/common');
+const { toInt, formatSize, parsePagination } = require('../../utils/common');
 
 const router = express.Router();
 router.use(apiAuth, apiRequireAdmin, apiAdminAudit);
@@ -30,9 +30,7 @@ const backupDir = path.join(projectRoot, 'backups');    // 备份文件存放目
 // 仅超管可查全站操作日志（分页）
 router.get('/logs', apiRequireSuperAdmin, (req, res) => {
   const db = getDb();
-  const page = Math.max(1, toInt(req.query.page, 1));
-  const limit = Math.min(100, Math.max(1, toInt(req.query.limit, 20)));
-  const offset = (page - 1) * limit;
+  const { page, limit, offset } = parsePagination(req.query, 20, 100);
 
   const total = queryOne(db, 'SELECT COUNT(*) AS count FROM activity_logs')?.count || 0;
   const rows = queryAll(db, `
@@ -111,9 +109,7 @@ router.put('/users/:id/permissions', apiRequireSuperAdmin, (req, res) => {
 // ============ 媒体管理 ============
 router.get('/media', apiRequirePermission('media.manage'), (req, res) => {
   const db = getDb();
-  const page = Math.max(1, toInt(req.query.page, 1));
-  const limit = Math.min(100, Math.max(1, toInt(req.query.limit, 20)));
-  const offset = (page - 1) * limit;
+  const { page, limit, offset } = parsePagination(req.query, 20, 100);
 
   const total = queryOne(db, 'SELECT COUNT(*) AS count FROM media')?.count || 0;
   const rows = queryAll(db, `

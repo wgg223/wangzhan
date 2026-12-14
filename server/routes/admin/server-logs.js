@@ -6,14 +6,12 @@ const { isAuthenticated, isSuperAdmin } = require('../../middlewares/auth');
 const { queryAll, queryOne, saveDatabase } = require('../../config/database');
 const { monitor } = require('../../config/monitor');
 const { LOG_DIR, logFilePath } = require('../../utils/logger');
+const { asyncHandler } = require('../../utils/async-handler');
 
 // ============ 服务器运行日志页面 ============
 
-router.get('/server-logs', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/server-logs', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const db = req.db;
-
-  // 预读运行日志尾部（最近 150 行）
-  const runtimeLines = readRuntimeLog(150, true);
 
   // API 访问日志第一页
   const page = 1;
@@ -24,17 +22,15 @@ router.get('/server-logs', isAuthenticated, isSuperAdmin, (req, res) => {
   ) || [];
   const accessTotal = queryOne(db, 'SELECT COUNT(*) as count FROM api_access_logs')?.count || 0;
 
-  // 日志文件列表
-  const logFiles = listLogFiles();
-
-  // 数据库文件大小
+  // 数据库文件大小 & 预读运行日志尾部 & 日志文件列表（并发异步不阻塞事件循环）
   const dbPath = require('../../config/database').getDbPath();
-  let dbSizeText = '不存在';
-  try {
-    if (fs.existsSync(dbPath)) {
-      dbSizeText = (fs.statSync(dbPath).size / 1024 / 1024).toFixed(2) + ' MB';
-    }
-  } catch (e) { /* 忽略 */ }
+  const [runtimeLines, logFiles, dbSizeText] = await Promise.all([
+    readRuntimeLog(150, true),
+    listLogFiles(),
+    fs.promises.stat(dbPath)
+      .then((st) => (st.size / 1024 / 1024).toFixed(2) + ' MB')
+      .catch(() => '不存在')
+  ]);
 
   res.render('admin/server-logs', {
     user: req.session.user,
@@ -50,7 +46,7 @@ router.get('/server-logs', isAuthenticated, isSuperAdmin, (req, res) => {
     dbSizeText: dbSizeText,
     active: 'server-logs'
   });
-});
+}));
 
 // ============ 校验运行日志文件名防路径穿越 ============
 const LOG_DIR_RESOLVED = path.resolve(LOG_DIR);
@@ -66,7 +62,7 @@ function resolveRuntimeLogFile(customFile) {
 
 // ============ API：运行日志 ============
 
-router.get('/server-logs/api/runtime', isAuthenticated, isSuperAdmin, (req, res) => {
+router.get('/server-logs/api/runtime', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const lines = Math.max(1, Math.min(2000, parseInt(req.query.lines, 10) || 200));
   const level = (req.query.level || '').toString();
   const keyword = (req.query.keyword || '').toString().trim();
@@ -78,7 +74,7 @@ router.get('/server-logs/api/runtime', isAuthenticated, isSuperAdmin, (req, res)
 
   // 若有 level/keyword 过滤，读取尾部最多 5000 行再过滤；否则只取请求行数
   const readLimit = (level || keyword) ? 5000 : lines;
-  let allLines = readRuntimeLog(readLimit, true, file || null);
+  let allLines = await readRuntimeLog(readLimit, true, file || null);
   if (level) {
     allLines = allLines.filter(l => l.includes(`[${level}]`));
   }
@@ -89,7 +85,7 @@ router.get('/server-logs/api/runtime', isAuthenticated, isSuperAdmin, (req, res)
   const tail = allLines.slice(-lines);
 
   res.json({ success: true, lines: tail, total: allLines.length });
-});
+}));
 
 // ============ API：App 访问日志（分页） ============
 
@@ -144,21 +140,19 @@ router.post('/server-logs/api/access/clear', isAuthenticated, isSuperAdmin, (req
 
 // ============ API：清空运行日志文件 ============
 
-router.post('/server-logs/api/runtime/clear', isAuthenticated, isSuperAdmin, (req, res) => {
+router.post('/server-logs/api/runtime/clear', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   try {
-    const file = (req.body.file || '').toString();
-    const target = file && /^[\w.-]+\.log(\.\d+)?$/.test(file)
-      ? path.join(LOG_DIR, file)
-      : logFilePath();
-    if (!target.startsWith(LOG_DIR + path.sep)) {
+    const file = (req.body.file || '').toString().trim();
+    const target = resolveRuntimeLogFile(file || null);
+    if (!target) {
       return res.status(400).json({ success: false, error: '非法文件名' });
     }
-    fs.writeFileSync(target, '', 'utf8');
+    await fs.promises.writeFile(target, '', 'utf8');
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}));
 
 // ============ 辅助函数 ============
 
@@ -171,22 +165,22 @@ const MAX_READ_BYTES = 2 * 1024 * 1024;
  * @param {boolean} asArray - 返回行数组
  * @param {string|null} customFile - 指定日志文件名（默认当天文件）
  */
-function readRuntimeLog(tail = 0, asArray = false, customFile = null) {
-  let fd = null;
+async function readRuntimeLog(tail = 0, asArray = false, customFile = null) {
+  let fh = null;
   try {
     const file = resolveRuntimeLogFile(customFile);
-    if (!file || !fs.existsSync(file)) {
+    if (!file) {
       return asArray ? [] : '';
     }
-    const stat = fs.statSync(file);
+    const stat = await fs.promises.stat(file);
     if (!stat.isFile() || stat.size === 0) {
       return asArray ? [] : '';
     }
     const readSize = Math.min(stat.size, MAX_READ_BYTES);
     const offset = Math.max(0, stat.size - readSize);
     const buf = Buffer.allocUnsafe(readSize);
-    fd = fs.openSync(file, 'r');
-    const bytesRead = fs.readSync(fd, buf, 0, readSize, offset);
+    fh = await fs.promises.open(file, 'r');
+    const { bytesRead } = await fh.read(buf, 0, readSize, offset);
     let content = buf.subarray(0, bytesRead).toString('utf8');
     // 若从文件中间截断读取，丢弃首行可能残缺的字节片段
     if (offset > 0) {
@@ -206,8 +200,8 @@ function readRuntimeLog(tail = 0, asArray = false, customFile = null) {
   } catch (e) {
     return asArray ? [] : '';
   } finally {
-    if (fd !== null) {
-      try { fs.closeSync(fd); } catch (e) { /* ignore */ }
+    if (fh !== null) {
+      try { await fh.close(); } catch (e) { /* ignore */ }
     }
   }
 }
@@ -215,16 +209,19 @@ function readRuntimeLog(tail = 0, asArray = false, customFile = null) {
 /**
  * 列出日志目录中的文件（含大小）
  */
-function listLogFiles() {
+async function listLogFiles() {
   try {
-    if (!fs.existsSync(LOG_DIR)) return [];
-    return fs.readdirSync(LOG_DIR)
-      .filter(f => /^runtime-.*\.log(\.\d+)?$/.test(f))
-      .map(f => {
-        const stat = fs.statSync(path.join(LOG_DIR, f));
+    const entries = await fs.promises.readdir(LOG_DIR_RESOLVED);
+    const matched = entries.filter(f => /^runtime-.*\.log(\.\d+)?$/.test(f));
+    const files = await Promise.all(matched.map(async (f) => {
+      try {
+        const stat = await fs.promises.stat(path.join(LOG_DIR_RESOLVED, f));
         return { name: f, size: stat.size, mtime: stat.mtime };
-      })
-      .sort((a, b) => b.mtime - a.mtime);
+      } catch (e) {
+        return null;
+      }
+    }));
+    return files.filter(Boolean).sort((a, b) => b.mtime - a.mtime);
   } catch (e) {
     return [];
   }

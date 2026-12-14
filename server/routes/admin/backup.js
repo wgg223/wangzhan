@@ -25,7 +25,8 @@ const { isAuthenticated, isSuperAdmin, hasPermission } = require('../../middlewa
 const { dbUpload } = require('./upload');
 const { closeDatabase, getDbPath, queryOne, getDb, saveDatabase } = require('../../config/database');
 const { formatSize } = require('../../utils/common');
-const { getDirSize, copyDir, removeDir } = require('../../utils/fs-helpers');
+const { getDirSizeAsync, copyDir, removeDir } = require('../../utils/fs-helpers');
+const { asyncHandler } = require('../../utils/async-handler');
 
 const projectRoot = require('../../config/app-root').projectRoot;
 const backupDir = path.join(projectRoot, 'backups');
@@ -68,24 +69,20 @@ if (!fs.existsSync(backupDir)) {
 }
 
 // GET - Backup management page
-router.get('/backup', isAuthenticated, hasPermission('data.manage'), (req, res) => {
-  const backups = getBackupList();
+router.get('/backup', isAuthenticated, hasPermission('data.manage'), asyncHandler(async (req, res) => {
+  const backups = await getBackupList();
   res.render('admin/backup', {
     user: req.session.user,
     userPermissions: res.locals.userPermissions || [],
     backups
   });
-});
+}));
 
 // GET - List backups
-router.get('/backup/list', isAuthenticated, hasPermission('data.manage'), (req, res) => {
-  try {
-    const backups = getBackupList();
-    res.json({ success: true, data: backups });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
+router.get('/backup/list', isAuthenticated, hasPermission('data.manage'), asyncHandler(async (req, res) => {
+  const backups = await getBackupList();
+  res.json({ success: true, data: backups });
+}));
 
 // POST - Create backup
 router.post('/backup/create', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
@@ -461,40 +458,38 @@ router.get('/backup/:name/download', isAuthenticated, hasPermission('data.manage
 });
 
 // GET - 系统更新自动备份列表（项目根目录 backup_* 目录）
-router.get('/backup/update-backups', isAuthenticated, hasPermission('data.manage'), (req, res) => {
+router.get('/backup/update-backups', isAuthenticated, hasPermission('data.manage'), asyncHandler(async (req, res) => {
+  let items = [];
   try {
-    const updateBackups = [];
-    let items = [];
-    try {
-      items = fs.readdirSync(projectRoot);
-    } catch (e) { /* ignore */ }
+    items = await fs.promises.readdir(projectRoot);
+  } catch (e) { /* ignore */ }
 
-    for (const item of items) {
-      if (!/^backup_\d+$/.test(item)) continue;
-      const itemPath = path.join(projectRoot, item);
-      let stat;
-      try {
-        stat = fs.statSync(itemPath);
-      } catch (e) { continue; }
-      if (!stat.isDirectory()) continue;
+  const entries = await Promise.all(
+    items
+      .filter(item => /^backup_\d+$/.test(item))
+      .map(async (item) => {
+        const itemPath = path.join(projectRoot, item);
+        try {
+          const stat = await fs.promises.stat(itemPath);
+          if (!stat.isDirectory()) return null;
+          const size = await getDirSizeAsync(itemPath);
+          return {
+            name: item,
+            createdAt: new Date(stat.mtime).toISOString(),
+            size,
+            sizeFormatted: formatSize(size)
+          };
+        } catch (e) {
+          return null;
+        }
+      })
+  );
 
-      let size = 0;
-      try { size = getDirSize(itemPath); } catch (e) { /* ignore */ }
-
-      updateBackups.push({
-        name: item,
-        createdAt: new Date(stat.mtime).toISOString(),
-        size,
-        sizeFormatted: formatSize(size)
-      });
-    }
-
-    updateBackups.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    res.json({ success: true, data: updateBackups });
-  } catch (err) {
-    res.status(500).json({ success: false, error: '获取更新自动备份失败: ' + err.message });
-  }
-});
+  const updateBackups = entries
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  res.json({ success: true, data: updateBackups });
+}));
 
 // DELETE - 删除系统更新自动备份
 router.delete('/backup/update-backup/:name', isAuthenticated, hasPermission('data.manage'), async (req, res) => {
@@ -533,38 +528,41 @@ router.delete('/backup/update-backup/:name', isAuthenticated, hasPermission('dat
 });
 
 // Helper functions
-function getBackupList() {
-  const backups = [];
-  if (!fs.existsSync(backupDir)) return backups;
+async function getBackupList() {
+  let items = [];
+  try {
+    items = await fs.promises.readdir(backupDir);
+  } catch (e) {
+    return [];
+  }
 
-  const items = fs.readdirSync(backupDir);
-  for (const item of items) {
+  const list = await Promise.all(items.map(async (item) => {
     const itemPath = path.join(backupDir, item);
-    if (!fs.statSync(itemPath).isDirectory()) continue;
+    try {
+      const stat = await fs.promises.stat(itemPath);
+      if (!stat.isDirectory()) return null;
+    } catch (e) {
+      return null;
+    }
 
     const metaPath = path.join(itemPath, 'backup-meta.json');
     let meta = { name: item, type: 'unknown', createdAt: 'unknown' };
-
-    if (fs.existsSync(metaPath)) {
-      try {
-        meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-      } catch (e) { /* ignore */ }
-    }
-
-    // Calculate size
-    let size = 0;
     try {
-      size = getDirSize(itemPath);
+      const raw = await fs.promises.readFile(metaPath, 'utf8');
+      meta = JSON.parse(raw);
     } catch (e) { /* ignore */ }
 
-    backups.push({
+    const size = await getDirSizeAsync(itemPath);
+    return {
       ...meta,
       size,
       sizeFormatted: formatSize(size)
-    });
-  }
+    };
+  }));
 
-  return backups.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  return list
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 }
 
 module.exports = router;

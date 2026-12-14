@@ -26,7 +26,7 @@ const fsSafe = require('../../utils/fs-safe');
 const { upsertSettings, getSettings } = require('../../utils/settings');
 const { queryCache } = require('../../config/cache');
 const { isUnsafeUserText } = require('../../utils/html-sanitizer');
-const { toInt } = require('../../utils/common');
+const { toInt, parsePagination } = require('../../utils/common');
 
 const router = express.Router();
 router.use(apiAuth, apiRequireAdmin, apiAdminAudit);   // 整组路由的全局鉴权
@@ -34,11 +34,7 @@ router.use(apiAuth, apiRequireAdmin, apiAdminAudit);   // 整组路由的全局�
 const projectRoot = path.join(__dirname, '../../..');  // 项目根目录（用于拼接文件路径）
 
 // 列表接口统一分页参数解析（页码 ≥1，每页 1-100）
-function getPagination(query) {
-  const page = Math.max(1, toInt(query.page, 1));
-  const limit = Math.min(100, Math.max(1, toInt(query.limit, 10)));
-  return { page, limit, offset: (page - 1) * limit };
-}
+const getPagination = (query) => parsePagination(query, 10, 100);
 
 /**
  * 行级数据范围校验（IDOR 防护）：与 Web 端 /admin/users 口径一致。

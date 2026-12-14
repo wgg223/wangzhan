@@ -92,6 +92,14 @@ function cachedQuery(cacheKey, db, sql, params = [], ttlSeconds = 10) {
   return result;
 }
 
+/** 统一解析分页参数（页码 >= 1，limit 限制在 1..maxLimit） */
+function parsePagination(query, defaultLimit = 20, maxLimit = 100) {
+  const q = query || {};
+  const page = Math.max(1, toInt(q.page, 1));
+  const limit = Math.min(maxLimit, Math.max(1, toInt(q.limit, defaultLimit)));
+  return { page, limit, offset: (page - 1) * limit };
+}
+
 module.exports = {
   first,
   toInt,
@@ -104,5 +112,6 @@ module.exports = {
   formatBytes,
   getSafeReturnTo,
   boundedSet,
-  cachedQuery
+  cachedQuery,
+  parsePagination
 };
