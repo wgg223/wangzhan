@@ -224,30 +224,7 @@
           });
         }
 
-        // 复制链接（分享页仅在线只读查看，不提供下载）
-        var btnCopy = document.getElementById('btnShareCopy');
-        var embedCode = document.getElementById('shareEmbedCode');
-        if (btnCopy) btnCopy.addEventListener('click', function () {
-          var text = location.origin + <%- JSON.stringify(pageUrl) %>;
-          function ok() {
-            btnCopy.textContent = '✅ 已复制';
-            setTimeout(function () { btnCopy.textContent = '🔗 复制链接'; }, 1600);
-          }
-          function fallback() {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand('copy'); ok(); } catch (e) { /* 忽略 */ }
-            document.body.removeChild(ta);
-          }
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(ok, fallback);
-          } else fallback();
-        });
-        if (embedCode) embedCode.addEventListener('focus', function () { embedCode.select(); });
+<%- include('../partials/share-copy-script', { pageUrl }) %>
 
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
         else load();
@@ -255,15 +232,7 @@
     </script>
     <% if (!embed) { %><div class="footer">在线表格分享 · 只读</div><% } %>
   <% } else { %>
-    <div class="wrap">
-      <div class="card">
-        <div style="padding:60px 20px;text-align:center;">
-          <div style="font-size:46px;color:#ccc;margin-bottom:14px;">🔒</div>
-          <h2 style="font-size:18px;color:#666;margin-bottom:8px;">内容已下架或链接失效</h2>
-          <p style="font-size:13px;color:#999;">该分享链接不存在、已被停用，或内容已删除</p>
-        </div>
-      </div>
-    </div>
+<%- include('../partials/share-office-gone') %>
   <% } %>
 </body>
 </html>

@@ -1,0 +1,24 @@
+        // 复制链接（分享页仅在线只读查看，不提供下载）
+        var btnCopy = document.getElementById('btnShareCopy');
+        var embedCode = document.getElementById('shareEmbedCode');
+        if (btnCopy) btnCopy.addEventListener('click', function () {
+          var text = location.origin + <%- JSON.stringify(pageUrl).replace(/</g, '\\u003c') %>;
+          function ok() {
+            btnCopy.textContent = '✅ 已复制';
+            setTimeout(function () { btnCopy.textContent = '🔗 复制链接'; }, 1600);
+          }
+          function fallback() {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); ok(); } catch (e) { /* 忽略 */ }
+            document.body.removeChild(ta);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(ok, fallback);
+          } else fallback();
+        });
+        if (embedCode) embedCode.addEventListener('focus', function () { embedCode.select(); });
