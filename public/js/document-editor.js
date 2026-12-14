@@ -1,4 +1,4 @@
-/* global UniverBundle */
+/* global UniverBundle, OfficeCommon */
 /**
  * Univer 在线文档编辑器前端逻辑
  * 页面：views/frontend/document-editor.ejs（layout:false，复用 spreadsheet-editor.css）
@@ -23,8 +23,8 @@
   var CHANGES_POLL_MS = 4000;
   var PRESENCE_POLL_MS = 4000;
   var PRESENCE_BEAT_MS = 8000;
-  var AVATAR_COLORS = ['#6366f1', '#059669', '#d97706', '#dc2626', '#0891b2', '#7c3aed', '#db2777', '#4d7c0f'];
-  var PERM_NAMES = { view: '查看', comment: '评论', edit: '编辑', download: '下载', copy: '创建副本' };
+  var OC = OfficeCommon;
+  var PERM_NAMES = OC.PERM_NAMES;
 
   // ============ 运行状态 ============
 
@@ -46,181 +46,18 @@
     reloadPending: false
   };
 
-  var pollTimer = null;
-  var presenceTimer = null;
-  var beatTimer = null;
+  // ============ 基础工具（委托给 OfficeCommon） ============
 
-  // ============ 基础工具 ============
-
-  function $(id) { return document.getElementById(id); }
-
-  function escapeHtml(v) {
-    return String(v === null || v === undefined ? '' : v)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
-
-  function fmtTime(v) {
-    if (!v) return '';
-    var d = new Date(String(v).replace(' ', 'T'));
-    if (isNaN(d.getTime())) return String(v);
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-  }
-
-  function hashColor(str) {
-    var h = 0;
-    var s = String(str || '');
-    for (var i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
-    return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length];
-  }
-
-  function debounce(fn, ms) {
-    var t = null;
-    return function () {
-      if (t) clearTimeout(t);
-      var args = arguments;
-      var self = this;
-      t = setTimeout(function () { t = null; fn.apply(self, args); }, ms);
-    };
-  }
-
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text)
-        .then(function () { return true; }, function () { return legacyCopy(text); });
-    }
-    return Promise.resolve(legacyCopy(text));
-  }
-
-  function legacyCopy(text) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    var ok = false;
-    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-    document.body.removeChild(ta);
-    return ok;
-  }
-
-  // ============ 网络请求 ============
-
-  function csrfFetch(url, options) {
-    var opt = options || {};
-    var headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': CFG.csrf || '' };
-    if (opt.headers) {
-      Object.keys(opt.headers).forEach(function (k) { headers[k] = opt.headers[k]; });
-    }
-    opt.headers = headers;
-    opt.credentials = 'same-origin';
-    return fetch(url, opt).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (json) {
-        if (!res.ok) {
-          var err = new Error((json && json.error) || ('请求失败（' + res.status + '）'));
-          err.status = res.status;
-          err.data = json || {};
-          throw err;
-        }
-        return json;
-      });
-    });
-  }
-
-  // ============ Toast ============
-
-  function showToast(msg, type, ms) {
-    var root = $('ssToastRoot');
-    if (!root) return;
-    var t = document.createElement('div');
-    t.className = 'ss-toast' + (type ? ' ss-toast-' + type : '');
-    t.textContent = String(msg || '');
-    root.appendChild(t);
-    setTimeout(function () {
-      t.classList.add('hiding');
-      setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300);
-    }, ms || 3200);
-  }
-
-  // ============ 模态框 ============
-
-  function openModal(opts) {
-    var backdrop = document.createElement('div');
-    backdrop.className = 'ss-modal-backdrop';
-    var modal = document.createElement('div');
-    modal.className = 'ss-modal' + (opts.large ? ' ss-modal-lg' : '');
-
-    var head = document.createElement('div');
-    head.className = 'ss-modal-head';
-    head.innerHTML = '<h3>' + escapeHtml(opts.title || '') + '</h3>';
-    var closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'ss-modal-close';
-    closeBtn.innerHTML = '&times;';
-    head.appendChild(closeBtn);
-
-    var body = document.createElement('div');
-    body.className = 'ss-modal-body';
-    if (typeof opts.body === 'string') body.innerHTML = opts.body;
-    else if (opts.body) body.appendChild(opts.body);
-
-    modal.appendChild(head);
-    modal.appendChild(body);
-
-    var actions = document.createElement('div');
-    actions.className = 'ss-modal-actions';
-    (opts.actions || []).forEach(function (a) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ss-btn' + (a.className ? ' ' + a.className : '');
-      b.textContent = a.label;
-      b.addEventListener('click', function () {
-        var keep = a.onClick && a.onClick(ctx) === false;
-        if (!keep && !a.keep) ctx.close();
-      });
-      actions.appendChild(b);
-    });
-    if ((opts.actions || []).length) modal.appendChild(actions);
-
-    backdrop.appendChild(modal);
-    $('ssModalRoot').appendChild(backdrop);
-
-    var closed = false;
-    var ctx = {
-      root: modal,
-      body: body,
-      close: function () {
-        if (closed) return;
-        closed = true;
-        if (opts.onClose) opts.onClose();
-        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-      }
-    };
-    closeBtn.addEventListener('click', ctx.close);
-    backdrop.addEventListener('mousedown', function (e) { if (e.target === backdrop) ctx.close(); });
-    return ctx;
-  }
-
-  // ============ 加载遮罩 / 保存状态 ============
-
-  function setLoading(visible, text) {
-    var mask = $('ssLoadingMask');
-    if (!mask) return;
-    mask.hidden = !visible;
-    if (visible && text) {
-      var p = mask.querySelector('p');
-      if (p) p.textContent = text;
-    }
-  }
-
-  function setSaveStatus(cls, text) {
-    var el = $('ssSaveStatus');
-    if (!el) return;
-    el.className = 'ss-save-status' + (cls ? ' ' + cls : '');
-    el.textContent = text;
-  }
+  var $ = OC.$;
+  var escapeHtml = OC.escapeHtml;
+  var fmtTime = OC.fmtTime;
+  var debounce = OC.debounce;
+  var copyText = OC.copyText;
+  var csrfFetch = OC.createCsrfFetch(CFG);
+  var showToast = OC.showToast;
+  var openModal = OC.openModal;
+  var setLoading = OC.setLoading;
+  var setSaveStatus = OC.setSaveStatus;
 
   // ============ Univer Docs 初始化 ============
 
@@ -442,25 +279,16 @@
 
   // ============ 协同轮询 ============
 
-  function startPolling() {
-    if (pollTimer) clearInterval(pollTimer);
-    if (presenceTimer) clearInterval(presenceTimer);
-    if (beatTimer) clearInterval(beatTimer);
-
-    pollTimer = setInterval(pollChanges, CHANGES_POLL_MS);
-    presenceTimer = setInterval(pollPresence, PRESENCE_POLL_MS);
-    beatTimer = setInterval(beatPresence, PRESENCE_BEAT_MS);
-
-    pollChanges();
-    pollPresence();
-    beatPresence();
-  }
-
-  function stopPolling() {
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
-    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
-  }
+  var polling = OC.createPollingController({
+    pollChanges: pollChanges,
+    pollPresence: pollPresence,
+    beatPresence: beatPresence,
+    changesMs: CHANGES_POLL_MS,
+    presenceMs: PRESENCE_POLL_MS,
+    beatMs: PRESENCE_BEAT_MS
+  });
+  var startPolling = polling.start;
+  var stopPolling = polling.stop;
 
   function pollChanges() {
     csrfFetch(API.changes + '?since=' + (state.lastSeq || 0))
@@ -523,28 +351,7 @@
   }
 
   function renderPresenceBar(users) {
-    var bar = $('ssPresenceBar');
-    if (!bar) return;
-    bar.innerHTML = '';
-    if (!Array.isArray(users) || users.length === 0) return;
-    var shown = users.slice(0, 8);
-    shown.forEach(function (u) {
-      var el = document.createElement('span');
-      el.className = 'ss-presence-avatar';
-      el.style.background = hashColor(u.username);
-      el.textContent = (u.username || '?').charAt(0).toUpperCase();
-      var mode = u.mode === 'edit' ? '编辑中' : u.mode === 'cursor' ? '查看中' : '在线';
-      el.title = (u.username || '') + ' · ' + mode;
-      bar.appendChild(el);
-    });
-    if (users.length > 8) {
-      var more = document.createElement('span');
-      more.className = 'ss-presence-avatar';
-      more.style.background = '#94a3b8';
-      more.textContent = '+' + (users.length - 8);
-      more.title = '还有 ' + (users.length - 8) + ' 人在线';
-      bar.appendChild(more);
-    }
+    OC.renderPresenceBar(users);
   }
 
   // ============ 批注/评论 ============
@@ -723,65 +530,14 @@
   // ============ 分享 ============
 
   function openShareModal() {
-    var modal = openModal({ title: '🔗 分享文档', body: '<div class="ss-inline-loading">加载分享状态…</div>' });
-    csrfFetch(API.share)
-      .then(function (json) { renderShareModal(modal, json.data || {}); })
-      .catch(function (err) {
-        modal.body.innerHTML = '<p class="ss-inline-error">' + escapeHtml(err.message || '加载分享状态失败') + '</p>';
-      });
-  }
-
-  // /api/document/:id/share 返回 data = {shared,status,token,url,embedUrl,viewCount,createdAt}
-  function renderShareModal(modal, d) {
-    var bodyHtml;
-    if (d.shared && d.token) {
-      var link = location.origin + (d.url || '/share/' + d.token);
-      var embedUrl = location.origin + (d.embedUrl || ('/share/' + d.token + '/embed'));
-      var embedCode = '<iframe src="' + embedUrl + '" width="100%" height="640" frameborder="0" style="border:1px solid #e0e4ea;border-radius:12px;" loading="lazy" allowfullscreen></iframe>';
-      bodyHtml = (d.status !== 1 ? '<p class="ss-inline-error">分享当前处于停用状态。</p>' : '')
-        + '<div class="ss-share-stats"><b>浏览 ' + (d.viewCount || 0) + '</b>'
-        + (d.createdAt ? '<span>创建于 ' + escapeHtml(fmtTime(d.createdAt)) + '</span>' : '') + '</div>'
-        + '<div class="ss-field"><label>分享链接</label>'
-        + '<div class="ss-share-link-row">'
-        + '<input type="text" class="ss-input" readonly value="' + escapeHtml(link) + '" id="shareLinkInput">'
-        + '<button type="button" class="ss-btn" id="btnCopyShare">复制</button>'
-        + '<button type="button" class="ss-btn" id="btnOpenShare">打开</button>'
-        + '</div></div>'
-        + '<div class="ss-field"><label>嵌入代码（iframe）</label>'
-        + '<textarea class="ss-input" rows="2" readonly id="shareEmbedCode">' + escapeHtml(embedCode) + '</textarea></div>'
-        + '<p class="ss-hint">获得链接的人无需登录即可在线只读查看，分享页不支持下载。</p>'
-        + '<button type="button" class="ss-btn ss-btn-danger" id="btnCancelShare">停止分享</button>';
-    } else {
-      bodyHtml = '<p class="ss-hint">尚未开启分享，开启后所有获得链接的人可在线只读查看此文档。</p>'
-        + '<button type="button" class="ss-btn ss-btn-primary" id="btnEnableShare">开启分享</button>';
-    }
-    modal.body.innerHTML = bodyHtml;
-
-    if (d.shared && d.token) {
-      var link2 = modal.body.querySelector('#shareLinkInput').value;
-      modal.body.querySelector('#btnCopyShare').addEventListener('click', function () {
-        copyText(link2).then(function (ok) { showToast(ok ? '链接已复制' : '复制失败，请手动选择复制', ok ? 'success' : 'error'); });
-      });
-      modal.body.querySelector('#btnOpenShare').addEventListener('click', function () {
-        window.open(link2, '_blank', 'noopener');
-      });
-      modal.body.querySelector('#btnCancelShare').addEventListener('click', function () {
-        csrfFetch(API.share, { method: 'DELETE' })
-          .then(function () { showToast('分享已停止', 'success'); renderShareModal(modal, { shared: false }); })
-          .catch(function (err) { showToast(err.message || '操作失败', 'error'); });
-      });
-    } else {
-      var enableBtn = modal.body.querySelector('#btnEnableShare');
-      enableBtn.addEventListener('click', function () {
-        enableBtn.disabled = true;
-        csrfFetch(API.share, { method: 'POST', body: JSON.stringify({}) })
-          .then(function (json) {
-            showToast('分享已开启', 'success');
-            renderShareModal(modal, json.data || { shared: false });
-          })
-          .catch(function (err) { enableBtn.disabled = false; showToast(err.message || '操作失败', 'error'); });
-      });
-    }
+    OC.openShareDialog({
+      title: '🔗 分享文档',
+      apiShare: API.share,
+      embedHeight: 640,
+      enabledHint: '获得链接的人无需登录即可在线只读查看，分享页不支持下载。',
+      disabledHint: '尚未开启分享，开启后所有获得链接的人可在线只读查看此文档。',
+      csrfFetch: csrfFetch
+    });
   }
 
   // ============ 权限管理 ============
@@ -869,30 +625,14 @@
   }
 
   function openApplyPermModal() {
-    var bodyHtml = '<p class="ss-hint">您目前没有访问此文档的权限，可以申请以下权限：</p>'
-      + '<div class="ss-field"><label>申请权限类型</label><select id="applyPermType">';
-    Object.keys(PERM_NAMES).forEach(function (k) {
-      bodyHtml += '<option value="' + k + '">' + PERM_NAMES[k] + '</option>';
-    });
-    bodyHtml += '</select></div>'
-      + '<div class="ss-field"><label>申请理由（可选）</label><textarea id="applyReason" rows="3" maxlength="500"></textarea></div>';
-    var modal = openModal({
-      title: '🔓 申请权限',
-      body: bodyHtml,
-      actions: [
-        { label: '取消', className: '' },
-        {
-          label: '提交申请', className: 'ss-btn-primary',
-          onClick: function () {
-            var permType = modal.body.querySelector('#applyPermType').value;
-            var reason = modal.body.querySelector('#applyReason').value.trim();
-            csrfFetch(API.apply, { method: 'POST', body: JSON.stringify({ perm_type: permType, reason: reason }) })
-              .then(function () { modal.close(); showToast('申请已提交，等待管理员审批', 'success'); })
-              .catch(function (err) { showToast(err.message || '申请失败', 'error'); });
-            return false;
-          }
-        }
-      ]
+    OC.openApplyPermDialog({
+      hint: '您目前没有访问此文档的权限，可以申请以下权限：',
+      typeLabel: '申请权限类型',
+      reasonLabel: '申请理由（可选）',
+      submitLabel: '提交申请',
+      successMsg: '申请已提交，等待管理员审批',
+      apiApply: API.apply,
+      csrfFetch: csrfFetch
     });
   }
 

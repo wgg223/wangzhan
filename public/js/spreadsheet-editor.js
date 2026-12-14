@@ -1,4 +1,4 @@
-/* global UniverBundle */
+/* global UniverBundle, OfficeCommon */
 /**
  * Univer 在线表格编辑器前端逻辑
  * 页面：views/frontend/spreadsheet-editor.ejs（layout:false，无 utils.js，自带全部基础组件）
@@ -27,8 +27,8 @@
   var PRESENCE_POLL_MS = 4000; // 在线用户轮询
   var PRESENCE_BEAT_MS = 8000; // presence 心跳
   var MAX_BATCH_CELLS = 400; // 单批上报上限（后端 500）
-  var AVATAR_COLORS = ['#6366f1', '#059669', '#d97706', '#dc2626', '#0891b2', '#7c3aed', '#db2777', '#4d7c0f'];
-  var PERM_NAMES = { view: '查看', comment: '评论', edit: '编辑', download: '下载', copy: '创建副本' };
+  var OC = OfficeCommon;
+  var PERM_NAMES = OC.PERM_NAMES;
 
   // ============ 运行状态 ============
 
@@ -56,23 +56,19 @@
   var cellsTimer = null;
   var chartModal = null; // 图表模态框上下文 {close, ec: [echarts实例]}
 
-  // ============ 基础工具 ============
+  // ============ 基础工具（委托给 OfficeCommon） ============
 
-  function $(id) { return document.getElementById(id); }
-
-  function escapeHtml(v) {
-    return String(v === null || v === undefined ? '' : v)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
-
-  function fmtTime(v) {
-    if (!v) return '';
-    var d = new Date(String(v).replace(' ', 'T'));
-    if (isNaN(d.getTime())) return String(v);
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-  }
+  var $ = OC.$;
+  var escapeHtml = OC.escapeHtml;
+  var fmtTime = OC.fmtTime;
+  var hashColor = OC.hashColor;
+  var debounce = OC.debounce;
+  var copyText = OC.copyText;
+  var csrfFetch = OC.createCsrfFetch(CFG);
+  var showToast = OC.showToast;
+  var openModal = OC.openModal;
+  var setLoading = OC.setLoading;
+  var setSaveStatus = OC.setSaveStatus;
 
   function colName(c) {
     var s = '';
@@ -86,166 +82,6 @@
   }
 
   function a1(row, col) { return colName(col) + (row + 1); }
-
-  function hashColor(str) {
-    var h = 0;
-    var s = String(str || '');
-    for (var i = 0; i < s.length; i++) h = ((h * 31) + s.charCodeAt(i)) | 0;
-    return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length];
-  }
-
-  function debounce(fn, ms) {
-    var t = null;
-    return function () {
-      if (t) clearTimeout(t);
-      var args = arguments;
-      var self = this;
-      t = setTimeout(function () { t = null; fn.apply(self, args); }, ms);
-    };
-  }
-
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).then(function () {
-        return true;
-      }, function () { return legacyCopy(text); });
-    }
-    return Promise.resolve(legacyCopy(text));
-  }
-
-  function legacyCopy(text) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    var ok = false;
-    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-    document.body.removeChild(ta);
-    return ok;
-  }
-
-  // ============ 网络请求（CSRF + 统一错误） ============
-
-  function csrfFetch(url, options) {
-    var opt = options || {};
-    var headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': CFG.csrf || '' };
-    if (opt.headers) {
-      Object.keys(opt.headers).forEach(function (k) { headers[k] = opt.headers[k]; });
-    }
-    opt.headers = headers;
-    opt.credentials = 'same-origin';
-    return fetch(url, opt).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (json) {
-        if (!res.ok) {
-          var err = new Error((json && json.error) || ('请求失败（' + res.status + '）'));
-          err.status = res.status;
-          err.data = json || {};
-          throw err;
-        }
-        return json;
-      });
-    });
-  }
-
-  // ============ Toast ============
-
-  function showToast(msg, type, ms) {
-    var root = $('ssToastRoot');
-    if (!root) return;
-    var t = document.createElement('div');
-    t.className = 'ss-toast' + (type ? ' ss-toast-' + type : '');
-    t.textContent = String(msg || '');
-    root.appendChild(t);
-    setTimeout(function () {
-      t.classList.add('hiding');
-      setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300);
-    }, ms || 3200);
-  }
-
-  // ============ 模态框 ============
-
-  /**
-   * openModal({title, large, body(HTML 字符串或节点), actions:[{label, className, keep, onClick}],
-   *            onClose})
-   * 返回 {root, body, close}
-   */
-  function openModal(opts) {
-    var backdrop = document.createElement('div');
-    backdrop.className = 'ss-modal-backdrop';
-    var modal = document.createElement('div');
-    modal.className = 'ss-modal' + (opts.large ? ' ss-modal-lg' : '');
-
-    var head = document.createElement('div');
-    head.className = 'ss-modal-head';
-    head.innerHTML = '<h3>' + escapeHtml(opts.title || '') + '</h3>';
-    var closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'ss-modal-close';
-    closeBtn.innerHTML = '&times;';
-    head.appendChild(closeBtn);
-
-    var body = document.createElement('div');
-    body.className = 'ss-modal-body';
-    if (typeof opts.body === 'string') body.innerHTML = opts.body;
-    else if (opts.body) body.appendChild(opts.body);
-
-    modal.appendChild(head);
-    modal.appendChild(body);
-
-    var actions = document.createElement('div');
-    actions.className = 'ss-modal-actions';
-    (opts.actions || []).forEach(function (a) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ss-btn' + (a.className ? ' ' + a.className : '');
-      b.textContent = a.label;
-      b.addEventListener('click', function () {
-        var keep = a.onClick && a.onClick(ctx) === false;
-        if (!keep && !a.keep) ctx.close();
-      });
-      actions.appendChild(b);
-    });
-    if ((opts.actions || []).length) modal.appendChild(actions);
-
-    backdrop.appendChild(modal);
-    $('ssModalRoot').appendChild(backdrop);
-
-    var closed = false;
-    var ctx = {
-      root: modal,
-      body: body,
-      close: function () {
-        if (closed) return;
-        closed = true;
-        if (opts.onClose) opts.onClose();
-        if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-      }
-    };
-    closeBtn.addEventListener('click', ctx.close);
-    backdrop.addEventListener('mousedown', function (e) { if (e.target === backdrop) ctx.close(); });
-    return ctx;
-  }
-
-  // ============ 加载遮罩 / 保存状态 ============
-
-  function setLoading(visible, text) {
-    var mask = $('ssLoadingMask');
-    if (!mask) return;
-    mask.hidden = !visible;
-    if (visible && text) {
-      var p = mask.querySelector('p');
-      if (p) p.textContent = text;
-    }
-  }
-
-  function setSaveStatus(cls, text) {
-    var el = $('ssSaveStatus');
-    if (!el) return;
-    el.className = 'ss-save-status' + (cls ? ' ' + cls : '');
-    el.textContent = text;
-  }
 
   // ============ Univer 初始化与文档渲染 ============
 
@@ -763,12 +599,16 @@
 
   // ============ 轮询（增量变更 + 在线用户） ============
 
-  function startPolling() {
-    setInterval(pollChanges, CHANGES_POLL_MS);
-    setInterval(pollPresence, PRESENCE_POLL_MS);
-    setInterval(beatPresence, PRESENCE_BEAT_MS);
-    beatPresence();
-  }
+  var polling = OC.createPollingController({
+    pollChanges: pollChanges,
+    pollPresence: pollPresence,
+    beatPresence: beatPresence,
+    changesMs: CHANGES_POLL_MS,
+    presenceMs: PRESENCE_POLL_MS,
+    beatMs: PRESENCE_BEAT_MS
+  });
+  var startPolling = polling.start;
+  var stopPolling = polling.stop;
 
   function pollChanges() {
     if (!wb) return;
@@ -842,19 +682,15 @@
   }
 
   function renderPresenceBar(users) {
-    var bar = $('ssPresenceBar');
-    if (!bar) return;
-    bar.innerHTML = '';
-    users.slice(0, 8).forEach(function (u) {
-      var av = document.createElement('span');
-      av.className = 'ss-presence-avatar';
-      var name = u.username || '用户';
-      av.textContent = name.charAt(0).toUpperCase();
-      av.style.background = hashColor(name);
-      var modeText = u.mode === 'edit' ? '编辑中' : (u.mode === 'select' ? '查看中' : '在线');
-      av.title = name + ' · ' + (sheetNames[u.sheetId] || '工作表') + ' · ' + modeText +
-        (u.range ? '（' + a1(u.range.row, u.range.col) + '）' : '');
-      bar.appendChild(av);
+    OC.renderPresenceBar(users, {
+      defaultName: '用户',
+      showMore: false,
+      formatTitle: function (u) {
+        var name = u.username || '用户';
+        var modeText = u.mode === 'edit' ? '编辑中' : (u.mode === 'select' ? '查看中' : '在线');
+        return name + ' · ' + (sheetNames[u.sheetId] || '工作表') + ' · ' + modeText +
+          (u.range ? '（' + a1(u.range.row, u.range.col) + '）' : '');
+      }
     });
   }
 
@@ -2763,6 +2599,10 @@
         e.preventDefault();
         saveNow(true);
       }
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { flushCells(); stopPolling(); } else { startPolling(); }
     });
 
     window.addEventListener('beforeunload', function (e) {
