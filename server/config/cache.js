@@ -15,12 +15,14 @@ class MemoryCache {
 
     // 每5分钟清理过期缓存
     this._cleanupTimer = setInterval(() => this.cleanup(), 5 * 60 * 1000);
+    if (this._cleanupTimer.unref) this._cleanupTimer.unref();
     // 每30分钟输出缓存统计
     this._statsTimer = setInterval(() => {
       if (process.env.NODE_ENV === 'development') {
         console.log('[Cache]', JSON.stringify(this.getStats()));
       }
     }, 30 * 60 * 1000);
+    if (this._statsTimer.unref) this._statsTimer.unref();
   }
 
   /**

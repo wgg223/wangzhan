@@ -22,6 +22,7 @@ const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { renderError } = require('../../utils/response');
 const { queryCache } = require('../../config/cache');
+const { first } = require('../../utils/common');
 
 // ============ AI提示词管理（板块/分类/提示词） ============
 
@@ -49,11 +50,6 @@ function requireView(req, res, next) {
 function canManage(user, perms) {
   if (user.role === 'super_admin') return true;
   return hasPermKey(perms, 'prompts.manage');
-}
-
-// 取数组字段首元素（防御重复表单字段）
-function first(value) {
-  return Array.isArray(value) ? (value[0] || '') : (value || '');
 }
 
 // 从 Markdown 原文生成纯文本摘要（去除 # * ` > _ ~ - 等标记符，压缩空白，取前100字）

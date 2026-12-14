@@ -28,6 +28,7 @@ const {
   verifyRateLimitPass
 } = require('../services/captcha-challenge');
 const { resolveBeianInfo } = require('../utils/beian');
+const { getSafeReturnTo: commonSafeReturnTo } = require('../utils/common');
 
 // ============ 频率限制器 ============
 const registerLimiter = createRateLimiter({
@@ -210,12 +211,7 @@ function getModeInfo(mode, source, step) {
 
 // 校验登录后跳转地址：仅允许站内相对路径，非法回退默认页
 function getSafeReturnTo(returnTo, source) {
-  if (typeof returnTo === 'string' && returnTo.length > 0 && returnTo.length <= 500
-    && returnTo.startsWith('/') && !returnTo.startsWith('//')
-    && !returnTo.includes('\\') && !returnTo.includes('://')) {
-    return returnTo;
-  }
-  return source === 'image-share' ? '/image-share' : '/';
+  return commonSafeReturnTo(returnTo, source === 'image-share' ? '/image-share' : '/', 500);
 }
 
 // 检查是否需要图形验证码（该 IP 一小时内登录失败达到阈值）

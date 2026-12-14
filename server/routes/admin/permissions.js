@@ -19,7 +19,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, hasPermission, hasAnyPermission, canOperateUser, hasPermKey } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, canOperateUser, hasPermKey, invalidateUserPermCache } = require('../../middlewares/auth');
 const { clearUploadDecisionCache } = require('../../middlewares/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
@@ -204,6 +204,7 @@ router.post('/permissions/grant', isAuthenticated, hasPermission('permissions.gr
     db.run('INSERT INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
       [user_id, perm_key, req.session.user.id]);
     saveDatabase();
+    invalidateUserPermCache(user_id);
     clearUploadDecisionCache(user_id);
     if (targetUser) {
       logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'grant', target_type: 'permission', target_id: parseInt(user_id), target_title: targetUser.username, detail: '授予权限 ' + perm_key + ' 给用户：' + targetUser.username + (permRow.ultra_high_risk === 1 ? '（超高危权限）' : (permRow.high_risk === 1 ? '（高危权限）' : '')), ip: req.ip });
@@ -239,8 +240,18 @@ router.post('/permissions/batch-grant', isAuthenticated, hasPermission('permissi
   const granted = [];
   const skipped = [];
 
-  for (const pk of permKeys) {
-    const permRow = queryOne(db, 'SELECT id, high_risk FROM permissions WHERE perm_key = ?', [pk]);
+  const uniqKeys = Array.from(new Set(permKeys));
+  const ph = uniqKeys.map(() => '?').join(',');
+  const permMap = new Map(
+    queryAll(db, `SELECT perm_key, high_risk FROM permissions WHERE perm_key IN (${ph})`, uniqKeys)
+      .map(r => [r.perm_key, r])
+  );
+  const ownedSet = new Set(
+    queryAll(db, 'SELECT perm_key FROM user_permissions WHERE user_id = ?', [userId]).map(r => r.perm_key)
+  );
+
+  for (const pk of uniqKeys) {
+    const permRow = permMap.get(pk);
     if (!permRow) {
       skipped.push({ perm_key: pk, reason: '权限不存在' });
       continue;
@@ -249,8 +260,7 @@ router.post('/permissions/batch-grant', isAuthenticated, hasPermission('permissi
       skipped.push({ perm_key: pk, reason: '高危权限仅超级管理员可授予' });
       continue;
     }
-    const existing = queryOne(db, 'SELECT id FROM user_permissions WHERE user_id = ? AND perm_key = ?', [userId, pk]);
-    if (existing) {
+    if (ownedSet.has(pk)) {
       skipped.push({ perm_key: pk, reason: '已拥有' });
       continue;
     }
@@ -261,6 +271,7 @@ router.post('/permissions/batch-grant', isAuthenticated, hasPermission('permissi
 
   if (granted.length > 0) {
     saveDatabase();
+    invalidateUserPermCache(userId);
     clearUploadDecisionCache(userId);
     logActivity(db, {
       user_id: req.session.user.id,
@@ -308,6 +319,7 @@ router.post('/permissions/revoke', isAuthenticated, hasPermission('permissions.r
 
   db.run('DELETE FROM user_permissions WHERE user_id = ? AND perm_key = ?', [user_id, perm_key]);
   saveDatabase();
+  invalidateUserPermCache(user_id);
   clearUploadDecisionCache(user_id);
   if (targetUser) {
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'revoke', target_type: 'permission', target_id: parseInt(user_id), target_title: targetUser.username, detail: '撤销权限 ' + perm_key + ' 从用户：' + targetUser.username + (permRow.ultra_high_risk === 1 ? '（超高危权限）' : (permRow.high_risk === 1 ? '（高危权限）' : '')), ip: req.ip });
@@ -338,8 +350,15 @@ router.post('/permissions/batch-revoke', isAuthenticated, hasPermission('permiss
   const revoked = [];
   const skipped = [];
 
-  for (const pk of permKeys) {
-    const permRow = queryOne(db, 'SELECT id, high_risk FROM permissions WHERE perm_key = ?', [pk]);
+  const uniqKeys = Array.from(new Set(permKeys));
+  const ph = uniqKeys.map(() => '?').join(',');
+  const permMap = new Map(
+    queryAll(db, `SELECT perm_key, high_risk FROM permissions WHERE perm_key IN (${ph})`, uniqKeys)
+      .map(r => [r.perm_key, r])
+  );
+
+  for (const pk of uniqKeys) {
+    const permRow = permMap.get(pk);
     if (permRow && permRow.high_risk === 1 && !isSuper) {
       skipped.push({ perm_key: pk, reason: '高危权限仅超级管理员可撤销' });
       continue;
@@ -350,6 +369,7 @@ router.post('/permissions/batch-revoke', isAuthenticated, hasPermission('permiss
 
   if (revoked.length > 0) {
     saveDatabase();
+    invalidateUserPermCache(userId);
     clearUploadDecisionCache(userId);
     logActivity(db, {
       user_id: req.session.user.id,
@@ -472,6 +492,7 @@ router.post('/permissions/approve', isAuthenticated, requireApprovePerm, (req, r
       [req.session.user.id, req.session.user.id, application_id]);
   }
   saveDatabase();
+  invalidateUserPermCache(application.user_id);
   clearUploadDecisionCache(application.user_id);
 
   // 通知申请人审批通过

@@ -19,7 +19,7 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const { isAuthenticated, hasPermission, hasAnyPermission, isSuperAdmin, ROLE_HIERARCHY, ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin, validatePassword } = require('../../middlewares/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, isSuperAdmin, ROLE_HIERARCHY, ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin, validatePassword, invalidateUserPermCache } = require('../../middlewares/auth');
 const { saveDatabase, queryAll, queryOne, generateUid } = require('../../config/database');
 const { grantDefaultPermissions, grantAdminDefaultPermissions } = require('../../config/db-helpers');
 const { logActivity } = require('../../config/activity');
@@ -306,6 +306,7 @@ router.post('/users/role/:id', isAuthenticated, hasPermission('users.role.manage
     grantAdminDefaultPermissions(db, req.params.id, req.session.user.id);
   }
   saveDatabase();
+  invalidateUserPermCache(req.params.id);
   if (targetUser) {
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'user_role', target_id: parseInt(req.params.id), target_title: targetUser.username, detail: '修改用户角色（已二次确认）：' + targetUser.username + ' -> ' + role, ip: req.ip });
   }
@@ -356,6 +357,7 @@ router.post('/users/delete/:id', isAuthenticated, hasPermission('users.delete'),
     fsSafe.safeUnlink(filePath);
   });
   saveDatabase();
+  invalidateUserPermCache(req.params.id);
   if (targetUser) {
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'delete', target_type: 'user', target_id: parseInt(req.params.id), target_title: targetUser.username, detail: '删除用户：' + targetUser.username, ip: req.ip });
   }
@@ -477,6 +479,7 @@ router.post('/users/batch', isAuthenticated, isSuperAdmin, async (req, res) => {
     }
 
     const results = await runBatchUserAction(db, req.session.user, action, uniqIds, opts);
+    invalidateUserPermCache();
 
     logActivity(db, {
       user_id: req.session.user.id,
@@ -694,6 +697,7 @@ router.post('/users/import', isAuthenticated, hasPermission('users.create'), imp
             db.run('INSERT OR IGNORE INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
               [newUser.id, pk, req.session.user.id]);
           });
+          invalidateUserPermCache(newUser.id);
           importedPermCount += permKeys.length;
         }
       }

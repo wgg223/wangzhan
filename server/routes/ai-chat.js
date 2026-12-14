@@ -14,7 +14,6 @@ const crypto = require('crypto');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { isAuthenticated, hasFrontendPermission, hasPermKey } = require('../middlewares/auth');
-const { queryCache } = require('../config/cache');
 const { logActivity } = require('../config/activity');
 const { getSettings } = require('../utils/settings');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
@@ -24,17 +23,7 @@ const uiPrefs = require('../services/ai-chat/ui-prefs');
 const { checkQuota, acquireQuotaSlot } = require('../services/ai-chat/quota');
 const { refreshSummary, getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill } = require('../services/ai-chat/memory');
 const { resolveModel, fetchModelList, validateProviderEndpoint } = require('../services/ai-chat/provider');
-
-// 缓存包装：对查询结果进行短时间缓存（10秒）
-function cachedQuery(cacheKey, db, sql, params = []) {
-  const key = `${cacheKey}:${sql}:${JSON.stringify(params)}`;
-  let result = queryCache.get(key);
-  if (result === null) {
-    result = queryAll(db, sql, params);
-    queryCache.set(key, result, 10);
-  }
-  return result;
-}
+const { cachedQuery } = require('../utils/common');
 
 // ============ AI 聊天模块 ============
 
@@ -427,6 +416,7 @@ function streamCompletionResponse(req, res, runFn) {
 
   const abortController = new AbortController();
   const heartbeat = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) { /* ignore */ } }, 15000);
+  if (heartbeat.unref) heartbeat.unref();
   res.on('close', () => {
     clearInterval(heartbeat);
     abortController.abort();

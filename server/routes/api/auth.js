@@ -29,13 +29,14 @@ const { loginLimiter } = require('../../middlewares/rate-limiter');
 const { createChallenge, consumeVerifiedToken } = require('../../services/captcha-challenge');
 const { verifyTOTP } = require('../../services/two-factor-auth');
 const { isUnsafeUserText } = require('../../utils/html-sanitizer');
+const { boundedSet } = require('../../utils/common');
 
 const router = express.Router();
 
 // 图形验证码（内存存储，5分钟过期，用后即焚，上限10000条防OOM）
 const captchaStore = new Map();        // key=验证码ID → { text, expires }
 const CAPTCHA_TTL = 5 * 60 * 1000;     // 验证码有效期 5 分钟
-const MAX_CAPTCHA_STORE = 10000;       // 内存上限，超出删最旧
+const MAX_CAPTCHA_STORE = 2000;        // 内存上限，超出优先清理过期再按 FIFO 淘汰
 
 // 2FA 登录挑战（密码已验证、待 TOTP 二次确认，5分钟过期，最多 5 次尝试）
 const totpChallengeStore = new Map();  // key=挑战ID → { userId, expires, attempts }
@@ -43,7 +44,7 @@ const TOTP_CHALLENGE_TTL = 5 * 60 * 1000;
 const MAX_TOTP_ATTEMPTS = 5;
 
 // 每 10 分钟清理一次两个内存存储中的过期条目
-setInterval(() => {
+const apiAuthCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [id, record] of captchaStore.entries()) {
     if (record.expires < now) captchaStore.delete(id);
@@ -52,6 +53,7 @@ setInterval(() => {
     if (record.expires < now) totpChallengeStore.delete(id);
   }
 }, 10 * 60 * 1000);
+if (apiAuthCleanupTimer.unref) apiAuthCleanupTimer.unref();
 
 /**
  * 清洗用户对象：只返回安全字段，绝不外泄 password/totp_secret 等敏感字段
@@ -89,12 +91,8 @@ router.get('/captcha', (req, res) => {
   }
   const captcha = generateCaptcha();
   const id = crypto.randomBytes(8).toString('hex');   // 随机验证码 ID
-  // 超出上限时清理最旧条目防止 OOM
-  if (captchaStore.size >= MAX_CAPTCHA_STORE) {
-    const oldest = captchaStore.keys().next().value;   // Map 迭代顺序=插入顺序，取最旧
-    captchaStore.delete(oldest);
-  }
-  captchaStore.set(id, { text: captcha.text, expires: Date.now() + CAPTCHA_TTL });
+  const now = Date.now();
+  boundedSet(captchaStore, id, { text: captcha.text, expires: now + CAPTCHA_TTL }, MAX_CAPTCHA_STORE, r => r.expires < now);
   res.json({ captcha_id: id, svg: captcha.data });
 });
 
@@ -264,12 +262,14 @@ router.post('/login', loginLimiter, (req, res) => {
   // 2FA：开启两步验证后签发挑战，客户端携 totp_challenge + totp_code 二次提交
   if (user.totp_enabled === 1) {
     const newChallengeId = crypto.randomBytes(8).toString('hex');
-    // 超出上限清理最旧（与验证码存储共用上限）
-    if (totpChallengeStore.size >= MAX_CAPTCHA_STORE) {
-      const oldest = totpChallengeStore.keys().next().value;
-      totpChallengeStore.delete(oldest);
-    }
-    totpChallengeStore.set(newChallengeId, { userId: user.id, expires: Date.now() + TOTP_CHALLENGE_TTL, attempts: 0 });
+    const now = Date.now();
+    boundedSet(
+      totpChallengeStore,
+      newChallengeId,
+      { userId: user.id, expires: now + TOTP_CHALLENGE_TTL, attempts: 0 },
+      MAX_CAPTCHA_STORE,
+      r => r.expires < now
+    );
     return res.json({ requires_totp: true, totp_challenge: newChallengeId });
   }
 

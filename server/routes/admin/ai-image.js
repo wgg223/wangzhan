@@ -21,18 +21,9 @@ const { encrypt } = require('../../config/crypto-secure');
 const { getSettings, upsertSettings } = require('../../utils/settings');
 const { fetchProviderModels, fetchProviderBalance, getProviderConfig, providers, getDefaultImageProviderKey, syncProviderModels, listTemplates, resolveAdapterKey } = require('../../services/image-gen');
 const { UPLOAD_ROOT } = require('../../services/image-gen/utils');
+const { first, toInt } = require('../../utils/common');
 
 // ============ AI 生图管理（服务商/密钥/限额/记录） ============
-
-// 取数组字段首元素（防御重复表单字段）
-function first(value) {
-  return Array.isArray(value) ? (value[0] || '') : (value || '');
-}
-
-function toInt(value, fallback) {
-  const n = parseInt(value, 10);
-  return Number.isNaN(n) ? fallback : n;
-}
 
 // 解析 models JSON 输入（接受 JSON 数组文本，逗号/换行分隔）
 function parseModelsInput(value) {

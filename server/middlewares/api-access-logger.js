@@ -7,6 +7,7 @@
  * - 表行数超过上限时自动清理最旧记录（保留 20000 行）
  */
 const { getDb, queryOne, saveDatabase } = require('../config/database');
+const { boundedSet } = require('../utils/common');
 
 const MAX_ROWS = 20000;          // 日志表行数上限
 const CLEAN_BATCH = 2000;        // 每次超限清理的条数
@@ -28,10 +29,7 @@ function shouldLog(req) {
   const now = Date.now();
   const last = recentGets.get(key);
   if (last && now - last < GET_THROTTLE_MS) return false;  // 节流期内跳过
-  recentGets.set(key, now);
-  if (recentGets.size > GET_THROTTLE_MAX) {
-    recentGets.clear();    // 缓存过大时整体清空（可接受：仅影响节流精度）
-  }
+  boundedSet(recentGets, key, now, GET_THROTTLE_MAX, ts => now - ts >= GET_THROTTLE_MS);
   return true;
 }
 

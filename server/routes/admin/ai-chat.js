@@ -30,18 +30,10 @@ const { resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings, fet
 const { embedDocument, invalidateRagCache } = require('../../services/ai-chat/rag');
 const { normalizeError } = require('../../services/ai-chat/utils');
 const { parseWorldBook } = require('../../utils/world-book-parse');
+const { first, toInt } = require('../../utils/common');
 const characterCards = require('../../services/ai-chat/characters');
 
 // ============ AI 聊天管理（模型/角色/设置/知识库/配额） ============
-
-function first(value) {
-  return Array.isArray(value) ? (value[0] || '') : (value || '');
-}
-
-function toInt(value, fallback) {
-  const n = parseInt(value, 10);
-  return Number.isNaN(n) ? fallback : n;
-}
 
 // ============ 总览页 ============
 
@@ -506,8 +498,12 @@ router.post('/ai-chat/world-book-defaults/batch-delete', isAuthenticated, hasPer
   if (!ids.length) return res.status(400).json({ error: '请选择要删除的条目' });
   const ph = ids.map(() => '?').join(',');
   const rows = queryAll(db, `SELECT id, key FROM ai_default_world_book WHERE id IN (${ph})`, ids);
-  rows.forEach(r => db.run('DELETE FROM ai_default_world_book WHERE id = ?', [r.id]));
-  saveDatabase();
+  if (rows.length) {
+    const matchedIds = rows.map(r => r.id);
+    const mPh = matchedIds.map(() => '?').join(',');
+    db.run(`DELETE FROM ai_default_world_book WHERE id IN (${mPh})`, matchedIds);
+    saveDatabase();
+  }
   rows.forEach(r => logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'batch-delete', target_type: 'ai_default_world_book', target_id: r.id, target_title: r.key || '（常驻）', detail: `批量删除默认世界书条目（本批 ${rows.length} 条）：${r.key || '（常驻）'}`, ip: req.ip }));
   res.json({ success: true, message: `已删除 ${rows.length} 条`, data: { deleted: rows.length } });
 });
@@ -520,8 +516,12 @@ router.post('/ai-chat/world-book-defaults/batch-enabled', isAuthenticated, hasPe
   const enabled = String(first(req.body.enabled)) === '0' ? 0 : 1;
   const ph = ids.map(() => '?').join(',');
   const rows = queryAll(db, `SELECT id, key FROM ai_default_world_book WHERE id IN (${ph})`, ids);
-  rows.forEach(r => db.run('UPDATE ai_default_world_book SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [enabled, r.id]));
-  saveDatabase();
+  if (rows.length) {
+    const matchedIds = rows.map(r => r.id);
+    const mPh = matchedIds.map(() => '?').join(',');
+    db.run(`UPDATE ai_default_world_book SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id IN (${mPh})`, [enabled, ...matchedIds]);
+    saveDatabase();
+  }
   rows.forEach(r => logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: enabled ? 'batch-enable' : 'batch-disable', target_type: 'ai_default_world_book', target_id: r.id, target_title: r.key || '（常驻）', detail: `批量${enabled ? '启用' : '停用'}默认世界书条目（本批 ${rows.length} 条）：${r.key || '（常驻）'}`, ip: req.ip }));
   res.json({ success: true, message: `已${enabled ? '启用' : '停用'} ${rows.length} 条`, data: { updated: rows.length, enabled } });
 });
@@ -534,8 +534,12 @@ router.post('/ai-chat/world-book-defaults/batch-constant', isAuthenticated, hasP
   const constant = String(first(req.body.constant)) === '1' || String(first(req.body.constant)) === 'on' ? 1 : 0;
   const ph = ids.map(() => '?').join(',');
   const rows = queryAll(db, `SELECT id, key FROM ai_default_world_book WHERE id IN (${ph})`, ids);
-  rows.forEach(r => db.run('UPDATE ai_default_world_book SET constant = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [constant, r.id]));
-  saveDatabase();
+  if (rows.length) {
+    const matchedIds = rows.map(r => r.id);
+    const mPh = matchedIds.map(() => '?').join(',');
+    db.run(`UPDATE ai_default_world_book SET constant = ?, updated_at = CURRENT_TIMESTAMP WHERE id IN (${mPh})`, [constant, ...matchedIds]);
+    saveDatabase();
+  }
   rows.forEach(r => logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'batch-constant', target_type: 'ai_default_world_book', target_id: r.id, target_title: r.key || '（常驻）', detail: `批量${constant ? '设为常驻' : '取消常驻'}默认世界书条目（本批 ${rows.length} 条）：${r.key || '（常驻）'}`, ip: req.ip }));
   res.json({ success: true, message: `已${constant ? '设为常驻' : '取消常驻'} ${rows.length} 条`, data: { updated: rows.length, constant } });
 });
@@ -550,8 +554,12 @@ router.post('/ai-chat/world-book-defaults/batch-position', isAuthenticated, hasP
   if (!position) return res.status(400).json({ error: '无效的注入位置' });
   const ph = ids.map(() => '?').join(',');
   const rows = queryAll(db, `SELECT id, key FROM ai_default_world_book WHERE id IN (${ph})`, ids);
-  rows.forEach(r => db.run('UPDATE ai_default_world_book SET position = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [position, r.id]));
-  saveDatabase();
+  if (rows.length) {
+    const matchedIds = rows.map(r => r.id);
+    const mPh = matchedIds.map(() => '?').join(',');
+    db.run(`UPDATE ai_default_world_book SET position = ?, updated_at = CURRENT_TIMESTAMP WHERE id IN (${mPh})`, [position, ...matchedIds]);
+    saveDatabase();
+  }
   rows.forEach(r => logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'batch-position', target_type: 'ai_default_world_book', target_id: r.id, target_title: r.key || '（常驻）', detail: `批量修改默认世界书注入位置为 ${position}（本批 ${rows.length} 条）：${r.key || '（常驻）'}`, ip: req.ip }));
   res.json({ success: true, message: `已修改 ${rows.length} 条位置`, data: { updated: rows.length, position } });
 });
@@ -914,24 +922,36 @@ router.get('/ai-chat/roles/all', isAuthenticated, requireSuperAdminJson, (req, r
   });
 });
 
-// 全站角色卡统计（治理面板首屏）
+// 全站角色卡统计（治理面板首屏：单次聚合 + 分组统计替代多次全表扫描）
 router.get('/ai-chat/roles/all/stats', isAuthenticated, requireSuperAdminJson, (req, res) => {
   const db = req.db;
-  const one = (sql, params) => { const r = queryOne(db, sql, params || []); return r ? r.c : 0; };
+  const agg = queryOne(db, `SELECT
+    COUNT(*) AS total,
+    COALESCE(SUM(CASE WHEN is_official = 1 THEN 1 ELSE 0 END), 0) AS official,
+    COALESCE(SUM(CASE WHEN is_shared = 1 THEN 1 ELSE 0 END), 0) AS shared,
+    COALESCE(SUM(CASE WHEN world_book <> '' THEN 1 ELSE 0 END), 0) AS with_book,
+    COALESCE(SUM(import_count), 0) AS imports,
+    COALESCE(SUM(view_count), 0) AS views
+    FROM ai_roles`) || {};
+  const blockedRow = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_role_blocks');
+  const sourceCounts = new Map(
+    queryAll(db, 'SELECT source_type, COUNT(*) AS c FROM ai_roles GROUP BY source_type')
+      .map(r => [r.source_type, r.c])
+  );
   res.json({
     success: true,
     data: {
-      total: one('SELECT COUNT(*) AS c FROM ai_roles'),
-      official: one('SELECT COUNT(*) AS c FROM ai_roles WHERE is_official = 1'),
-      shared: one('SELECT COUNT(*) AS c FROM ai_roles WHERE is_shared = 1'),
-      blocked: one('SELECT COUNT(*) AS c FROM ai_role_blocks'),
+      total: agg.total || 0,
+      official: agg.official || 0,
+      shared: agg.shared || 0,
+      blocked: blockedRow ? blockedRow.c : 0,
       by_source: characterCards.SOURCE_TYPES.map(t => ({
         source_type: t,
-        count: one('SELECT COUNT(*) AS c FROM ai_roles WHERE source_type = ?', [t])
+        count: sourceCounts.get(t) || 0
       })),
-      with_book: one("SELECT COUNT(*) AS c FROM ai_roles WHERE world_book <> ''"),
-      imports: one('SELECT COALESCE(SUM(import_count), 0) AS c FROM ai_roles'),
-      views: one('SELECT COALESCE(SUM(view_count), 0) AS c FROM ai_roles'),
+      with_book: agg.with_book || 0,
+      imports: agg.imports || 0,
+      views: agg.views || 0,
       top_shared: queryAll(db, `SELECT r.id, r.name, r.import_count, r.view_count, u.username AS owner_name
         FROM ai_roles r LEFT JOIN users u ON u.id = r.user_id
         WHERE r.is_shared = 1 ORDER BY r.import_count DESC, r.view_count DESC LIMIT 10`),

@@ -1,4 +1,53 @@
 const { queryAll, getDb, queryOne } = require('../config/database');
+const { boundedSet } = require('../utils/common');
+
+const PERM_CACHE_TTL_MS = 30000;
+const PERM_CACHE_MAX = 2000;
+const permKeyCache = new Map();
+let allPermKeysCache = null;
+let permCacheBoundDb = null;
+
+function ensurePermCacheDb(db) {
+  if (db && permCacheBoundDb !== db) {
+    permKeyCache.clear();
+    allPermKeysCache = null;
+    permCacheBoundDb = db;
+  }
+}
+
+function parseSqlUtcMs(raw) {
+  if (!raw) return Infinity;
+  const s = String(raw).trim();
+  const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? s.replace(' ', 'T') + 'Z' : s;
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? ts : Infinity;
+}
+
+function getCachedAllPermKeys(db) {
+  if (!db) return [];
+  ensurePermCacheDb(db);
+  const now = Date.now();
+  if (allPermKeysCache && allPermKeysCache.expiresAt > now) {
+    return allPermKeysCache.keys.slice();
+  }
+  const allPerms = queryAll(db, 'SELECT perm_key FROM permissions');
+  const keys = (allPerms || []).map(p => p.perm_key);
+  allPermKeysCache = { keys, expiresAt: now + 60000 };
+  return keys.slice();
+}
+
+/**
+ * 主动失效用户权限缓存：权限授予/撤权/审批通过/角色变更/去重完成后调用。
+ * 不传 userId 时清空全量缓存。
+ */
+function invalidateUserPermCache(userId) {
+  if (userId === undefined || userId === null) {
+    permKeyCache.clear();
+    allPermKeysCache = null;
+    return;
+  }
+  permKeyCache.delete(String(userId));
+}
 
 // 权限等级定义（数值越大权限越高）
 const ROLE_HIERARCHY = {
@@ -76,12 +125,7 @@ function isSuperAdmin(req, res, next) {
   if (req.session && req.session.user && req.session.user.role === 'super_admin') {
     // 设置完整权限列表供布局模板使用
     const db = getDb();
-    if (db) {
-      const allPerms = queryAll(db, 'SELECT perm_key FROM permissions');
-      res.locals.userPermissions = allPerms.map(p => p.perm_key);
-    } else {
-      res.locals.userPermissions = [];
-    }
+    res.locals.userPermissions = db ? getCachedAllPermKeys(db) : [];
     return next();
   }
   // 无权限时静默重定向到首页，避免出现"无法访问"错误
@@ -147,12 +191,34 @@ function hasPermKey(userPermKeys, permKey) {
   return false;
 }
 
-// 查询用户有效权限键（过滤已过期的权限；expires_at 为过去时间即失效）
+// 查询用户有效权限键（过滤已过期的权限；带 30s 有界缓存并在权限到期前提前失效）
 function getUserPermKeys(db, userId) {
+  if (!db || userId === undefined || userId === null) return [];
+  ensurePermCacheDb(db);
+  const key = String(userId);
+  const now = Date.now();
+  const cached = permKeyCache.get(key);
+  if (cached && cached.cacheUntil > now) {
+    return cached.keys.slice();
+  }
+
   const rows = queryAll(db,
-    "SELECT perm_key FROM user_permissions WHERE user_id = ? AND (expires_at IS NULL OR expires_at > datetime('now'))",
+    "SELECT perm_key, expires_at FROM user_permissions WHERE user_id = ? AND (expires_at IS NULL OR expires_at > datetime('now'))",
     [userId]);
-  return (rows || []).map(r => r.perm_key);
+  const keys = [];
+  let minExpiryMs = Infinity;
+  for (const r of (rows || [])) {
+    keys.push(r.perm_key);
+    if (r.expires_at) {
+      const expMs = parseSqlUtcMs(r.expires_at);
+      if (expMs < minExpiryMs) minExpiryMs = expMs;
+    }
+  }
+  const cacheUntil = Math.min(now + PERM_CACHE_TTL_MS, minExpiryMs);
+  if (cacheUntil > now) {
+    boundedSet(permKeyCache, key, { keys, cacheUntil }, PERM_CACHE_MAX, v => v.cacheUntil <= now);
+  }
+  return keys.slice();
 }
 
 /**
@@ -170,13 +236,7 @@ function resolveUserPermKeys(req) {
   }
   const db = req.db || getDb();
   if (!db) return [];
-  let keys;
-  if (user.role === 'super_admin') {
-    const allPerms = queryAll(db, 'SELECT perm_key FROM permissions');
-    keys = (allPerms || []).map(p => p.perm_key);
-  } else {
-    keys = getUserPermKeys(db, user.id);
-  }
+  const keys = user.role === 'super_admin' ? getCachedAllPermKeys(db) : getUserPermKeys(db, user.id);
   req._userPermKeys = keys;
   req._userPermCacheUserId = user.id;
   return keys;
@@ -493,6 +553,7 @@ function validatePassword(password) {
 module.exports = {
   isAuthenticated, isSuperAdmin, isAdmin, hasPermission, hasAnyPermission, canAccessAdmin,
   getUserPermissions, getUserPermKeys, resolveUserPermKeys, userCanAccess, GUEST_PUBLIC_PERMS,
+  invalidateUserPermCache,
   canEditArticle, ROLE_HIERARCHY, ROLE_WHITELIST,
   canOperateUser, ensureAtLeastOneActiveSuperAdmin,
   isAdminRole, canManageArticle, canManageMedia, hasFrontendPermission,

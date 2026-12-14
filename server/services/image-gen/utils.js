@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { safeFetchBuffer } = require('../../utils/safe-fetch');
+const { sleep } = require('../../utils/common');
 
 // 生成图存储根目录（web 可访问）
 const UPLOAD_ROOT = path.join(__dirname, '../../../public/uploads/ai-images');
@@ -314,17 +315,6 @@ function normalizeError(err) {
   if (err.code === 'FETCH_FAILED') return err.message;
   if (err.message && err.message !== '') return err.message;
   return '生成失败，请稍后再试';
-}
-
-/**
- * 小睡（轮询用）
- * @param {number} ms
- * @returns {Promise<void>}
- */
-function sleep(ms) {
-  return new Promise(resolve => {
-    setTimeout(resolve, ms);
-  });
 }
 
 module.exports = {

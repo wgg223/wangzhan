@@ -45,6 +45,7 @@ const { resolveBeianInfo } = require('./utils/beian');
 const securityChallengeRoutes = require('./routes/security-challenge');
 const { protectUploads } = require('./middlewares/upload-protect');
 const { activityLogger } = require('./middlewares/activity-logger');
+const { compressionMiddleware } = require('./middlewares/compression');
 const cdnConfig = require('../cdn-config');
 
 const app = express();
@@ -114,6 +115,44 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   monitor.recordRequest();
   next();
+});
+
+// ============ 响应压缩 & 公开静态快路径 ============
+app.use(compressionMiddleware);
+
+const PUBLIC_STATIC_PREFIXES = ['/css/', '/js/', '/fonts/', '/vendor/', '/pwa/', '/assets/'];
+const PUBLIC_STATIC_FILES = new Set(['/favicon.ico', '/favicon.png', '/robots.txt', '/manifest.json', '/sw.js']);
+const isPublicStaticPath = (p) => PUBLIC_STATIC_PREFIXES.some(prefix => p.startsWith(prefix)) || PUBLIC_STATIC_FILES.has(p);
+
+const publicStaticMiddleware = express.static(path.join(__dirname, '../public'), {
+  maxAge: '30d',
+  etag: true,
+  lastModified: true,
+  setHeaders: (res, filePath) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.includes('/uploads/') || filePath.includes('\\uploads\\')) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      return;
+    }
+    if (filePath.endsWith('.css')) {
+      res.setHeader('Content-Type', 'text/css; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (filePath.endsWith('.js')) {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (filePath.match(/\.(jpg|jpeg|png|gif|ico|svg|webp)$/)) {
+      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
+    } else if (filePath.match(/\.(woff|woff2|ttf|eot)$/)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+  }
+});
+
+app.use((req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !isPublicStaticPath(req.path)) {
+    return next();
+  }
+  return publicStaticMiddleware(req, res, next);
 });
 
 app.use(require('cookie-parser')());
@@ -216,6 +255,7 @@ app.use((req, res, next) => {
 // ============ 模板引擎 ============
 app.use(expressLayouts);
 app.set('view engine', 'ejs');
+app.set('view cache', process.env.DISABLE_VIEW_CACHE !== '1');
 app.set('views', path.join(__dirname, '../views'));
 app.set('layout', 'frontend/layout');
 app.locals.jsJson = function (value) {
@@ -269,10 +309,11 @@ app.use((req, res, next) => {
   // AI 站页面里的“返回主站”必须回到主站域名：AI 域名根路径已改为进入 AI 聊天，
   // 不能再用相对根路径 /（会回到聊天页）
   res.locals.mainSiteUrl = getMainSiteUrl(req.db) || '';
-  if (req.session && !req.session.doubleSubmitToken) {
+  const isStatelessProbe = req.path === '/health' || req.path.startsWith('/api/v1/');
+  if (!isStatelessProbe && req.session && !req.session.doubleSubmitToken) {
     req.session.doubleSubmitToken = generateToken();
   }
-  res.locals.csrfToken = (req.session && req.session.doubleSubmitToken) || '';
+  res.locals.csrfToken = (!isStatelessProbe && req.session && req.session.doubleSubmitToken) || '';
   res.locals.cdn = cdnConfig;
   res.locals.showBindEmailPrompt = false;
 
@@ -308,28 +349,7 @@ app.use((req, res, next) => {
 // ============ 上传目录保护 + 静态资源 ============
 // 顺序必须是：session → req.db/全局上下文 → protectUploads → express.static
 app.use(protectUploads);
-app.use(express.static(path.join(__dirname, '../public'), {
-  maxAge: '30d',
-  etag: true,
-  lastModified: true,
-  setHeaders: (res, filePath) => {
-    if (filePath.includes('/uploads/') || filePath.includes('\\uploads\\')) {
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-      return;
-    }
-    if (filePath.endsWith('.css')) {
-      res.setHeader('Content-Type', 'text/css; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.endsWith('.js')) {
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.match(/\.(jpg|jpeg|png|gif|ico|svg|webp)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
-    } else if (filePath.match(/\.(woff|woff2|ttf|eot)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    }
-  }
-}));
+app.use(publicStaticMiddleware);
 
 // ============ 全局操作日志 ============
 app.use(activityLogger);

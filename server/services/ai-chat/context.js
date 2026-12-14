@@ -21,6 +21,7 @@
 const { queryAll, queryOne } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
 const { estimateTokens } = require('./utils');
+const { boundedSet } = require('../../utils/common');
 const { buildMemoryBlock, memorySettings, getRounds, getRoundSummaryMap, recallRounds, buildRecallBlock } = require('./memory');
 const { searchRag, buildRagBlock } = require('./rag');
 const { getRegexScripts, applyPromptRegex } = require('./regex');
@@ -593,7 +594,8 @@ function getTemplateContent(db, conv) {
   if (hit && Date.now() - hit.ts < 60000) return hit.content;
   const tpl = queryOne(db, 'SELECT content FROM ai_prompt_templates WHERE id = ?', [id]);
   const content = (tpl && tpl.content) || '';
-  templateCache.set(id, { content, ts: Date.now() });
+  const now = Date.now();
+  boundedSet(templateCache, id, { content, ts: now }, 200, v => now - v.ts >= 60000);
   return content;
 }
 

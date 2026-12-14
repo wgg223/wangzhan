@@ -18,34 +18,13 @@ const AdmZip = require('adm-zip');   // zip 压缩库（生成备份包）
 const { queryOne, queryAll, getDb, saveDatabase, getDbPath } = require('../../config/database');
 const { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit } = require('../../middlewares/api-auth');
 const { canOperateUser } = require('../../middlewares/auth');
+const { toInt, formatSize } = require('../../utils/common');
 
 const router = express.Router();
 router.use(apiAuth, apiRequireAdmin, apiAdminAudit);
 
 const projectRoot = path.join(__dirname, '../../..');   // 项目根目录
 const backupDir = path.join(projectRoot, 'backups');    // 备份文件存放目录
-
-/**
- * 安全转整数
- * @param {*} v - 输入值
- * @param {number} def - 默认值
- * @returns {number}
- */
-function toInt(v, def = 0) {
-  const n = parseInt(v);
-  return isNaN(n) ? def : n;
-}
-
-/**
- * 格式化字节数
- * @param {number} bytes
- * @returns {string}
- */
-function formatSize(bytes) {
-  if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
-  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + ' KB';
-  return bytes + ' B';
-}
 
 // ============ 操作日志 ============
 // 仅超管可查全站操作日志（分页）

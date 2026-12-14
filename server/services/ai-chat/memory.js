@@ -13,6 +13,7 @@ const { queryAll, queryOne, saveDatabase, getDb } = require('../../config/databa
 const { getSettings } = require('../../utils/settings');
 const { callChatCompletion, callEmbeddings, resolveEmbeddings } = require('./provider');
 const { cosineSimilarity } = require('./utils');
+const { sleep, boundedSet } = require('../../utils/common');
 
 const ROUND_SUMMARY_PROMPT =
   '你负责为单轮对话生成简明的长期记忆摘要。' +
@@ -43,8 +44,6 @@ function memorySettings() {
     groupSize: Math.max(parseInt(s.ai_memory_group_size, 10) || 5, 1)
   };
 }
-
-function sleep(ms) { return new Promise(r => { setTimeout(r, ms); }); }
 
 // ============ 回复锁（补录等待用） ============
 
@@ -341,12 +340,19 @@ function startBackfill(db, conv, modelInfo, phases) {
   if (wantVectors && !embCfg) {
     return { ok: false, error: '增强模式补录需要先配置向量模型' };
   }
+  const now = Date.now();
   const job = {
     convId: conv.id, running: true, waiting: false, error: null,
     phase: 'summaries', phaseIndex: 0, done: 0, total: 0,
-    startedAt: Date.now(), phaseStartedAt: Date.now(), etaMs: null, finished: false
+    startedAt: now, phaseStartedAt: now, etaMs: null, finished: false
   };
-  backfillJobs.set(conv.id, job);
+  boundedSet(
+    backfillJobs,
+    conv.id,
+    job,
+    500,
+    v => !v.running && (now - (v.finishedAt || v.startedAt)) > 10 * 60 * 1000
+  );
 
   (async () => {
     try {
@@ -401,9 +407,9 @@ function startBackfill(db, conv, modelInfo, phases) {
         }
       }
 
-      job.running = false; job.finished = true; job.waiting = false;
+      job.running = false; job.finished = true; job.waiting = false; job.finishedAt = Date.now();
     } catch (err) {
-      job.running = false; job.finished = true; job.waiting = false; job.error = err.message || '补录失败';
+      job.running = false; job.finished = true; job.waiting = false; job.finishedAt = Date.now(); job.error = err.message || '补录失败';
       console.error('[ai-chat] 补录失败:', err.message);
     }
   })();

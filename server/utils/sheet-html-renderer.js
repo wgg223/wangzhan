@@ -18,6 +18,8 @@ const DEFAULT_ROW_HEADER_WIDTH = 44;
 const H_ALIGN = { 1: 'left', 2: 'center', 3: 'right', 4: 'justify' };
 const V_ALIGN = { 1: 'top', 2: 'middle', 3: 'bottom' };
 
+const { esc } = require('./common');
+
 // Univer BorderStyleTypes 映射（线宽 + 线型）
 const BORDER_STYLE_MAP = {
   1: '1px solid',
@@ -34,12 +36,6 @@ const BORDER_STYLE_MAP = {
   12: '2px solid',
   13: '3px solid'
 };
-
-function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 
 /** 颜色安全闸：只放行十六进制 / rgb(a) / 纯色名，避免把内容里的字符串当 CSS 值拼进 style */
 function safeColor(value) {

@@ -15,6 +15,10 @@ const session = require('express-session'); // 基类 session.Store（EventEmitt
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 默认 24 小时，与会话 cookie maxAge 一致
 const DEFAULT_CLEANUP_MS = 15 * 60 * 1000; // 过期会话清理周期：15 分钟
+const SESSION_CACHE_TTL_MS = 5000;         // 进程内短读缓存 5 秒（set/destroy 精准失效）
+const SESSION_CACHE_MAX = 500;
+const TOUCH_THROTTLE_MS = 5 * 60 * 1000;   // 活跃会话延长有效期写库节流：5 分钟内不重复 UPDATE
+const { boundedSet } = require('../utils/common');
 
 class SqliteSessionStore extends session.Store {
   /**
@@ -28,6 +32,8 @@ class SqliteSessionStore extends session.Store {
     this.cleanupIntervalMs = options.cleanupIntervalMs || DEFAULT_CLEANUP_MS;
     this._tableReady = false;
     this._boundDb = null;
+    this._readCache = new Map();
+    this._lastTouchWrite = new Map();
     // 预编译 prepared statement 缓存（延迟到 _db() 首次成功时创建）
     this._stmts = {
       get: null,
@@ -53,6 +59,8 @@ class SqliteSessionStore extends session.Store {
     if (!db) return null;
     if (this._boundDb !== db) {
       this._tableReady = false;
+      this._readCache.clear();
+      this._lastTouchWrite.clear();
       this._stmts = {
         get: null,
         set: null,
@@ -111,6 +119,17 @@ class SqliteSessionStore extends session.Store {
       const db = this._db();
       if (!db) return callback && callback(null, null);
 
+      const now = Date.now();
+      const cached = this._readCache.get(sid);
+      if (cached && cached.cacheUntil > now) {
+        if (cached.expires <= now) {
+          this._readCache.delete(sid);
+          this.destroy(sid, () => {});
+          return callback && callback(null, null);
+        }
+        return callback && callback(null, JSON.parse(cached.dataStr));
+      }
+
       // 优先使用预编译的 prepared statement
       let row;
       if (this._stmts.get) {
@@ -120,13 +139,19 @@ class SqliteSessionStore extends session.Store {
       }
 
       if (!row) return callback && callback(null, null);
-      if (row.expires <= Date.now()) {
+      if (row.expires <= now) {
+        this._readCache.delete(sid);
         this.destroy(sid, () => {});
         return callback && callback(null, null);
       }
       let session = null;
       try {
         session = JSON.parse(row.data);
+        boundedSet(this._readCache, sid, {
+          dataStr: row.data,
+          expires: row.expires,
+          cacheUntil: now + SESSION_CACHE_TTL_MS
+        }, SESSION_CACHE_MAX, v => v.cacheUntil <= now);
       } catch (e) {
         session = null;
       }
@@ -142,6 +167,7 @@ class SqliteSessionStore extends session.Store {
       if (!db) return callback && callback(new Error('数据库未就绪'));
       const data = JSON.stringify(session);
       const expires = this._getExpiry(session);
+      const now = Date.now();
 
       if (this._stmts.set) {
         this._stmts.set.run(sid, data, expires);
@@ -152,6 +178,12 @@ class SqliteSessionStore extends session.Store {
           [sid, data, expires]
         );
       }
+      boundedSet(this._readCache, sid, {
+        dataStr: data,
+        expires,
+        cacheUntil: now + SESSION_CACHE_TTL_MS
+      }, SESSION_CACHE_MAX, v => v.cacheUntil <= now);
+      boundedSet(this._lastTouchWrite, sid, now, SESSION_CACHE_MAX * 2);
       callback && callback(null);
     } catch (err) {
       callback && callback(err);
@@ -163,6 +195,8 @@ class SqliteSessionStore extends session.Store {
       const db = this._db();
       if (!db) return callback && callback(new Error('数据库未就绪'));
 
+      this._readCache.delete(sid);
+      this._lastTouchWrite.delete(sid);
       if (this._stmts.destroy) {
         this._stmts.destroy.run(sid);
       } else {
@@ -178,13 +212,24 @@ class SqliteSessionStore extends session.Store {
     try {
       const db = this._db();
       if (!db) return callback && callback(new Error('数据库未就绪'));
+      const now = Date.now();
       const expires = this._getExpiry(session);
+      const lastTouch = this._lastTouchWrite.get(sid) || 0;
+      const remaining = expires - now;
+
+      // 距上次延期写入不足 5 分钟且距过期仍有充足余量，跳过冗余 UPDATE I/O
+      if (lastTouch && (now - lastTouch) < TOUCH_THROTTLE_MS && remaining > TOUCH_THROTTLE_MS * 2) {
+        return callback && callback(null);
+      }
 
       if (this._stmts.touch) {
         this._stmts.touch.run(expires, sid);
       } else {
         db.run('UPDATE sessions SET expires = ? WHERE sid = ?', [expires, sid]);
       }
+      boundedSet(this._lastTouchWrite, sid, now, SESSION_CACHE_MAX * 2);
+      const cached = this._readCache.get(sid);
+      if (cached) cached.expires = expires;
       callback && callback(null);
     } catch (err) {
       callback && callback(err);

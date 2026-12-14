@@ -13,7 +13,7 @@ let useNativeSql = false;
 // 使用 Map 的天然插入顺序：最近访问的条目删除后重新插入即移到末尾，
 // 超限时删除最早的条目（FIFO 近似 LRU），无需额外链表。
 const stmtCache = new Map();
-const STMT_CACHE_MAX = 500;
+const STMT_CACHE_MAX = 1000;
 
 /**
  * 获取缓存的 prepared statement（仅 better-sqlite3 模式使用）
@@ -138,11 +138,13 @@ function queryAll(dbInstance, sql, params = []) {
  */
 function runStmt(dbInstance, sql, params = []) {
   try {
-    if (useNativeSql) {
-      return getCachedStmt(dbInstance, sql).run(params);
-    } else {
-      return dbInstance.run(sql, params);
+    const res = useNativeSql
+      ? getCachedStmt(dbInstance, sql).run(params)
+      : dbInstance.run(sql, params);
+    if (/\b(user_permissions|permissions)\b/i.test(sql) && /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) {
+      try { require('../middlewares/auth').invalidateUserPermCache(); } catch (e) { /* 启动初期忽略 */ }
     }
+    return res;
   } catch (err) {
     // duplicate column name 是迁移正常噪音，静默
     if (err.message && err.message.includes('duplicate column name')) {
@@ -202,6 +204,7 @@ function grantDefaultPermissions(db, userId, grantedBy) {
         [userId, perm, grantedBy]);
     });
   }
+  try { require('../middlewares/auth').invalidateUserPermCache(userId); } catch (e) { /* 启动初期忽略 */ }
 }
 
 /**
@@ -231,6 +234,7 @@ function grantAdminDefaultPermissions(db, userId, grantedBy) {
         [userId, perm, grantedBy]);
     });
   }
+  try { require('../middlewares/auth').invalidateUserPermCache(userId); } catch (e) { /* 启动初期忽略 */ }
 }
 
 module.exports = {

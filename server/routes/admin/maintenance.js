@@ -23,7 +23,7 @@ const { saveDatabase, queryAll, queryOne, getDb, getDbPath } = require('../../co
 const { logActivity } = require('../../config/activity');
 const { settingsCache, queryCache, pageCache } = require('../../config/cache');
 const { sendMail } = require('../../config/mailer');
-const { formatBytes } = require('../../utils/format');
+const { formatSize } = require('../../utils/common');
 const { getDirSize, copyDir } = require('../../utils/fs-helpers');
 const { broadcastToAllUsers } = require('../../services/notify');
 const { scanDuplicates, executeDeduplication, getDedupRulesMeta } = require('../../services/db-dedup');
@@ -694,6 +694,7 @@ router.post('/maintenance/dedup/execute', isAuthenticated, isSuperAdmin, async (
       queryCache.flush();
       pageCache.flush();
       clearUploadDecisionCache();
+      try { require('../../middlewares/auth').invalidateUserPermCache(); } catch (e) { /* ignore */ }
 
       try {
         const touched = result.tableReports
@@ -850,10 +851,6 @@ router.post('/maintenance/backup-now', isAuthenticated, isSuperAdmin, async (req
     res.status(500).json({ success: false, error: '备份失败: ' + err.message });
   }
 });
-
-function formatSize(bytes) {
-  return formatBytes(bytes);
-}
 
 module.exports = router;
 module.exports.initScheduledBackup = initScheduledBackup;

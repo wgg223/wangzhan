@@ -21,6 +21,7 @@ const { logActivity } = require('../../config/activity');
 const { getProjectStats, cleanProjectFiles, getAllProjectDefinitions, isAllowedTable } = require('../../utils/project-utils');
 const { DEPENDENT_TABLES, ALL_TABLES } = require('../../config/constants');
 const fsSafe = require('../../utils/fs-safe');
+const { asyncHandler } = require('../../utils/async-handler');
 
 const PUBLIC_DIR = require('../../config/app-root').publicDir;
 
@@ -109,7 +110,7 @@ function collectAllStats(db) {
 // ============ 选择性重置 ============
 
 // 选择性重置：按 types 数组逐类清空（媒体类会先删文件）
-router.post('/reset/selective', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/reset/selective', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const db = req.db;
   const { password, types } = req.body;
 
@@ -209,7 +210,7 @@ router.post('/reset/selective', isAuthenticated, isSuperAdmin, async (req, res) 
     console.error('选择性重置失败:', err);
     res.status(500).json({ success: false, error: '选择性重置失败: ' + err.message });
   }
-});
+}));
 
 // ============ 重置服务器 ============
 
@@ -229,7 +230,7 @@ router.get('/reset', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // 全局重置执行：清文件 → 按依赖顺序清业务表 → 删普通用户
-router.post('/reset/execute', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/reset/execute', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const db = req.db;
   const { password } = req.body;
 
@@ -301,7 +302,7 @@ router.post('/reset/execute', isAuthenticated, isSuperAdmin, async (req, res) =>
   });
 
   res.json({ success: true, message: '所有数据已重置（网站设置和超级管理员账户保留）' });
-});
+}));
 
 // ============ 完全恢复出厂设置（删除数据库文件） ============
 
@@ -325,7 +326,7 @@ router.get('/reset/factory', isAuthenticated, isSuperAdmin, (req, res) => {
 });
 
 // 恢复出厂执行：清文件 → 关闭并删除数据库文件 → 销毁会话
-router.post('/reset/factory-execute', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/reset/factory-execute', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const db = req.db;
   const { password } = req.body;
 
@@ -369,7 +370,7 @@ router.post('/reset/factory-execute', isAuthenticated, isSuperAdmin, async (req,
     console.error('恢复出厂设置失败:', err);
     res.status(500).json({ success: false, error: '恢复出厂设置失败: ' + err.message });
   }
-});
+}));
 
 /**
  * 获取所有需要重置的业务数据表（去重：合并项目定义中的表，排除已单独处理的依赖表）

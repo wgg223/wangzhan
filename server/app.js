@@ -44,6 +44,7 @@ const { getSettings } = require('./utils/settings');
 const { resolveBeianInfo } = require('./utils/beian');
 const { resolveUserPermKeys, userCanAccess, hasPermKey } = require('./middlewares/auth');
 const securityChallengeRoutes = require('./routes/security-challenge');
+const { compressionMiddleware } = require('./middlewares/compression');
 
 // 创建 Express 应用实例；默认监听端口 3000（可用 PORT 环境变量覆盖）
 const app = express();
@@ -85,6 +86,51 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   monitor.recordRequest();
   next();
+});
+
+// ============ 响应压缩 & 纯公开静态快路径（绕开 Session / CSP / DB 开销） ============
+app.use(compressionMiddleware);
+
+const PUBLIC_STATIC_PREFIXES = ['/css/', '/js/', '/fonts/', '/vendor/', '/pwa/', '/assets/'];
+const PUBLIC_STATIC_FILES = new Set(['/favicon.ico', '/favicon.png', '/robots.txt', '/manifest.json', '/sw.js']);
+const isPublicStaticPath = (p) => PUBLIC_STATIC_PREFIXES.some(prefix => p.startsWith(prefix)) || PUBLIC_STATIC_FILES.has(p);
+
+const staticServeOptions = {
+  maxAge: '30d',        // 浏览器缓存 30 天
+  etag: true,
+  lastModified: true,
+  setHeaders: (res, filePath) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.includes('/uploads/') || filePath.includes('\\uploads\\')) {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      return;
+    }
+    if (filePath.endsWith('.css')) {
+      res.setHeader('Content-Type', 'text/css; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (filePath.endsWith('.js')) {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (filePath.match(/\.(jpg|jpeg|png|gif|ico|svg|webp)$/)) {
+      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
+    } else if (filePath.match(/\.(woff|woff2|ttf|eot)$/)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
+  }
+};
+const publicStaticMiddleware = express.static(path.join(__dirname, '../public'), staticServeOptions);
+const pkgPublicStaticMiddleware = process.pkg
+  ? express.static(require('./config/app-root').publicDir, staticServeOptions)
+  : null;
+
+app.use((req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || !isPublicStaticPath(req.path)) {
+    return next();
+  }
+  return publicStaticMiddleware(req, res, (err) => {
+    if (err || !pkgPublicStaticMiddleware) return next(err);
+    return pkgPublicStaticMiddleware(req, res, next);
+  });
 });
 
 // ============ 基础解析中间件 ============
@@ -215,45 +261,16 @@ app.use((req, res, next) => {
 const { protectUploads } = require('./middlewares/upload-protect');
 app.use(protectUploads);
 
-// ============ 静态资源服务 ============
-app.use(express.static(path.join(__dirname, '../public'), {
-  maxAge: '30d',        // 浏览器缓存 30 天
-  etag: true,
-  lastModified: true,
-  setHeaders: (res, filePath) => {
-    // 用户上传的动态内容（public/uploads/*）：URL 无版本指纹，禁止长缓存，
-    // 否则头像/动态图/分享图更新后，浏览器与 CDN 边缘仍展示旧文件（immutable 30 天）
-    // 兼容 Windows（\\）与 POSIX（/）路径分隔符，避免 split+join 开销
-    if (filePath.includes('/uploads/') || filePath.includes('\\uploads\\')) {
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-      return;
-    }
-    // JS/CSS 的 URL 无版本指纹：长缓存 + immutable 会让逻辑修复在 30 天内无法触达老访客
-    // （浏览器完全跳过 revalidate），改为 no-cache 每次经 ETag 协商（未变更返回 304，开销极小）。
-    // 图片/字体为内容型资源，维持长缓存。
-    if (filePath.endsWith('.css')) {
-      res.setHeader('Content-Type', 'text/css; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.endsWith('.js')) {
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.match(/\.(jpg|jpeg|png|gif|ico|svg|webp)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
-    } else if (filePath.match(/\.(woff|woff2|ttf|eot)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    }
-  }
-}));
-
-// exe（pkg）模式下，上传文件写入 exe 同目录的 public/，需额外挂载静态目录
-if (process.pkg) {
-  const { publicDir } = require('./config/app-root');
-  app.use(express.static(publicDir));
+// ============ 上传及回退静态资源服务（公开静态资产已由前置快路径直出） ============
+app.use(publicStaticMiddleware);
+if (pkgPublicStaticMiddleware) {
+  app.use(pkgPublicStaticMiddleware);
 }
 
 // ============ 模板引擎 ============
 app.use(expressLayouts);            // 启用 EJS 布局
 app.set('view engine', 'ejs');      // 视图引擎 = EJS
+app.set('view cache', process.env.DISABLE_VIEW_CACHE !== '1');
 app.set('views', path.join(__dirname, '../views')); // 视图目录
 app.set('layout', 'frontend/layout');               // 默认布局（后续按路由覆盖）
 
@@ -326,10 +343,11 @@ app.use((req, res, next) => {
   // 原先是 '' 占位，只有 /admin 与少数 POST 路由会跑 doubleSubmitCookie 去填充，
   // 于是前台页面 meta[name="csrf-token"] 恒为空 —— 个人主页改头像/简介等写操作一律 403「CSRF 验证失败」。
   // 这里与 doubleSubmitCookie 共用 req.session.doubleSubmitToken，校验逻辑不变。
-  if (req.session && !req.session.doubleSubmitToken) {
+  const isStatelessProbe = req.path === '/health' || req.path.startsWith('/api/v1/');
+  if (!isStatelessProbe && req.session && !req.session.doubleSubmitToken) {
     req.session.doubleSubmitToken = generateToken();
   }
-  res.locals.csrfToken = (req.session && req.session.doubleSubmitToken) || '';
+  res.locals.csrfToken = (!isStatelessProbe && req.session && req.session.doubleSubmitToken) || '';
   res.locals.cdn = cdnConfig;                   // CDN 配置（模板生成资源 URL）
 
   // 按路径前缀选择布局模板（使用 res.locals.layout 替代 app.set 避免并发竞态）

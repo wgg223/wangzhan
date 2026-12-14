@@ -37,6 +37,7 @@ const multer = require('multer');
 const { fileToArticle, univerDocumentToHtml, MAX_IMPORT_BYTES } = require('../utils/article-import');
 const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
 const { consumeVerifiedToken } = require('../services/captcha-challenge');
+const { cachedQuery } = require('../utils/common');
 
 // Markdown 渲染：marked 输出后过白名单净化，防存储型 XSS
 function renderMarkdown(md) {
@@ -48,17 +49,6 @@ function renderMarkdown(md) {
     allowedAttributes: { a: ['href', 'target', 'rel'], img: ['src', 'alt'] },
     allowedSchemes: ['http', 'https', 'mailto']
   });
-}
-
-// 缓存包装：对查询结果进行短时间缓存（10秒）
-function cachedQuery(cacheKey, db, sql, params = []) {
-  const key = `${cacheKey}:${sql}:${JSON.stringify(params)}`;
-  let result = queryCache.get(key);
-  if (result === null) {
-    result = queryAll(db, sql, params);
-    queryCache.set(key, result, 10);
-  }
-  return result;
 }
 
 // 首页根路径 - 未登录游客可直接浏览；已登录用户按文章权限控制文章预览

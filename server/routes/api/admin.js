@@ -26,22 +26,12 @@ const fsSafe = require('../../utils/fs-safe');
 const { upsertSettings, getSettings } = require('../../utils/settings');
 const { queryCache } = require('../../config/cache');
 const { isUnsafeUserText } = require('../../utils/html-sanitizer');
+const { toInt } = require('../../utils/common');
 
 const router = express.Router();
 router.use(apiAuth, apiRequireAdmin, apiAdminAudit);   // 整组路由的全局鉴权
 
 const projectRoot = path.join(__dirname, '../../..');  // 项目根目录（用于拼接文件路径）
-
-/**
- * 安全转整数（NaN 时返回默认值）
- * @param {*} v - 输入值
- * @param {number} def - 默认值
- * @returns {number}
- */
-function toInt(v, def = 0) {
-  const n = parseInt(v, 10);
-  return isNaN(n) ? def : n;
-}
 
 // 列表接口统一分页参数解析（页码 ≥1，每页 1-100）
 function getPagination(query) {
@@ -234,6 +224,7 @@ router.put('/users/:id', apiRequirePermission('users.manage'), (req, res) => {
     grantAdminDefaultPermissions(db, id, req.apiUser.id);
   }
   saveDatabase();
+  try { require('../../middlewares/auth').invalidateUserPermCache(id); } catch (e) { /* ignore */ }
   res.json({ success: true });
 });
 

@@ -28,6 +28,7 @@ const { logActivity } = require('../config/activity');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
 const { doubleSubmitCookie } = require('../middlewares/security');
 const { isUnsafeUserText } = require('../utils/html-sanitizer');
+const { asyncHandler } = require('../utils/async-handler');
 const { validateMagicBytesFile } = require('../utils/file-validator');
 
 const emailCodeLimiter = createRateLimiter({
@@ -257,7 +258,7 @@ router.post('/account/username', isAuthenticated, doubleSubmitCookie, (req, res)
 });
 
 // 发送邮箱验证码
-router.post('/account/email/send-code', isAuthenticated, doubleSubmitCookie, emailCodeLimiter, async (req, res) => {
+router.post('/account/email/send-code', isAuthenticated, doubleSubmitCookie, emailCodeLimiter, asyncHandler(async (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { new_email } = req.body;
@@ -306,7 +307,7 @@ router.post('/account/email/send-code', isAuthenticated, doubleSubmitCookie, ema
   } catch (err) {
     res.json({ success: false, error: '邮件发送失败，请检查SMTP配置或稍后重试' });
   }
-});
+}));
 
 // 验证邮箱验证码并更新邮箱
 router.post('/account/email/verify', isAuthenticated, doubleSubmitCookie, (req, res) => {

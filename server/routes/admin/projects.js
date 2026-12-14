@@ -24,6 +24,7 @@ const { logActivity } = require('../../config/activity');
 const { getProjectInfo, getProjectStats, cleanProjectFiles, deployFromGithub, getDeployStatus, isValidGithubUrl, getAllProjectDefinitions, isAllowedTable } = require('../../utils/project-utils');
 const { DEPENDENT_TABLES } = require('../../config/constants');
 const { renderError } = require('../../utils/response');
+const { asyncHandler } = require('../../utils/async-handler');
 
 // ============ 项目管理 ============
 
@@ -231,7 +232,7 @@ router.delete('/projects/api/:id/delete', isAuthenticated, isSuperAdmin, (req, r
 });
 
 // 重置指定项目数据：需管理员密码 + 确认词；先删文件，再按依赖表/主表顺序清空
-router.post('/projects/api/:id/reset', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/projects/api/:id/reset', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const db = req.db;
   const { password, confirm } = req.body;
   const projectId = req.params.id;
@@ -307,12 +308,12 @@ router.post('/projects/api/:id/reset', isAuthenticated, isSuperAdmin, async (req
   });
 
   res.json({ success: true, message: project.name + '已重置', deletedRecords, deletedFiles });
-});
+}));
 
 // ============ GitHub 部署相关 ============
 
 // 部署项目 - 从 GitHub 拉取代码（URL 格式白名单校验）
-router.post('/projects/api/:id/deploy', isAuthenticated, isSuperAdmin, async (req, res) => {
+router.post('/projects/api/:id/deploy', isAuthenticated, isSuperAdmin, asyncHandler(async (req, res) => {
   const db = req.db;
   const projectId = req.params.id;
   const { github_url } = req.body;
@@ -355,7 +356,7 @@ router.post('/projects/api/:id/deploy', isAuthenticated, isSuperAdmin, async (re
   } catch (err) {
     res.status(500).json({ success: false, error: '部署失败: ' + (err.message || '未知错误') });
   }
-});
+}));
 
 // 获取项目部署状态（含内存中的部署进度）
 router.get('/projects/api/:id/deploy-status', isAuthenticated, isSuperAdmin, (req, res) => {

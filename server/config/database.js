@@ -144,11 +144,16 @@ async function initDatabase(options = {}) {
     db.pragma('wal_autocheckpoint = 1000');  // WAL 每 1000 页自动检查点
     db.pragma('secure_delete = FAST');       // 安全删除，平衡性能
     db.pragma('busy_timeout = 5000');        // 忙等待 5 秒
+    try { db.pragma('mmap_size = 134217728'); } catch (e) { /* 忽略不支持 mmap 的环境 */ }
 
-    // 包装 db.run：统一异常处理（记录 SQL 与错误信息后重新抛出）
+    // 包装 db.run：统一异常处理（记录 SQL 与错误信息后重新抛出）+ 权限表写入自动失效缓存
     db.run = function(sql, params) {
       try {
-        return this.prepare(sql).run(params || []);
+        const res = this.prepare(sql).run(params || []);
+        if (/\b(user_permissions|permissions)\b/i.test(sql) && /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) {
+          try { require('../middlewares/auth').invalidateUserPermCache(); } catch (e) { /* 启动初期忽略 */ }
+        }
+        return res;
       } catch (err) {
         console.error('SQL执行错误:', err.message, 'SQL:', sql);
         throw err;
@@ -208,6 +213,9 @@ async function initDatabase(options = {}) {
           }
           stmt.free();
         } catch (e) { /* 查询失败时保持默认值 */ }
+        if (/\b(user_permissions|permissions)\b/i.test(sql) && /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) {
+          try { require('../middlewares/auth').invalidateUserPermCache(); } catch (e) { /* 启动初期忽略 */ }
+        }
         return { lastInsertRowid, changes };
       } catch (err) {
         console.error('SQL执行错误:', err.message, 'SQL:', sql);

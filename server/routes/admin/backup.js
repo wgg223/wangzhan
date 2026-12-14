@@ -24,7 +24,7 @@ const bcrypt = require('bcryptjs');
 const { isAuthenticated, isSuperAdmin, hasPermission } = require('../../middlewares/auth');
 const { dbUpload } = require('./upload');
 const { closeDatabase, getDbPath, queryOne, getDb, saveDatabase } = require('../../config/database');
-const { formatBytes } = require('../../utils/format');
+const { formatSize } = require('../../utils/common');
 const { getDirSize, copyDir, removeDir } = require('../../utils/fs-helpers');
 
 const projectRoot = require('../../config/app-root').projectRoot;
@@ -565,10 +565,6 @@ function getBackupList() {
   }
 
   return backups.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-}
-
-function formatSize(bytes) {
-  return formatBytes(bytes);
 }
 
 module.exports = router;

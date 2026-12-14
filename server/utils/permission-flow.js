@@ -218,6 +218,7 @@ function grantApplicationPermission(db, app, granterId) {
   if (existing) return false;
   db.run('INSERT INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)',
     [app.user_id, app.perm_key, granterId]);
+  try { require('../middlewares/auth').invalidateUserPermCache(app.user_id); } catch (e) { /* ignore */ }
   return true;
 }
 

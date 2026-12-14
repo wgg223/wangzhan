@@ -21,6 +21,7 @@ const {
 const { resolveBeianInfo } = require('../utils/beian');
 const { getSettings } = require('../utils/settings');
 const { logActivity } = require('../config/activity');
+const { getSafeReturnTo } = require('../utils/common');
 
 // 挑战接口自身采用独立宽松防洪保护，不触发二次验证码死锁
 const challengeFloodGuard = createRateLimiter({
@@ -30,14 +31,6 @@ const challengeFloodGuard = createRateLimiter({
   challengeOnLimit: false,
   message: '验证请求过于频繁，请稍后再试'
 });
-
-function getSafeReturnTo(raw) {
-  const s = String(raw || '/');
-  if (s.length > 0 && s.length <= 1000 && s.startsWith('/') && !s.startsWith('//') && !s.includes('\\')) {
-    return s;
-  }
-  return '/';
-}
 
 // 生成/切换挑战
 router.get('/new', challengeFloodGuard, (req, res) => {

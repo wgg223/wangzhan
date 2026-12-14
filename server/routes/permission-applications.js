@@ -21,6 +21,7 @@ const {
 } = require('../utils/permission-flow');
 const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
 const { verifyRateLimitPass } = require('../services/captcha-challenge');
+const { boundedSet } = require('../utils/common');
 
 // 简单的速率限制：每个用户每小时最多提交5次申请请求（批量按1次计）
 const applicationRateLimit = new Map();
@@ -41,11 +42,11 @@ function checkRateLimit(userId) {
   }
 
   userRecord.count++;
-  applicationRateLimit.set(userId, userRecord);
+  boundedSet(applicationRateLimit, userId, userRecord, 5000, r => (now - r.windowStart) > RATE_LIMIT_WINDOW);
   return true;
 }
 
-setInterval(() => {
+const appRateCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [userId, record] of applicationRateLimit.entries()) {
     if (now - record.windowStart > RATE_LIMIT_WINDOW) {
@@ -53,6 +54,7 @@ setInterval(() => {
     }
   }
 }, 10 * 60 * 1000);
+if (appRateCleanupTimer.unref) appRateCleanupTimer.unref();
 
 // 权限分类定义（与 permissions 表 category 列一致；用于申请页分组展示）
 const PERMISSION_CATEGORIES = {

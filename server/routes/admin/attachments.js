@@ -24,7 +24,8 @@ const { isAuthenticated, hasAnyPermission, getUserPermKeys, hasPermKey } = requi
 const requireArticleWritePerm = hasAnyPermission(['articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.manage'], 'articles.create');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
-const { formatBytes } = require('../../utils/format');
+const { formatSize } = require('../../utils/common');
+const { asyncHandler } = require('../../utils/async-handler');
 
 const { publicDir } = require('../../config/app-root');
 
@@ -75,7 +76,7 @@ ensureDirs();
 
 const uploadSessions = new Map();
 
-setInterval(() => {
+const attachmentCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [id, session] of uploadSessions) {
     if (now - session.createdAt > 24 * 60 * 60 * 1000) {
@@ -87,16 +88,13 @@ setInterval(() => {
     }
   }
 }, 60 * 60 * 1000);
+if (attachmentCleanupTimer.unref) attachmentCleanupTimer.unref();
 
 function validateExtension(filename) {
   const ext = path.extname(filename).toLowerCase();
   if (BLOCKED_EXTENSIONS.includes(ext)) return false;
   if (ALLOWED_EXTENSIONS.includes(ext)) return true;
   return false;
-}
-
-function formatSize(bytes) {
-  return formatBytes(bytes);
 }
 
 // 文件名净化：防止换行/控制字符注入 Content-Disposition 响应头
@@ -234,7 +232,7 @@ router.get('/upload/status/:uploadId', isAuthenticated, requireArticleWritePerm,
 });
 
 // POST /admin/attachments/upload/merge - Merge chunks into final file
-router.post('/upload/merge', isAuthenticated, requireArticleWritePerm, async (req, res) => {
+router.post('/upload/merge', isAuthenticated, requireArticleWritePerm, asyncHandler(async (req, res) => {
   const { uploadId } = req.body;
 
   if (!uploadId) {
@@ -305,7 +303,7 @@ router.post('/upload/merge', isAuthenticated, requireArticleWritePerm, async (re
     console.error('[attachments] 合并文件失败:', err);
     res.status(500).json({ error: '文件合并失败' });
   }
-});
+}));
 
 // POST /admin/attachments/upload/cancel - Cancel upload
 router.post('/upload/cancel', isAuthenticated, (req, res) => {

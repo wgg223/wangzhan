@@ -18,20 +18,11 @@ const AdmZip = require('adm-zip');
 const fs = require('fs');
 const path = require('path');
 const { renderDocToHtml, readLocalFile } = require('./doc-html-renderer');
+const { escXml: esc, num } = require('./common');
 
 const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
   + 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
-const XML_ESCAPE = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 const NAMED_STYLE_TO_PSTYLE = { 2: 'Title', 3: 'Subtitle', 4: 'Heading1', 5: 'Heading2', 6: 'Heading3', 7: 'Heading4', 8: 'Heading5' };
-
-function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, ch => XML_ESCAPE[ch]);
-}
-
-function num(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 function colorHex(cl, fallback) {
   if (!cl) return String(fallback || '000000');

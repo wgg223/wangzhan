@@ -21,6 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { buildDocumentIR, esc, num } = require('./doc-renderer');
+const { extOfUrl } = require('./common');
 
 /** 数值型样式属性必须夹到合法区间：直接插进 style="...pt" 会被字符串值撑破属性 */
 function clampPt(v, fallback) {
@@ -55,11 +56,6 @@ function readLocalFile(url) {
   } catch (e) {
     return null;
   }
-}
-
-function extOfUrl(url) {
-  const ext = (String(url || '').split('.').pop() || '').split('?')[0].toLowerCase();
-  return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext) ? ext : 'png';
 }
 
 /**

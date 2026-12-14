@@ -19,6 +19,7 @@ const AdmZip = require('adm-zip');
 const fs = require('fs');
 const path = require('path');
 const { publicDir } = require('../config/app-root');
+const { escXml: esc, num } = require('./common');
 
 const LOGIC_W = 960;
 const LOGIC_H = 540;
@@ -37,17 +38,6 @@ const GEOM_MAP = {
   rightArrow: 'rightArrow', leftArrow: 'leftArrow', star: 'star5', chevron: 'chevron',
   arrow: 'rightArrow', line: 'line'
 };
-
-const XML_ESCAPE = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
-
-function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, ch => XML_ESCAPE[ch]);
-}
-
-function num(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 /** 逻辑像素 → EMU */
 function emu(px) {

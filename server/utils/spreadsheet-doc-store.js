@@ -16,6 +16,7 @@
 const { queryOne, saveDatabase, getDb } = require('../config/database');
 const { migrateLuckysheetToUniver, createEmptyUniverDoc } = require('./spreadsheet-migrate');
 const officeDocStore = require('./office-doc-store');
+const { num } = require('./common');
 
 const PERSIST_DEBOUNCE_MS = 2000; // 变更落库防抖
 const SNAPSHOT_INTERVAL_MS = 10 * 60 * 1000; // 自动版本快照最小间隔
@@ -312,11 +313,6 @@ const PAGE_PRESETS = {
   B5: { width: 499, height: 709 },
   LETTER: { width: 612, height: 792 }
 };
-
-function num(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 function readPageSetup(doc) {
   const ds = (doc && doc.documentStyle) || {};

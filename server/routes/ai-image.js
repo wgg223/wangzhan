@@ -16,7 +16,6 @@ const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { isAuthenticated, hasFrontendPermission, isAdminRole, hasPermKey } = require('../middlewares/auth');
 const { doubleSubmitCookie } = require('../middlewares/security');
-const { queryCache } = require('../config/cache');
 const { logActivity } = require('../config/activity');
 const { getSettings, getImageConfigs } = require('../utils/settings');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
@@ -25,17 +24,7 @@ const { saveReferenceImage, normalizeError, MAX_IMAGE_SIZE } = require('../servi
 const { SIZE_GROUPS, SIZE_PRESETS } = require('../services/image-gen/sizes');
 const { enhancePrompt } = require('../services/prompt-enhance');
 const { validateMagicBytes } = require('../utils/file-validator');
-
-// 缓存包装：对查询结果进行短时间缓存（10秒）
-function cachedQuery(cacheKey, db, sql, params = []) {
-  const key = `${cacheKey}:${sql}:${JSON.stringify(params)}`;
-  let result = queryCache.get(key);
-  if (result === null) {
-    result = queryAll(db, sql, params);
-    queryCache.set(key, result, 10);
-  }
-  return result;
-}
+const { cachedQuery } = require('../utils/common');
 
 // ============ AI 图片生成 ============
 

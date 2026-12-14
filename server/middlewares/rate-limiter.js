@@ -10,7 +10,7 @@
  *   - 每 1 分钟分批清理过期窗口，避免内存膨胀与事件循环阻塞。
  */
 
-const MAX_ENTRIES_PER_LIMITER = 50000;
+const MAX_ENTRIES_PER_LIMITER = 10000;
 const CLEANUP_INTERVAL_MS = 60 * 1000;
 const CLEANUP_BATCH_SIZE = 3000;
 const MAX_PASS_WINDOW_RESETS = 2;
@@ -24,20 +24,13 @@ const {
 } = require('../services/captcha-challenge');
 const { resolveBeianInfo } = require('../utils/beian');
 const { getSettings } = require('../utils/settings');
+const { boundedSet, getSafeReturnTo } = require('../utils/common');
 
 // 全局限流器注册表：scope -> { rateLimits, keyGenerator }
 const limiterRegistry = new Map();
 // 记录每个 rl_pass 在有效期内已使用的窗口重置次数（防单一通行证无限绕过）
 const passResetCounts = new Map();
 let autoScopeSeq = 0;
-
-function getSafeReturnTo(rawUrl) {
-  const s = String(rawUrl || '/');
-  if (s.length > 0 && s.length <= 1000 && s.startsWith('/') && !s.startsWith('//') && !s.includes('\\')) {
-    return s;
-  }
-  return '/';
-}
 
 /**
  * 构造限流告警回调：触发限流时通知全部管理员（同一类限流 10 分钟内只告警一次）
@@ -178,11 +171,7 @@ function tryConsumePassForEntry(req, scope, entry, now) {
   if (used >= MAX_PASS_WINDOW_RESETS) {
     return false;
   }
-  if (passResetCounts.size > 10000) {
-    const oldest = passResetCounts.keys().next().value;
-    if (oldest !== undefined) passResetCounts.delete(oldest);
-  }
-  passResetCounts.set(tokenKey, used + 1);
+  boundedSet(passResetCounts, tokenKey, used + 1, 5000);
   if (entry) {
     // eslint-disable-next-line no-param-reassign
     entry.count = 1;
@@ -246,7 +235,7 @@ function createRateLimiter(options) {
 
     if (!entry || now - entry.resetTime > windowMs) {
       entry = { count: 0, resetTime: now, windowMs };
-      rateLimits.set(key, entry);
+      boundedSet(rateLimits, key, entry, MAX_ENTRIES_PER_LIMITER, e => (now - e.resetTime) > e.windowMs);
     }
 
     entry.count++;

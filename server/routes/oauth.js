@@ -16,6 +16,7 @@ const { grantDefaultPermissions } = require('../config/db-helpers');
 const { getMaintenanceStatus } = require('../middlewares/maintenance');
 const { sanitizeAvatarUrl } = require('../utils/sanitize-avatar');
 const bcrypt = require('bcryptjs');
+const { asyncHandler } = require('../utils/async-handler');
 
 // OAuth 配置
 const OAUTH_CONFIGS = {
@@ -356,7 +357,7 @@ async function getUserInfo(provider, config, accessToken, openid) {
 // ============ 路由处理 ============
 
 // OAuth回调处理
-router.get('/callback/:provider', async (req, res) => {
+router.get('/callback/:provider', asyncHandler(async (req, res) => {
   const { provider } = req.params;
   const { code, state } = req.query;
   const db = req.db;
@@ -566,7 +567,7 @@ router.get('/callback/:provider', async (req, res) => {
   };
 
   return res.redirect('/auth/' + source + '/register');
-});
+}));
 
 /**
  * 建立登录会话（重建 session 防止会话固定攻击，然后写入用户信息并跳转）

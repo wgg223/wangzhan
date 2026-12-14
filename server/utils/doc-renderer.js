@@ -18,16 +18,7 @@
  */
 'use strict';
 
-const XML_ESCAPE = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
-
-function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, ch => XML_ESCAPE[ch]);
-}
-
-function num(v, fallback) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
+const { escXml: esc, num } = require('./common');
 
 function isFlagActive(v) {
   if (!v) return false;

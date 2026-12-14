@@ -22,7 +22,7 @@ const DECISION_CACHE_MAX = 10000; // 最大条目数，防止恶意构造大量�
 const decisionCache = new Map();
 
 // 每分钟清理一次过期缓存条目
-setInterval(() => {
+const decisionCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of decisionCache) {
     if (now > entry.expires) decisionCache.delete(key);
@@ -37,12 +37,14 @@ setInterval(() => {
     }
   }
 }, 60 * 1000);
+if (decisionCleanupTimer.unref) decisionCleanupTimer.unref();
 
 /**
  * 主动清理上传访问判定缓存（权限授予/撤销/审批、图片可见性或动态状态变更后调用）
  * @param {number|string} [userId] - 指定用户 ID 时仅清理该用户缓存；不传时全量清空
  */
 function clearUploadDecisionCache(userId) {
+  try { require('./auth').invalidateUserPermCache(userId); } catch (e) { /* 启动初期忽略 */ }
   if (userId === undefined || userId === null || userId === '') {
     decisionCache.clear();
     return;
