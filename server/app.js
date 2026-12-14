@@ -233,9 +233,14 @@ app.use((req, res, next) => {
     var cdnOrigin = cdnConfig.getOrigin();
     if (cdnOrigin) cdnCspSrc = ' ' + cdnOrigin;
   }
+  const isHttpsRequest = Boolean(
+    req.secure ||
+    req.protocol === 'https' ||
+    String(process.env.SITE_URL || '').startsWith('https://')
+  );
   res.setHeader('Content-Security-Policy', [
-    // 头像等第三方资源常写成 http://，显式声明升级后浏览器静默改走 https，不再报混合内容
-    'upgrade-insecure-requests',
+    // 仅在 HTTPS 站点/请求下自动升级第三方 http:// 资源，避免本地 HTTP 开发时将同源请求强升为 https 导致 TLS 失败
+    isHttpsRequest ? 'upgrade-insecure-requests' : '',
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com static.cloudflareinsights.com blob: data:" + cdnCspSrc,
     "style-src 'self' 'unsafe-inline' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com" + cdnCspSrc,
@@ -247,7 +252,7 @@ app.use((req, res, next) => {
     "frame-ancestors 'self'",
     "form-action 'self'",
     "base-uri 'self'"
-  ].join('; '));
+  ].filter(Boolean).join('; '));
 
   // 生产环境强制 HSTS（一年 + 子域 + 预加载列表）
   if (process.env.NODE_ENV === 'production') {

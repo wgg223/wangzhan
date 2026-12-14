@@ -114,17 +114,36 @@ function compressionMiddleware(req, res, next) {
       ? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
       : zlib.createGzip({ level: 6 });
 
+    let finished = false;
+    let emittingDrain = false;
+
     zStream.on('data', (outChunk) => {
-      if (!res.writableEnded) {
-        origWrite.call(res, outChunk);
+      if (res.writableEnded) return;
+      if (origWrite.call(res, outChunk) === false) {
+        zStream.pause();
+      }
+    });
+    res.on('drain', () => {
+      if (emittingDrain) return;
+      if (zStream) zStream.resume();
+    });
+    zStream.on('drain', () => {
+      if (res.writableEnded) return;
+      emittingDrain = true;
+      try {
+        res.emit('drain');
+      } finally {
+        emittingDrain = false;
       }
     });
     zStream.on('end', () => {
+      finished = true;
       if (!res.writableEnded) {
         origEnd.call(res);
       }
     });
     zStream.on('error', () => {
+      finished = true;
       zStream = null;
       if (!res.writableEnded) {
         origEnd.call(res);
@@ -132,7 +151,7 @@ function compressionMiddleware(req, res, next) {
     });
 
     res.on('close', () => {
-      if (zStream && !ended) {
+      if (zStream && !finished) {
         try { zStream.destroy(); } catch (e) { /* ignore */ }
       }
     });

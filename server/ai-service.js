@@ -231,8 +231,13 @@ app.use((req, res, next) => {
     const cdnOrigin = cdnConfig.getOrigin();
     if (cdnOrigin) cdnCspSrc = ' ' + cdnOrigin;
   }
+  const isHttpsRequest = Boolean(
+    req.secure ||
+    req.protocol === 'https' ||
+    String(process.env.SITE_URL || '').startsWith('https://')
+  );
   res.setHeader('Content-Security-Policy', [
-    'upgrade-insecure-requests',
+    isHttpsRequest ? 'upgrade-insecure-requests' : '',
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com static.cloudflareinsights.com blob: data:" + cdnCspSrc,
     "style-src 'self' 'unsafe-inline' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com" + cdnCspSrc,
@@ -244,7 +249,7 @@ app.use((req, res, next) => {
     "frame-ancestors 'self'",
     "form-action 'self'",
     "base-uri 'self'"
-  ].join('; '));
+  ].filter(Boolean).join('; '));
 
   if (IS_PRODUCTION) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
