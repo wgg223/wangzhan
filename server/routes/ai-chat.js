@@ -13,6 +13,8 @@ const express = require('express');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const multer = require('multer');
+const appRoot = require('../config/app-root');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { isAuthenticated, hasFrontendPermission, hasPermKey } = require('../middlewares/auth');
@@ -177,6 +179,17 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
       },
       conversations, roles, models, globalModels, providers, presets, promptTemplates, regexScripts,
       personas: rpService.listPersonas(db, user.id),
+      visualPrefs: rpService.getUserVisualPrefs(db, user.id),
+      ...(() => {
+        const fd = rpService.listConvFolders(db, user.id);
+        return { folders: fd.folders, folderMap: fd.map };
+      })(),
+      rpDefaults: {
+        format: String(settings.ai_rp_default_format ?? '1') !== '0',
+        hud: String(settings.ai_rp_default_hud ?? '1') !== '0',
+        vn: String(settings.ai_rp_default_vn ?? '1') !== '0',
+        maxPersonas: Math.min(Math.max(parseInt(settings.ai_rp_max_personas, 10) || 20, 1), 50)
+      },
       quota: quota.quota, quotaOk: quota.ok, quotaUnlimited: quota.unlimited,
       // 默认模型（会话未显式指定时）是否为用户自填模型——自有 API 不受站内配额限制
       defaultModelIsOwn: aiChatService.isOwnModel(db, user.id, ''),
@@ -762,17 +775,136 @@ router.get('/ai-chat/api/personas', isAuthenticated, hasFrontendPermission('aich
 
 router.post('/ai-chat/api/personas', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   try {
-    const saved = rpService.savePersona(req.db, req.session.user.id, req.body || {});
+    const s = getSettings(req.db);
+    const maxPersonas = Math.min(Math.max(parseInt(s.ai_rp_max_personas, 10) || 20, 1), 50);
+    const saved = rpService.savePersona(req.db, req.session.user.id, req.body || {}, maxPersonas);
     res.json({ success: true, data: saved });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
 });
 
+// ============ 会话文件夹（Folders）与跨会话全文搜索 ============
+
+router.get('/ai-chat/api/folders', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const data = rpService.listConvFolders(req.db, req.session.user.id);
+  res.json({ success: true, data });
+});
+
+router.post('/ai-chat/api/folders', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const saved = rpService.saveConvFolder(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/folders/delete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const ok = rpService.deleteConvFolder(req.db, req.session.user.id, req.body && req.body.id);
+  if (!ok) return res.status(404).json({ error: '文件夹不存在' });
+  res.json({ success: true });
+});
+
+router.post('/ai-chat/api/conversations/folder', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const convId = parseInt(req.body.conversation_id || req.body.id, 10);
+    const folderId = req.body.folder_id ? parseInt(req.body.folder_id, 10) : null;
+    const assigned = rpService.assignConvFolder(req.db, req.session.user.id, convId, folderId);
+    res.json({ success: true, data: { conversation_id: convId, folder_id: assigned } });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.get('/ai-chat/api/search', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const raw = String(req.query.q || '').trim().slice(0, 80);
+  if (!raw) return res.json({ success: true, data: [] });
+  const esc = raw.replace(/[\\%_]/g, '\\$&');
+  const like = '%' + esc + '%';
+  const userId = req.session.user.id;
+  const rows = queryAll(
+    req.db,
+    `SELECT c.id AS conversation_id, c.title AS conv_title, m.id AS message_id, m.role, m.content, m.created_at
+     FROM ai_messages m
+     JOIN ai_conversations c ON c.id = m.conversation_id
+     WHERE c.user_id = ? AND m.is_active = 1 AND (m.content LIKE ? ESCAPE '\\' OR c.title LIKE ? ESCAPE '\\')
+     ORDER BY m.id DESC
+     LIMIT 30`,
+    [userId, like, like]
+  ) || [];
+  const lower = raw.toLowerCase();
+  const data = rows.map(r => {
+    const text = String(r.content || '').replace(/\s+/g, ' ');
+    const idx = text.toLowerCase().indexOf(lower);
+    const start = Math.max(0, idx - 24);
+    const snippet = (start > 0 ? '…' : '') + text.slice(start, start + 100) + (start + 100 < text.length ? '…' : '');
+    return {
+      conversation_id: r.conversation_id,
+      conv_title: r.conv_title || '新对话',
+      message_id: r.message_id,
+      role: r.role,
+      snippet,
+      created_at: r.created_at
+    };
+  });
+  res.json({ success: true, data });
+});
+
 router.post('/ai-chat/api/personas/delete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const ok = rpService.deletePersona(req.db, req.session.user.id, req.body && req.body.id);
   if (!ok) return res.status(404).json({ error: '人设不存在' });
   res.json({ success: true });
+});
+
+// ============ 用户对话视觉偏好（自定义头像 / 背景图片）与图片上传 ============
+
+const aiAvatarUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 4 * 1024 * 1024 }
+});
+
+function detectImageExtByMagic(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'png';
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'jpg';
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'webp';
+  const gif = buf.subarray(0, 6).toString('ascii');
+  if (gif === 'GIF87a' || gif === 'GIF89a') return 'gif';
+  return null;
+}
+
+router.post('/ai-chat/api/media/upload', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  aiAvatarUpload.single('file')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? '图片大小不能超过 4MB' : ('上传失败: ' + err.message) });
+    }
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: '请选择要上传的图片' });
+    }
+    const ext = detectImageExtByMagic(req.file.buffer);
+    if (!ext) {
+      return res.status(400).json({ error: '仅支持 PNG / JPG / WebP / GIF 图片文件' });
+    }
+    try {
+      const dir = path.join(appRoot.uploadsDir, 'ai-avatars');
+      fs.mkdirSync(dir, { recursive: true });
+      const filename = `${req.session.user.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+      fs.writeFileSync(path.join(dir, filename), req.file.buffer);
+      res.json({ success: true, data: { url: '/uploads/ai-avatars/' + filename } });
+    } catch (writeErr) {
+      res.status(500).json({ error: '保存图片失败: ' + writeErr.message });
+    }
+  });
+});
+
+router.post('/ai-chat/api/visual-prefs', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const saved = rpService.saveUserVisualPrefs(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 router.post('/ai-chat/api/conversations/rp-config', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
@@ -946,7 +1078,8 @@ router.post('/ai-chat/api/world-book/import-defaults', isAuthenticated, hasFront
   const db = req.db;
   const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const defaults = queryAll(db, `SELECT key, content, position, sort_order, enabled, constant,
+  const defaultTimingMap = rpService.getDefaultWorldBookTimingMap(db);
+  const defaults = queryAll(db, `SELECT id, key, content, position, sort_order, enabled, constant,
       secondary_keys, selective, probability, depth FROM ai_default_world_book WHERE enabled = 1 ORDER BY sort_order ASC, id ASC`);
   const existing = new Set(queryAll(db, 'SELECT key FROM ai_world_book WHERE conversation_id = ?', [conv.id]).map(r => String(r.key).trim().toLowerCase()));
   let imported = 0;
@@ -957,6 +1090,11 @@ router.post('/ai-chat/api/world-book/import-defaults', isAuthenticated, hasFront
         secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [conv.id, k, e.content, e.position, e.sort_order, e.enabled, e.constant,
       e.secondary_keys || '', e.selective || 0, e.probability == null ? 100 : e.probability, e.depth == null ? 4 : e.depth]);
+    const timing = defaultTimingMap.get(e.id);
+    if (timing && (timing.sticky || timing.cooldown || timing.delay || timing.exclude_recursion)) {
+      const createdEntry = queryOne(db, 'SELECT id FROM ai_world_book WHERE id = last_insert_rowid()');
+      if (createdEntry) rpService.saveWorldBookTiming(db, createdEntry.id, timing);
+    }
     imported++;
   });
   saveDatabase();
@@ -1334,6 +1472,7 @@ router.post('/ai-chat/api/models/test', isAuthenticated, hasFrontendPermission('
   if (!row) return res.status(404).json({ error: '模型不存在' });
   const { callChatCompletion } = require('../services/ai-chat/provider');
   const { decrypt } = require('../config/crypto-secure');
+  const started = Date.now();
   try {
     const { content } = await callChatCompletion({
       name: row.name, provider: row.provider, model_key: row.model_key,
@@ -1341,7 +1480,7 @@ router.post('/ai-chat/api/models/test', isAuthenticated, hasFrontendPermission('
       max_tokens: Math.min(parseInt(row.max_tokens, 10) || 4096, 256),
       temperature: 0.3
     }, [{ role: 'user', content: '你好，请回复"连接成功"四个字' }], { stream: false, timeout: 30000 });
-    res.json({ success: true, data: { reply: String(content || '').slice(0, 200) } });
+    res.json({ success: true, data: { reply: String(content || '').slice(0, 200), latencyMs: Date.now() - started } });
   } catch (err) {
     const { normalizeError } = require('../services/ai-chat/utils');
     res.status(400).json({ error: normalizeError(err) });

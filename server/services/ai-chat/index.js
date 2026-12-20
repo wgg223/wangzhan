@@ -15,6 +15,8 @@ const {
   resolvePersona,
   getConvRpConfig,
   saveConvRpConfig,
+  getDefaultWorldBookTimingMap,
+  saveWorldBookTiming,
   pickNaturalGroupSpeakers
 } = require('./rp');
 const { summarizeRound, embedRound, getRounds, markReplyStart, markReplyEnd } = require('./memory');
@@ -46,14 +48,20 @@ function createConversation(db, user, data = {}) {
     saveConvRpConfig(db, conv.id, { persona_id: parseInt(data.persona_id, 10) || null });
   }
 
-  // 默认世界书：新会话自动复制启用中的全局默认条目（副本，会话内可自由编辑）
-  const defaultEntries = queryAll(db, `SELECT key, content, position, sort_order, enabled, constant,
+  // 默认世界书：新会话自动复制启用中的全局默认条目（副本，会话内可自由编辑；含时序伴随配置）
+  const defaultTimingMap = getDefaultWorldBookTimingMap(db);
+  const defaultEntries = queryAll(db, `SELECT id, key, content, position, sort_order, enabled, constant,
       secondary_keys, selective, probability, depth FROM ai_default_world_book WHERE enabled = 1 ORDER BY sort_order ASC, id ASC`);
   defaultEntries.forEach(e => {
     db.run(`INSERT INTO ai_world_book (conversation_id, key, content, position, sort_order, enabled, constant,
         secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [conv.id, e.key, e.content, e.position, e.sort_order, e.enabled, e.constant,
       e.secondary_keys || '', e.selective || 0, e.probability == null ? 100 : e.probability, e.depth == null ? 4 : e.depth]);
+    const timing = defaultTimingMap.get(e.id);
+    if (timing && (timing.sticky || timing.cooldown || timing.delay || timing.exclude_recursion)) {
+      const createdEntry = queryOne(db, 'SELECT id FROM ai_world_book WHERE id = last_insert_rowid()');
+      if (createdEntry) saveWorldBookTiming(db, createdEntry.id, timing);
+    }
   });
 
   // 角色开场白：自动执行全局宏替换（{{char}} / {{user}} / {{persona}} / {{date}} 等）

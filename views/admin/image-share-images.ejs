@@ -170,7 +170,7 @@ function reviewImage(id, action) {
     },
     body: JSON.stringify({ id: id, action: action })
   }).then(function(r) { return r.json(); }).then(function(data) {
-    if (data.success) { location.reload(); } else { alert(data.message); }
+    if (data.success) { location.reload(); } else { showToast(data.message); }
   });
 }
 
@@ -185,7 +185,7 @@ function deleteImage(id) {
     },
     body: JSON.stringify({ id: id })
   }).then(function(r) { return r.json(); }).then(function(data) {
-    if (data.success) { location.reload(); } else { alert(data.message); }
+    if (data.success) { location.reload(); } else { showToast(data.message); }
   });
 }
 
@@ -324,7 +324,7 @@ function saveVisibility() {
   }
   
   if (!visibility) {
-    alert('请选择可见范围');
+    showToast('请选择可见范围');
     return;
   }
   
@@ -350,7 +350,7 @@ function saveVisibility() {
       closeVisibilityModal();
       location.reload();
     } else {
-      alert(data.message);
+      showToast(data.message);
     }
   });
 }
@@ -420,13 +420,13 @@ async function batchApprove() {
     });
     var data = await response.json();
     if (data.success) {
-      alert(data.message);
+      showToast(data.message);
       location.reload();
     } else {
-      alert(data.message);
+      showToast(data.message);
     }
   } catch (err) {
-    alert('操作失败: ' + err.message);
+    showToast('操作失败: ' + err.message);
   }
 }
 
@@ -446,13 +446,13 @@ async function batchReject() {
     });
     var data = await response.json();
     if (data.success) {
-      alert(data.message);
+      showToast(data.message);
       location.reload();
     } else {
-      alert(data.message);
+      showToast(data.message);
     }
   } catch (err) {
-    alert('操作失败: ' + err.message);
+    showToast('操作失败: ' + err.message);
   }
 }
 
@@ -472,13 +472,13 @@ async function batchDelete() {
     });
     var data = await response.json();
     if (data.success) {
-      alert(data.message);
+      showToast(data.message);
       location.reload();
     } else {
-      alert(data.message);
+      showToast(data.message);
     }
   } catch (err) {
-    alert('操作失败: ' + err.message);
+    showToast('操作失败: ' + err.message);
   }
 }
 </script>

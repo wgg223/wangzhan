@@ -1,4 +1,4 @@
-/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatHelp, AiAppearance */
+/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatWorkspace, AiChatHelp, AiAppearance */
 /**
  * AI 聊天前端逻辑：会话管理、SSE 流式对话、消息操作、世界书/记忆/分支/角色/模型
  * 依赖 views/frontend/layout 的 utils.js（csrfFetch/showToast/escapeHtml/copyToClipboard）
@@ -34,6 +34,10 @@
     convSearch: '',
     presets: [],
     promptTemplates: [],
+    folders: [],
+    folderMap: {},
+    rpDefaults: {},
+    visualPrefs: { user_avatar: '', bg_mode: 'none', bg_url: '', bg_opacity: 24, bg_blur: 8 },
     regexScripts: [],
     helpSeen: false,
     tokenMode: 'balanced',
@@ -229,7 +233,26 @@
         state.promptTemplates = d.promptTemplates || [];
         state.regexScripts = d.regexScripts || [];
         state.personas = d.personas || [];
+        state.folders = d.folders || [];
+        state.folderMap = d.folderMap || {};
+        state.rpDefaults = d.rpDefaults || {};
+        state.visualPrefs = Object.assign(
+          { user_avatar: '', bg_mode: 'none', bg_url: '', bg_opacity: 24, bg_blur: 8 },
+          d.visualPrefs || {}
+        );
+        syncUserAvatarDisplays();
+        applyChatBackground();
+        renderBgRolePicker();
         if (window.AiChatRP) AiChatRP.syncPersonaLabel();
+        if (window.AiChatWorkspace) {
+          AiChatWorkspace.initGlobalSearch({
+            onJump: function (convId) {
+              selectConversation(convId);
+              if (window.innerWidth <= 820) closeMobileSidebar();
+            }
+          });
+          AiChatWorkspace.initRoleWbEditor();
+        }
         state.helpSeen = state.helpSeen || !!d.helpSeen;
         renderConversations();
         renderQuota();
@@ -322,6 +345,9 @@
       mk.textContent = m.model_key + (m.is_default ? ' ★默认' : '');
       name.appendChild(nm);
       name.appendChild(mk);
+      if (window.AiChatWorkspace) {
+        name.appendChild(AiChatWorkspace.buildCapabilityBadges(m.model_key));
+      }
 
       var status = document.createElement('span');
       status.className = 'ac-model-line-status' + (m.has_key ? ' ok' : '');
@@ -478,7 +504,11 @@
     btn.disabled = true;
     btn.textContent = '测试中…';
     api('/ai-chat/api/models/test', { id: id }).then(function (json) {
-      showToast('连接成功：' + String((json.data && json.data.reply) || '').slice(0, 60), 'success');
+      var ms = json.data && json.data.latencyMs != null ? json.data.latencyMs : null;
+      var suffix = ms != null ? '（' + ms + 'ms）' : '';
+      showToast('连接成功' + suffix + '：' + String((json.data && json.data.reply) || '').slice(0, 50), 'success');
+      var row = document.querySelector('.ac-model-line[data-model-id="' + id + '"] .ac-model-line-status');
+      if (row && ms != null) { row.textContent = '✓ ' + ms + 'ms'; row.classList.add('ok'); }
     }).catch(function (err) {
       showToast(err.message || '测试失败', 'error');
     }).then(function () {
@@ -691,10 +721,63 @@
     input.addEventListener('blur', function () { finish(true); });
   }
 
+  function promptMoveConvToFolder(conv) {
+    if (!conv) return;
+    if (!state.folders.length) {
+      showToast('请先点击文件夹栏的「＋」创建文件夹', 'info');
+      return;
+    }
+    var hint = state.folders.map(function (f, i) { return (i + 1) + '. ' + f.name; }).join('\n');
+    var ans = window.prompt('将「' + (conv.title || '新对话') + '」移动到哪个文件夹？（输入编号，输入 0 移出文件夹）：\n' + hint, '');
+    if (ans === null) return;
+    var num = parseInt(ans.trim(), 10);
+    var folderId = null;
+    if (num > 0 && state.folders[num - 1]) folderId = state.folders[num - 1].id;
+    else if (num !== 0) { showToast('编号无效', 'warning'); return; }
+    api('/ai-chat/api/conversations/folder', { conversation_id: conv.id, folder_id: folderId }).then(function () {
+      if (folderId) state.folderMap[conv.id] = folderId;
+      else delete state.folderMap[conv.id];
+      renderConversations();
+      showToast(folderId ? '已移入文件夹' : '已移出文件夹', 'success');
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
   function renderConversations() {
+    var folderBar = document.getElementById('acFolderBar');
+    if (window.AiChatWorkspace && folderBar) {
+      AiChatWorkspace.renderFolderBar(folderBar, {
+        folders: state.folders,
+        folderMap: state.folderMap,
+        onFilterChange: function () { renderConversations(); },
+        onCreateFolder: function () {
+          var name = window.prompt('输入新文件夹名称（最多 40 字）：', '');
+          if (!name || !name.trim()) return;
+          api('/ai-chat/api/folders', { name: name.trim() }).then(function (json) {
+            if (json.success && json.data) {
+              state.folders.push(json.data);
+              renderConversations();
+              showToast('文件夹已创建', 'success');
+            }
+          }).catch(function (err) { showToast(err.message, 'error'); });
+        },
+        onDeleteFolder: function (fid, fname) {
+          if (!window.confirm('删除文件夹「' + fname + '」？（其中的会话不会被删除，会归回未分组）')) return;
+          api('/ai-chat/api/folders/delete', { id: fid }).then(function () {
+            state.folders = state.folders.filter(function (f) { return f.id !== fid; });
+            Object.keys(state.folderMap).forEach(function (cid) {
+              if (state.folderMap[cid] === fid) delete state.folderMap[cid];
+            });
+            renderConversations();
+            showToast('文件夹已删除', 'success');
+          }).catch(function (err) { showToast(err.message, 'error'); });
+        }
+      });
+    }
     var kw = state.convSearch.toLowerCase();
     var list = state.conversations.filter(function (c) {
-      return !kw || String(c.title || '').toLowerCase().indexOf(kw) !== -1;
+      if (kw && String(c.title || '').toLowerCase().indexOf(kw) === -1) return false;
+      if (window.AiChatWorkspace && !AiChatWorkspace.matchesActiveFolder(c.id, state.folderMap)) return false;
+      return true;
     });
     if (window.AiChatEnhance && typeof AiChatEnhance.renderGroupedConversations === 'function') {
       AiChatEnhance.renderGroupedConversations(els.acConvList, list, state.currentConv ? state.currentConv.id : null, {
@@ -704,6 +787,7 @@
         },
         onPin: pinConversation,
         onRename: renameConversationTo,
+        onFolder: promptMoveConvToFolder,
         onDelete: deleteConversationItem
       });
       return;
@@ -809,6 +893,148 @@
         : null;
       AiChatRP.applyVnMode(!!cfg.vn_mode, role ? role.avatar : '');
     }
+    syncUserAvatarDisplays();
+    applyChatBackground();
+    renderBgRolePicker();
+  }
+
+  // ============ 对话头像（角色卡默认图 / 用户头像）与聊天背景 ============
+
+  function getActiveUserIdentity() {
+    var personas = state.personas || [];
+    var activeId = state.rpConfig && state.rpConfig.persona_id;
+    var activePersona = activeId ? personas.filter(function (p) { return p.id === activeId; })[0] : null;
+    if (!activePersona) activePersona = personas.filter(function (p) { return p.is_default; })[0] || null;
+    var vp = state.visualPrefs || {};
+    var pageUser = (page && page.user) || {};
+    return {
+      name: (activePersona && activePersona.name) || pageUser.nickname || pageUser.username || '我',
+      avatar: (activePersona && activePersona.avatar) || vp.user_avatar || pageUser.avatar || ''
+    };
+  }
+
+  function syncUserAvatarDisplays() {
+    var ident = getActiveUserIdentity();
+    var sideImg = document.getElementById('acSidebarUserAvatar');
+    if (sideImg) {
+      if (ident.avatar) { sideImg.src = ident.avatar; sideImg.hidden = false; }
+      else { sideImg.hidden = true; }
+    }
+    var vp = state.visualPrefs || {};
+    var pageUser = (page && page.user) || {};
+    var previewSrc = vp.user_avatar || pageUser.avatar || '';
+    var pImg = document.getElementById('acMyAvatarPreview');
+    var pFallback = document.getElementById('acMyAvatarFallback');
+    if (pImg) {
+      if (previewSrc) { pImg.src = previewSrc; pImg.hidden = false; if (pFallback) pFallback.hidden = true; }
+      else { pImg.hidden = true; if (pFallback) { pFallback.hidden = false; pFallback.textContent = (ident.name || '我').slice(0, 1); } }
+    }
+  }
+
+  function applyChatBackground() {
+    if (!document.body) return;
+    var vp = state.visualPrefs || {};
+    var mode = vp.bg_mode || 'none';
+    var role = (state.currentConv && state.currentConv.role_id)
+      ? state.roles.filter(function (r) { return r.id === state.currentConv.role_id; })[0]
+      : null;
+    var url = '';
+    if (mode === 'role') url = (role && role.avatar) || '';
+    else if (mode === 'custom') url = vp.bg_url || '';
+
+    var modeSel = document.getElementById('acBgModeSelect');
+    if (modeSel) modeSel.value = mode;
+    var opSlider = document.getElementById('acBgOpacity');
+    var opVal = document.getElementById('acBgOpacityVal');
+    var blSlider = document.getElementById('acBgBlur');
+    var blVal = document.getElementById('acBgBlurVal');
+    var opacity = Math.min(Math.max(Number(vp.bg_opacity) || 24, 5), 65);
+    var blur = Math.min(Math.max(vp.bg_blur != null ? Number(vp.bg_blur) : 8, 0), 24);
+    if (opSlider) opSlider.value = opacity;
+    if (opVal) opVal.textContent = opacity;
+    if (blSlider) blSlider.value = blur;
+    if (blVal) blVal.textContent = blur;
+
+    if (url) {
+      var safeUrl = String(url).replace(/["'()\\\r\n]/g, '');
+      document.body.classList.add('ac-has-chat-bg');
+      document.body.style.setProperty('--ac-chat-bg-img', 'url("' + safeUrl + '")');
+      document.body.style.setProperty('--ac-chat-bg-opacity', (opacity / 100).toFixed(2));
+      document.body.style.setProperty('--ac-chat-bg-blur', blur + 'px');
+    } else {
+      document.body.classList.remove('ac-has-chat-bg');
+      document.body.style.removeProperty('--ac-chat-bg-img');
+      document.body.style.removeProperty('--ac-chat-bg-opacity');
+      document.body.style.removeProperty('--ac-chat-bg-blur');
+    }
+  }
+
+  function renderBgRolePicker() {
+    var wrap = document.getElementById('acBgRolePicker');
+    if (!wrap) return;
+    wrap.textContent = '';
+    var withImg = state.roles.filter(function (r) { return r && r.avatar; });
+    if (!withImg.length) {
+      var empty = document.createElement('span');
+      empty.className = 'ac-bg-empty';
+      empty.textContent = '上传带图片的角色卡后，可在此一键设为对话背景';
+      wrap.appendChild(empty);
+      return;
+    }
+    var vp = state.visualPrefs || {};
+    withImg.slice(0, 12).forEach(function (r) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ac-bg-role-thumb' + (vp.bg_mode === 'custom' && vp.bg_url === r.avatar ? ' is-active' : '');
+      btn.title = '用「' + (r.name || '角色') + '」图片作为背景';
+      var img = document.createElement('img');
+      img.src = r.avatar;
+      img.alt = r.name || '';
+      btn.appendChild(img);
+      btn.addEventListener('click', function () {
+        saveVisualPrefs({ bg_mode: 'custom', bg_url: r.avatar });
+        showToast('已将背景切换为「' + r.name + '」', 'success');
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function saveVisualPrefs(patch) {
+    state.visualPrefs = Object.assign({}, state.visualPrefs || {}, patch || {});
+    syncUserAvatarDisplays();
+    applyChatBackground();
+    renderBgRolePicker();
+    if (patch && patch.user_avatar !== undefined) renderMessages();
+    return api('/ai-chat/api/visual-prefs', patch || {}).then(function (json) {
+      if (json && json.success && json.data) {
+        state.visualPrefs = json.data;
+        syncUserAvatarDisplays();
+        applyChatBackground();
+        renderBgRolePicker();
+      }
+      return json;
+    }).catch(function (err) {
+      showToast((err && err.message) || '保存外观偏好失败', 'error');
+    });
+  }
+
+  function uploadChatMedia(file) {
+    if (!file) return Promise.reject(new Error('未选择文件'));
+    if (file.size > 4 * 1024 * 1024) return Promise.reject(new Error('图片不能超过 4MB'));
+    var fd = new FormData();
+    fd.append('file', file);
+    return fetch('/ai-chat/api/media/upload', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+      body: fd
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.success || !j.data || !j.data.url) {
+          throw new Error(j.error || '图片上传失败');
+        }
+        return j.data.url;
+      });
+    });
   }
 
   function loadOlderMessages() {
@@ -1140,19 +1366,39 @@
 
     var gi = m.genInfo || (m.gen_info ? tryParseJson(m.gen_info) : null);
     var speaker = m.speaker_role_id ? state.roles.filter(function (r) { return r.id === m.speaker_role_id; })[0] : null;
-    var avatarSrc = speaker ? speaker.avatar : (m.speaker_avatar || '');
+    var convRole = (!speaker && state.currentConv && state.currentConv.role_id)
+      ? state.roles.filter(function (r) { return r.id === state.currentConv.role_id; })[0]
+      : null;
+    var effectiveRole = speaker || convRole;
+    var avatarSrc = (effectiveRole && effectiveRole.avatar) ? effectiveRole.avatar : (m.speaker_avatar || '');
+    var userIdent = m.role === 'user' ? getActiveUserIdentity() : null;
     var avatar = document.createElement('div');
     avatar.className = 'ac-msg-avatar';
     if (m.role === 'user') {
-      avatar.textContent = '我';
+      avatar.title = '点击更换我的头像或人设';
+      avatar.style.cursor = 'pointer';
+      avatar.addEventListener('click', function () {
+        if (window.AiChatRP) AiChatRP.openPersonaModal();
+      });
+      if (userIdent && userIdent.avatar) {
+        var uImg = document.createElement('img');
+        uImg.src = userIdent.avatar;
+        uImg.alt = userIdent.name || '我';
+        uImg.onerror = function () { avatar.textContent = (userIdent.name || '我').slice(0, 1); };
+        avatar.appendChild(uImg);
+      } else {
+        avatar.textContent = ((userIdent && userIdent.name) || '我').slice(0, 1);
+      }
     } else if (avatarSrc) {
       var avImg = document.createElement('img');
       avImg.src = avatarSrc;
-      avImg.alt = '';
-      avImg.onerror = function () { avatar.textContent = 'AI'; };
+      avImg.alt = (effectiveRole && effectiveRole.name) || 'AI';
+      avImg.onerror = function () {
+        avatar.textContent = (effectiveRole && effectiveRole.name) ? effectiveRole.name.slice(0, 1) : 'AI';
+      };
       avatar.appendChild(avImg);
     } else {
-      avatar.textContent = (speaker || m.speaker_name) ? (speaker ? speaker.name : m.speaker_name).slice(0, 1) : 'AI';
+      avatar.textContent = (effectiveRole || m.speaker_name) ? (effectiveRole ? effectiveRole.name : m.speaker_name).slice(0, 1) : 'AI';
     }
 
     var body = document.createElement('div');
@@ -1161,7 +1407,9 @@
     var meta = document.createElement('div');
     meta.className = 'ac-msg-meta';
     var name = document.createElement('span');
-    name.textContent = m.role === 'user' ? '我' : (speaker ? speaker.name : (m.speaker_name || getCurrentRoleName() || 'AI'));
+    name.textContent = m.role === 'user'
+      ? ((userIdent && userIdent.name) || '我')
+      : (speaker ? speaker.name : (m.speaker_name || getCurrentRoleName() || 'AI'));
     meta.appendChild(name);
     if (m.branch_id && m.branch_id !== 0) {
       var tag = document.createElement('span');
@@ -2805,7 +3053,13 @@
           showToast('角色卡 JSON 解析失败：' + err.message, 'error');
           return;
         }
-        createRoleFromCard(card, file.name);
+        // 自动保存 PNG 角色卡本身作为角色头像（默认用于对话头像与可选背景）
+        uploadChatMedia(file).then(function (uploadedUrl) {
+          if (uploadedUrl) card.avatar = uploadedUrl;
+          createRoleFromCard(card, file.name);
+        }).catch(function () {
+          createRoleFromCard(card, file.name);
+        });
       };
       bufReader.readAsArrayBuffer(file);
     } else {
@@ -2878,12 +3132,14 @@
     if (!card || typeof card !== 'object') { showToast('角色卡格式不正确', 'error'); return; }
     api('/ai-chat/api/roles', {
       card: card,
+      avatar: card.avatar || '',
       file_name: fileName || '',
       source_type: 'external'
     }).then(function (json) {
       if (!json.success || !json.data) { showToast(json.error || '角色导入失败', 'error'); return; }
       state.roles.push(json.data);
       renderRoleList();
+      renderBgRolePicker();
       var extra = [];
       if (json.data.book_count) extra.push(json.data.book_count + ' 条世界书');
       if (json.data.alternate_count) extra.push(json.data.alternate_count + ' 条备选开场白');
@@ -2989,14 +3245,16 @@
     els.acNewRoleAvatarFile.addEventListener('change', function () {
       var file = els.acNewRoleAvatarFile.files && els.acNewRoleAvatarFile.files[0];
       if (!file) return;
-      if (file.size > 2 * 1024 * 1024) { showToast('图片不能超过 2MB', 'error'); return; }
-      var reader = new FileReader();
-      reader.onload = function (e) {
-        var dataUrl = e.target.result;
-        if (els.acNewRoleAvatar) els.acNewRoleAvatar.value = dataUrl;
-        updateAvatarPreview(dataUrl);
-      };
-      reader.readAsDataURL(file);
+      if (file.size > 4 * 1024 * 1024) { showToast('图片不能超过 4MB', 'error'); return; }
+      uploadChatMedia(file).then(function (url) {
+        if (els.acNewRoleAvatar) els.acNewRoleAvatar.value = url;
+        updateAvatarPreview(url);
+        showToast('角色图片已上传', 'success');
+      }).catch(function (err) {
+        showToast((err && err.message) || '上传失败', 'error');
+      }).then(function () {
+        els.acNewRoleAvatarFile.value = '';
+      });
     });
   }
   if (els.acNewRoleAvatar) {
@@ -4675,11 +4933,31 @@
     stopSpeaking();
 
     var cleanText = window.AiChatRP ? AiChatRP.stripStatusBlocks(text) : String(text || '');
-    var utterance = new SpeechSynthesisUtterance(cleanText);
     var rv = (window.AiChatRP && roleId) ? AiChatRP.getRoleVoice(roleId) : null;
-    utterance.rate = (rv && rv.rate) ? rv.rate : tts.rate;
-    utterance.pitch = (rv && rv.pitch) ? rv.pitch : tts.pitch;
+    var rate = (rv && rv.rate) ? rv.rate : tts.rate;
+    var pitch = (rv && rv.pitch) ? rv.pitch : tts.pitch;
     var targetVoice = (rv && rv.voice) ? rv.voice : tts.selectedVoice;
+
+    if (window.AiChatWorkspace && typeof AiChatWorkspace.speakQueue === 'function') {
+      tts.speakingMsgId = msgId;
+      updateTtsButton(msgId, true);
+      var ok = AiChatWorkspace.speakQueue(cleanText, {
+        rate: rate,
+        pitch: pitch,
+        voiceName: targetVoice,
+        onDone: function () {
+          tts.speakingMsgId = null;
+          updateTtsButton(msgId, false);
+        }
+      });
+      if (ok) return;
+      tts.speakingMsgId = null;
+      updateTtsButton(msgId, false);
+    }
+
+    var utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.rate = rate;
+    utterance.pitch = pitch;
     if (targetVoice) {
       var voice = tts.voices.filter(function (v) { return v.name === targetVoice; })[0];
       if (voice) utterance.voice = voice;
@@ -4700,7 +4978,9 @@
   }
 
   function stopSpeaking() {
-    if (tts.synth) {
+    if (window.AiChatWorkspace && typeof AiChatWorkspace.stopQueue === 'function') {
+      AiChatWorkspace.stopQueue();
+    } else if (tts.synth) {
       tts.synth.cancel();
     }
     if (tts.speakingMsgId) {
@@ -5460,6 +5740,8 @@
             state.rpConfig = json.data;
             AiChatRP.renderPersonaList();
             AiChatRP.syncPersonaLabel();
+            syncUserAvatarDisplays();
+            renderMessages();
             hideModal('acPersonaModal');
             showToast(personaId ? '已切换当前会话人设' : '已恢复默认人设', 'success');
           }
@@ -5511,6 +5793,134 @@
       }
     });
   }
+
+  // ============ 绑定用户头像与对话背景控件 ============
+  (function bindVisualPrefControls() {
+    var sideUserBox = document.getElementById('acSidebarUserBox');
+    if (sideUserBox) {
+      sideUserBox.addEventListener('click', function () {
+        if (window.AiChatRP) AiChatRP.openPersonaModal();
+      });
+    }
+
+    var myAvBtn = document.getElementById('acMyAvatarUploadBtn');
+    var myAvFile = document.getElementById('acMyAvatarFile');
+    if (myAvBtn && myAvFile) {
+      myAvBtn.addEventListener('click', function () { myAvFile.click(); });
+      myAvFile.addEventListener('change', function () {
+        var file = myAvFile.files && myAvFile.files[0];
+        if (!file) return;
+        uploadChatMedia(file).then(function (url) {
+          return saveVisualPrefs({ user_avatar: url });
+        }).then(function () {
+          showToast('已更新我的对话头像', 'success');
+        }).catch(function (err) {
+          showToast((err && err.message) || '头像上传失败', 'error');
+        }).then(function () { myAvFile.value = ''; });
+      });
+    }
+
+    var myAvReset = document.getElementById('acMyAvatarResetBtn');
+    if (myAvReset) {
+      myAvReset.addEventListener('click', function () {
+        saveVisualPrefs({ user_avatar: '' }).then(function () {
+          showToast('已恢复默认账号头像');
+        });
+      });
+    }
+
+    var pAvBtn = document.getElementById('acPersonaAvatarUploadBtn');
+    var pAvFile = document.getElementById('acPersonaAvatarFile');
+    var pAvInput = document.getElementById('acPersonaAvatar');
+    if (pAvBtn && pAvFile && pAvInput) {
+      pAvBtn.addEventListener('click', function () { pAvFile.click(); });
+      pAvFile.addEventListener('change', function () {
+        var file = pAvFile.files && pAvFile.files[0];
+        if (!file) return;
+        uploadChatMedia(file).then(function (url) {
+          pAvInput.value = url;
+          showToast('人设头像已上传，记得点击「保存人设」', 'success');
+        }).catch(function (err) {
+          showToast((err && err.message) || '上传失败', 'error');
+        }).then(function () { pAvFile.value = ''; });
+      });
+    }
+
+    var bgModeSel = document.getElementById('acBgModeSelect');
+    if (bgModeSel) {
+      bgModeSel.addEventListener('change', function () {
+        saveVisualPrefs({ bg_mode: bgModeSel.value });
+      });
+    }
+
+    var bgUseRoleBtn = document.getElementById('acBgUseRoleBtn');
+    if (bgUseRoleBtn) {
+      bgUseRoleBtn.addEventListener('click', function () {
+        var role = (state.currentConv && state.currentConv.role_id)
+          ? state.roles.filter(function (r) { return r.id === state.currentConv.role_id; })[0]
+          : null;
+        if (!role || !role.avatar) {
+          showToast('当前会话角色暂无上传图片', 'warning');
+          return;
+        }
+        saveVisualPrefs({ bg_mode: 'role', bg_url: role.avatar }).then(function () {
+          showToast('已将背景设为当前角色卡图片', 'success');
+        });
+      });
+    }
+
+    var bgUpBtn = document.getElementById('acBgUploadBtn');
+    var bgUpFile = document.getElementById('acBgUploadFile');
+    if (bgUpBtn && bgUpFile) {
+      bgUpBtn.addEventListener('click', function () { bgUpFile.click(); });
+      bgUpFile.addEventListener('change', function () {
+        var file = bgUpFile.files && bgUpFile.files[0];
+        if (!file) return;
+        uploadChatMedia(file).then(function (url) {
+          return saveVisualPrefs({ bg_mode: 'custom', bg_url: url });
+        }).then(function () {
+          showToast('自定义背景已应用', 'success');
+        }).catch(function (err) {
+          showToast((err && err.message) || '背景上传失败', 'error');
+        }).then(function () { bgUpFile.value = ''; });
+      });
+    }
+
+    var bgResetBtn = document.getElementById('acBgResetBtn');
+    if (bgResetBtn) {
+      bgResetBtn.addEventListener('click', function () {
+        saveVisualPrefs({ bg_mode: 'none', bg_url: '' }).then(function () {
+          showToast('已恢复默认背景');
+        });
+      });
+    }
+
+    var bgOp = document.getElementById('acBgOpacity');
+    var bgOpVal = document.getElementById('acBgOpacityVal');
+    if (bgOp) {
+      bgOp.addEventListener('input', function () {
+        state.visualPrefs.bg_opacity = parseInt(bgOp.value, 10) || 24;
+        if (bgOpVal) bgOpVal.textContent = state.visualPrefs.bg_opacity;
+        applyChatBackground();
+      });
+      bgOp.addEventListener('change', function () {
+        saveVisualPrefs({ bg_opacity: parseInt(bgOp.value, 10) || 24 });
+      });
+    }
+
+    var bgBl = document.getElementById('acBgBlur');
+    var bgBlVal = document.getElementById('acBgBlurVal');
+    if (bgBl) {
+      bgBl.addEventListener('input', function () {
+        state.visualPrefs.bg_blur = parseInt(bgBl.value, 10) || 0;
+        if (bgBlVal) bgBlVal.textContent = state.visualPrefs.bg_blur;
+        applyChatBackground();
+      });
+      bgBl.addEventListener('change', function () {
+        saveVisualPrefs({ bg_blur: parseInt(bgBl.value, 10) || 0 });
+      });
+    }
+  })();
 
   // 初始化
   loadBootstrap().catch(function (err) {

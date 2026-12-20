@@ -187,6 +187,19 @@
         });
         acts.appendChild(renBtn);
 
+        if (cb.onFolder) {
+          var fldBtn = document.createElement('button');
+          fldBtn.type = 'button';
+          fldBtn.className = 'ac-conv-act-btn ac-conv-folder';
+          fldBtn.title = '移动到文件夹';
+          fldBtn.textContent = '📁';
+          fldBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            cb.onFolder(c);
+          });
+          acts.appendChild(fldBtn);
+        }
+
         var delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'ac-conv-act-btn ac-conv-del';

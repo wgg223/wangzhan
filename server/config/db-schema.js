@@ -905,6 +905,48 @@ function createTables(db) {
     FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
   )`);
 
+  // 会话文件夹与映射伴随表（零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT DEFAULT '',
+    sort_order INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_conv_folders_user ON ai_conv_folders(user_id)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_folder_items (
+    conversation_id INTEGER PRIMARY KEY,
+    folder_id INTEGER NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE,
+    FOREIGN KEY (folder_id) REFERENCES ai_conv_folders(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_conv_folder_items_folder ON ai_conv_folder_items(folder_id)');
+
+  // 默认世界书时序伴随表（新建会话与手动导入默认条目时自动透传）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_default_world_book_timing (
+    default_entry_id INTEGER PRIMARY KEY,
+    sticky INTEGER DEFAULT 0,
+    cooldown INTEGER DEFAULT 0,
+    delay INTEGER DEFAULT 0,
+    exclude_recursion INTEGER DEFAULT 0,
+    FOREIGN KEY (default_entry_id) REFERENCES ai_default_world_book(id) ON DELETE CASCADE
+  )`);
+
+  // 用户 AI 聊天视觉偏好（自定义对话头像、聊天背景模式/图片/透明度/模糊度；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_visual_prefs (
+    user_id INTEGER PRIMARY KEY,
+    user_avatar TEXT DEFAULT '',
+    bg_mode TEXT DEFAULT 'none',
+    bg_url TEXT DEFAULT '',
+    bg_opacity INTEGER DEFAULT 24,
+    bg_blur INTEGER DEFAULT 8,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
   // AI 模型配置表
   db.run(`CREATE TABLE IF NOT EXISTS ai_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

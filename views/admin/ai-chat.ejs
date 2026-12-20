@@ -31,6 +31,19 @@
   .badge-key { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(16, 185, 129, .12); color: var(--success, #10b981); }
   .badge-nokey { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(239, 68, 68, .1); color: var(--danger, #ef4444); }
   .badge-default { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(236, 72, 153, .15); color: var(--primary, #ec4899); }
+  .badge-disabled { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(107, 114, 128, .16); color: var(--gray-600, #4b5563); }
+  .model-latency { font-size: 11px; color: var(--gray-500); margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .ai-chat-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .ai-chat-kpi-card { padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-card); }
+  .ai-chat-kpi-card .k-label { font-size: 12px; color: var(--gray-500); }
+  .ai-chat-kpi-card .k-val { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .ai-trend-box { border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-card); padding: 14px; margin-bottom: 16px; }
+  .ai-trend-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+  .ai-chat-toast-wrap { position: fixed; right: 20px; bottom: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .ai-chat-toast { padding: 10px 14px; border-radius: 8px; font-size: 13px; color: #fff; background: #1f2937; box-shadow: 0 8px 20px rgba(0,0,0,.18); max-width: 360px; word-break: break-word; }
+  .ai-chat-toast.success { background: #059669; }
+  .ai-chat-toast.error { background: #dc2626; }
+  .ai-chat-toast.info { background: #2563eb; }
 </style>
 
 <div class="ai-chat-tabs">
@@ -56,11 +69,16 @@
         <span><%= m.model_key %></span>
         <span><%= m.provider %></span>
         <% if (m.is_default) { %><span class="badge-default">默认</span><% } %>
-        <span style="margin-left:8px;"><%= m.has_key ? '<span class="badge-key">已配置 Key</span>' : '<span class="badge-nokey">未配置 Key</span>' %></span>
+        <% if (m.is_enabled === 0) { %><span class="badge-disabled">已停用</span><% } %>
+        <span style="margin-left:8px;"><% if (m.has_key) { %><span class="badge-key">已配置 Key</span><% } else { %><span class="badge-nokey">未配置 Key</span><% } %></span>
+        <span class="model-latency" id="m-lat-<%= m.id %>"></span>
       </div>
       <div class="ai-chat-actions">
+        <button type="button" class="btn btn-sm" title="上移" onclick="moveModel(<%= m.id %>, 'up')">▲</button>
+        <button type="button" class="btn btn-sm" title="下移" onclick="moveModel(<%= m.id %>, 'down')">▼</button>
+        <button type="button" class="btn btn-sm" onclick="toggleModel(<%= m.id %>, <%= m.is_enabled === 0 ? 1 : 0 %>)"><%= m.is_enabled === 0 ? '启用' : '停用' %></button>
         <button type="button" class="btn btn-sm" onclick="editModel(<%= m.id %>)">编辑</button>
-        <button type="button" class="btn btn-sm" onclick="testModel(<%= m.id %>)">测试</button>
+        <button type="button" class="btn btn-sm js-test-model-btn" data-id="<%= m.id %>" onclick="testModel(<%= m.id %>, this)">测试</button>
         <button type="button" class="btn btn-sm btn-danger" onclick="deleteModel(<%= m.id %>)">删除</button>
       </div>
     </div>
@@ -68,7 +86,10 @@
     <% if (!models.length) { %><p class="text-muted" style="font-size:13px;">暂无全局模型</p><% } %>
   </div>
   <div class="ai-chat-hint" style="margin-top:14px;">未配置任何模型时，前台自动使用免费 Pollinations 接口（不稳定，建议尽快配置）。</div>
-  <button type="button" class="btn btn-primary" onclick="editModel(0)">＋ 新增模型</button>
+  <div class="ai-chat-actions">
+    <button type="button" class="btn btn-primary" onclick="editModel(0)">＋ 新增模型</button>
+    <% if (models.length) { %><button type="button" class="btn" onclick="testAllModels()">批量测试全部模型</button><% } %>
+  </div>
 </div>
 
 <!-- 模型编辑表单（隐藏） -->
@@ -250,6 +271,12 @@
     <label>预测建议回复<select id="s_ai_predict_enabled"><option value="1" <%= aiSettings.ai_predict_enabled !== '0' ? 'selected' : '' %>>开启（用户可自行开关）</option><option value="0" <%= aiSettings.ai_predict_enabled === '0' ? 'selected' : '' %>>关闭（全站隐藏）</option></select></label>
     <label>预测建议条数<input id="s_ai_predict_count" type="number" min="1" max="5" value="<%= aiSettings.ai_predict_count != null ? aiSettings.ai_predict_count : 3 %>"></label>
 
+    <div class="full" style="border-top:1px solid var(--border-color); margin:8px 0 4px; padding-top:12px; font-weight:600; font-size:14px;">角色扮演（RP）默认策略</div>
+    <label>默认开启 RP 对话/动作排版<select id="s_ai_rp_default_format"><option value="1" <%= aiSettings.ai_rp_default_format !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_rp_default_format === '0' ? 'selected' : '' %>>关闭</option></select></label>
+    <label>允许 RPG 状态栏 HUD<select id="s_ai_rp_default_hud"><option value="1" <%= aiSettings.ai_rp_default_hud !== '0' ? 'selected' : '' %>>允许</option><option value="0" <%= aiSettings.ai_rp_default_hud === '0' ? 'selected' : '' %>>关闭</option></select></label>
+    <label>允许 VN 沉浸背景模式<select id="s_ai_rp_default_vn"><option value="1" <%= aiSettings.ai_rp_default_vn !== '0' ? 'selected' : '' %>>允许</option><option value="0" <%= aiSettings.ai_rp_default_vn === '0' ? 'selected' : '' %>>关闭</option></select></label>
+    <label>单用户人设（Persona）上限<input id="s_ai_rp_max_personas" type="number" min="1" max="50" value="<%= aiSettings.ai_rp_max_personas || 20 %>"></label>
+
     <div class="full" style="border-top:1px solid var(--border-color); margin:8px 0 4px; padding-top:12px; font-weight:600; font-size:14px;">世界书（默认策略，用户会话可覆盖）</div>
     <label>递归扫描<select id="s_ai_world_recursion"><option value="1" <%= aiSettings.ai_world_recursion !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_world_recursion === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <label>递归最大层数<input id="s_ai_world_recursion_steps" type="number" min="1" max="10" value="<%= aiSettings.ai_world_recursion_steps || 4 %>"></label>
@@ -333,6 +360,10 @@
       <label>触发概率 %<input id="dwb_probability" type="number" value="100" min="0" max="100"></label>
       <label>排序<input id="dwb_sort_order" type="number" value="0" min="0"></label>
       <label>二级触发词（选择性，需同时命中）<input id="dwb_secondary_keys" placeholder="逗号分隔，可留空"></label>
+      <label>Sticky 持续轮（0=不锁定）<input id="dwb_sticky" type="number" value="0" min="0" max="50"></label>
+      <label>Cooldown 冷却轮（0=无冷却）<input id="dwb_cooldown" type="number" value="0" min="0" max="50"></label>
+      <label>Delay 延迟轮（0=立即生效）<input id="dwb_delay" type="number" value="0" min="0" max="100"></label>
+      <label><input type="checkbox" id="dwb_exclude_recursion" style="width:auto; margin-right:6px;">禁止被递归触发</label>
       <label><input type="checkbox" id="dwb_selective" style="width:auto; margin-right:6px;">选择性（需二级键命中）</label>
       <label><input type="checkbox" id="dwb_constant" style="width:auto; margin-right:6px;">常驻注入（忽略触发词）</label>
       <label><input type="checkbox" id="dwb_enabled" style="width:auto; margin-right:6px;" checked>启用</label>
@@ -378,7 +409,22 @@
 <div class="ai-chat-panel" id="tab-quota">
   <div class="ai-chat-hint">管理员 / super_admin 与用户自有 API 不受配额限制。次数配额与 Token 配额独立统计（0 表示 Token 不限）；历史 <code>&lt;think&gt;</code> 块自动在上下文组装时剥离以节省输入消耗。</div>
   <div id="tokenStatsWrap" style="margin:12px 0 18px;"></div>
+  <div class="ai-trend-box" id="tokenTrendWrap" style="display:none;">
+    <div class="ai-trend-head">
+      <span>近 14 天 Token 与调用量趋势</span>
+      <span class="text-muted" id="tokenTrendSummary" style="font-size:12px;font-weight:400;"></span>
+    </div>
+    <div id="tokenTrendChart" style="width:100%;overflow-x:auto;"></div>
+  </div>
+  <div id="tokenModelAndUserWrap" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:18px;"></div>
+  <div class="ai-chat-actions" style="margin-bottom:10px;flex-wrap:wrap;">
+    <input id="quotaSearch" placeholder="按用户名/昵称筛选…" oninput="filterQuotaRows()" style="padding:6px 10px;border:1px solid var(--border-color);border-radius:6px;background:var(--bg-card);color:inherit;font-size:13px;min-width:220px;">
+    <button type="button" class="btn btn-sm" onclick="syncDefaultQuota(false)">同步默认限额到已勾选</button>
+    <button type="button" class="btn btn-sm" onclick="syncDefaultQuota(true)">同步默认限额到全部用户</button>
+    <button type="button" class="btn btn-sm" onclick="loadQuota()">刷新数据</button>
+  </div>
   <div id="quotaWrap"></div>
+  <div id="recentConvsWrap" style="margin-top:20px;"></div>
 </div>
 
 <!-- ============ 生成预设 ============ -->
@@ -534,19 +580,55 @@
 
 <script>
 (function () {
+  function aiToast(msg, type) {
+    if (typeof window.showToast === 'function') {
+      window.showToast(msg, type || 'info');
+      return;
+    }
+    var wrap = document.getElementById('aiChatToastWrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'aiChatToastWrap';
+      wrap.className = 'ai-chat-toast-wrap';
+      document.body.appendChild(wrap);
+    }
+    var el = document.createElement('div');
+    el.className = 'ai-chat-toast ' + (type || 'info');
+    el.textContent = String(msg || '');
+    wrap.appendChild(el);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 3200);
+  }
+
+  function activateTab(tabKey, updateHash) {
+    var targetBtn = document.querySelector('.ai-chat-tabs button[data-tab="' + tabKey + '"]');
+    var targetPanel = document.getElementById('tab-' + tabKey);
+    if (!targetBtn || !targetPanel) return;
+    document.querySelectorAll('.ai-chat-tabs button').forEach(function (b) { b.classList.remove('active'); });
+    document.querySelectorAll('.ai-chat-panel').forEach(function (p) { p.classList.remove('active'); });
+    targetBtn.classList.add('active');
+    targetPanel.classList.add('active');
+    if (updateHash) {
+      try { history.replaceState(null, '', '#tab-' + tabKey); } catch (e) { window.location.hash = 'tab-' + tabKey; }
+    }
+    if (tabKey === 'quota') loadQuota();
+  }
+
   var tabs = document.querySelectorAll('.ai-chat-tabs button');
   tabs.forEach(function (btn) {
     btn.addEventListener('click', function () {
-      tabs.forEach(function (b) { b.classList.remove('active'); });
-      document.querySelectorAll('.ai-chat-panel').forEach(function (p) { p.classList.remove('active'); });
-      btn.classList.add('active');
-      document.getElementById('tab-' + btn.getAttribute('data-tab')).classList.add('active');
-      if (btn.getAttribute('data-tab') === 'quota') loadQuota();
+      activateTab(btn.getAttribute('data-tab'), true);
     });
   });
 
-  // 内置服务商数据（与前端一致；jsJson 会转义尖括号，避免脚本标签被提前截断）
+  // 刷新保留当前 Tab
+  var initHash = (window.location.hash || '').replace(/^#tab-/, '');
+  if (initHash && document.getElementById('tab-' + initHash)) {
+    activateTab(initHash, false);
+  }
+
+  // 内置服务商与脱敏模型列表（不含 api_key）
   var adminProviders = <%- jsJson(providers) %>;
+  var adminModels = <%- jsJson(typeof modelsSafe !== 'undefined' ? modelsSafe : []) %>;
 
   // 选择内置服务商 → 自动带出端点/默认模型/获取密钥链接
   window.applyAdminProviderPreset = function () {
@@ -593,18 +675,15 @@
       document.getElementById('m_enabled').checked = true;
       return;
     }
-    var row = document.querySelector('.ai-chat-model-row[data-model-id="' + id + '"]');
-    if (!row) return;
+    var m = adminModels.filter(function (x) { return x.id === id; })[0];
+    if (!m) return;
     document.getElementById('modelFormTitle').textContent = '编辑模型 #' + id;
-    document.getElementById('m_id').value = id;
-    var strong = row.querySelector('strong').textContent;
-    var spans = row.querySelectorAll('.info span');
-    document.getElementById('m_name').value = strong;
-    document.getElementById('m_model_key').value = spans[0] ? spans[0].textContent : '';
-    var providerVal = spans[1] ? spans[1].textContent : '';
-    document.getElementById('m_provider').value = providerVal;
+    document.getElementById('m_id').value = m.id;
+    document.getElementById('m_name').value = m.name || '';
+    document.getElementById('m_model_key').value = m.model_key || '';
+    document.getElementById('m_provider').value = m.provider || '';
     // 尝试匹配内置服务商下拉
-    var matched = adminProviders.filter(function (p) { return p.provider_key === providerVal; })[0];
+    var matched = adminProviders.filter(function (p) { return p.provider_key === m.provider; })[0];
     presetSel.value = matched ? matched.provider_key : '';
     if (matched && matched.api_key_url) {
       document.getElementById('m_get_key_link').href = matched.api_key_url;
@@ -613,29 +692,30 @@
     } else {
       getWrap.style.display = 'none';
     }
-    document.getElementById('m_api_endpoint').value = '';
+    document.getElementById('m_api_endpoint').value = m.api_endpoint || '';
     document.getElementById('m_api_key').value = '';
-    document.getElementById('m_max_tokens').value = 4096;
-    document.getElementById('m_temperature').value = 0.7;
-    document.getElementById('m_is_default').checked = !!row.querySelector('.badge-default');
-    document.getElementById('m_enabled').checked = true;
+    document.getElementById('m_max_tokens').value = m.max_tokens || 4096;
+    document.getElementById('m_temperature').value = m.temperature != null ? m.temperature : 0.7;
+    document.getElementById('m_is_default').checked = !!m.is_default;
+    document.getElementById('m_enabled').checked = m.is_enabled !== 0;
   };
 
   window.cancelModelForm = function () { document.getElementById('modelFormWrap').style.display = 'none'; };
 
-  // 自动获取模型列表（按端点 + Key 调 OpenAI 兼容 /models）
+  // 自动获取模型列表（编辑态凭 model_id 自动复用已存 Key）
   window.fetchModels = function () {
     var endpoint = document.getElementById('m_api_endpoint').value.trim();
     var key = document.getElementById('m_api_key').value.trim();
+    var modelId = document.getElementById('m_id').value;
     var msg = document.getElementById('m_fetch_msg');
     var sel = document.getElementById('m_fetch_list');
-    if (!endpoint && !key) { msg.textContent = '请先填写 API 端点与 API Key'; return; }
+    if (!endpoint && !key && !modelId) { msg.textContent = '请先填写 API 端点与 API Key'; return; }
     msg.textContent = '获取中…';
     sel.style.display = 'none';
     sel.innerHTML = '';
     csrfFetch('/admin/ai-chat/api/models/fetch', {
       method: 'POST',
-      body: JSON.stringify({ api_endpoint: endpoint, api_key: key })
+      body: JSON.stringify({ api_endpoint: endpoint, api_key: key, model_id: modelId })
     }, 35000)
       .then(function (json) {
         if (!json.success) { msg.textContent = json.error || '获取失败'; return; }
@@ -674,16 +754,64 @@
     }).catch(function () { msg.textContent = '保存失败，请重试'; msg.className = 'ai-chat-msg err'; });
   };
 
-  window.testModel = function (id) {
-    var btn = event.target;
-    btn.disabled = true;
-    btn.textContent = '测试中…';
+  window.testModel = function (id, btn) {
+    btn = btn || document.querySelector('.js-test-model-btn[data-id="' + id + '"]');
+    var lat = document.getElementById('m-lat-' + id);
+    if (btn) { btn.disabled = true; btn.textContent = '测试中…'; }
+    if (lat) lat.textContent = '测速中…';
     var fd = new FormData();
     fd.append('id', id);
-    csrfFetch('/admin/ai-chat/models/test', { method: 'POST', body: fd }, 35000)
-      .then(function (json) { alert(json.success ? ('连接成功：' + (json.data.reply || '')) : (json.error || '测试失败')); })
-      .catch(function (err) { alert(err.message || '测试失败'); })
-      .then(function () { btn.disabled = false; btn.textContent = '测试'; });
+    return csrfFetch('/admin/ai-chat/models/test', { method: 'POST', body: fd }, 35000)
+      .then(function (json) {
+        if (json.success) {
+          var ms = json.data && json.data.latencyMs != null ? json.data.latencyMs : null;
+          if (lat) { lat.textContent = ms != null ? ('✓ ' + ms + 'ms') : '✓ 可用'; lat.style.color = '#059669'; }
+          aiToast('模型 #' + id + ' 连接成功' + (ms != null ? '（' + ms + 'ms）' : ''), 'success');
+        } else {
+          if (lat) { lat.textContent = '✗ 失败'; lat.style.color = '#dc2626'; }
+          aiToast(json.error || '测试失败', 'error');
+        }
+      })
+      .catch(function (err) {
+        if (lat) { lat.textContent = '✗ 失败'; lat.style.color = '#dc2626'; }
+        aiToast((err && err.message) || '测试失败', 'error');
+      })
+      .then(function () { if (btn) { btn.disabled = false; btn.textContent = '测试'; } });
+  };
+
+  window.testAllModels = function () {
+    var btns = Array.prototype.slice.call(document.querySelectorAll('.js-test-model-btn'));
+    if (!btns.length) return;
+    aiToast('开始依次测试 ' + btns.length + ' 个模型…', 'info');
+    var p = Promise.resolve();
+    btns.forEach(function (b) {
+      var id = parseInt(b.getAttribute('data-id'), 10);
+      p = p.then(function () { return window.testModel(id, b); });
+    });
+  };
+
+  window.toggleModel = function (id, enabled) {
+    var fd = new FormData();
+    fd.append('id', id);
+    fd.append('enabled', enabled ? '1' : '0');
+    csrfFetch('/admin/ai-chat/models/toggle', { method: 'POST', body: fd }, 20000)
+      .then(function (json) {
+        if (json.success) location.reload();
+        else aiToast(json.error || '操作失败', 'error');
+      })
+      .catch(function (err) { aiToast((err && err.message) || '操作失败', 'error'); });
+  };
+
+  window.moveModel = function (id, dir) {
+    var fd = new FormData();
+    fd.append('id', id);
+    fd.append('dir', dir);
+    csrfFetch('/admin/ai-chat/models/move', { method: 'POST', body: fd }, 20000)
+      .then(function (json) {
+        if (json.success) location.reload();
+        else aiToast(json.error || '排序失败', 'error');
+      })
+      .catch(function (err) { aiToast((err && err.message) || '排序失败', 'error'); });
   };
 
   window.deleteModel = function (id) {
@@ -692,10 +820,13 @@
     fd.append('id', id);
     csrfFetch('/admin/ai-chat/models/delete', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
-        if (json.success) { var row = document.querySelector('.ai-chat-model-row[data-model-id="' + id + '"]'); if (row) row.remove(); }
-        else alert(json.error || '删除失败');
+        if (json.success) {
+          var row = document.querySelector('.ai-chat-model-row[data-model-id="' + id + '"]');
+          if (row) row.remove();
+          aiToast('模型已删除', 'success');
+        } else aiToast(json.error || '删除失败', 'error');
       })
-      .catch(function (err) { alert(err.message || '删除失败'); });
+      .catch(function (err) { aiToast((err && err.message) || '删除失败', 'error'); });
   };
 
   // ============ 角色 ============
@@ -741,9 +872,9 @@
     csrfFetch('/admin/ai-chat/roles/batch-category', { method: 'POST', body: JSON.stringify({ ids: ids, category: cat }) }, 20000)
       .then(function (json) {
         if (json.success) location.reload();
-        else alert(json.error || '操作失败');
+        else aiToast(json.error || '操作失败');
       })
-      .catch(function (err) { alert(err.message || '操作失败'); });
+      .catch(function (err) { aiToast(err.message || '操作失败'); });
   };
 
   window.batchOfficialRoles = function (official) {
@@ -755,11 +886,11 @@
       .then(function (json) {
         if (json.success) {
           var d = json.data || {};
-          if (d.skipped && d.skipped.length) alert('已更新 ' + d.updated + ' 个，跳过同名：' + d.skipped.join('、'));
+          if (d.skipped && d.skipped.length) aiToast('已更新 ' + d.updated + ' 个，跳过同名：' + d.skipped.join('、'));
           location.reload();
-        } else alert(json.error || '操作失败');
+        } else aiToast(json.error || '操作失败');
       })
-      .catch(function (err) { alert(err.message || '操作失败'); });
+      .catch(function (err) { aiToast(err.message || '操作失败'); });
   };
 
   window.importRoles = function (files) {
@@ -788,9 +919,9 @@
     csrfFetch('/admin/ai-chat/roles/batch-delete', { method: 'POST', body: JSON.stringify({ ids: ids }) }, 20000)
       .then(function (json) {
         if (json.success) location.reload();
-        else alert(json.error || '删除失败');
+        else aiToast(json.error || '删除失败');
       })
-      .catch(function (err) { alert(err.message || '删除失败'); });
+      .catch(function (err) { aiToast(err.message || '删除失败'); });
   };
 
   window.duplicateRole = function (id) {
@@ -799,9 +930,9 @@
     csrfFetch('/admin/ai-chat/roles/duplicate', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
         if (json.success) location.reload();
-        else alert(json.error || '复制失败');
+        else aiToast(json.error || '复制失败');
       })
-      .catch(function (err) { alert(err.message || '复制失败'); });
+      .catch(function (err) { aiToast(err.message || '复制失败'); });
   };
 
   window.moveRole = function (id, dir) {
@@ -811,9 +942,9 @@
     csrfFetch('/admin/ai-chat/roles/move', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
         if (json.success) location.reload();
-        else alert(json.error || '移动失败');
+        else aiToast(json.error || '移动失败');
       })
-      .catch(function (err) { alert(err.message || '移动失败'); });
+      .catch(function (err) { aiToast(err.message || '移动失败'); });
   };
 
   window.updateRoleAvatarPreview = function () {
@@ -938,9 +1069,9 @@
     csrfFetch('/admin/ai-chat/roles/delete', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
         if (json.success) { var card = document.querySelector('.ai-chat-role-card[data-role-id="' + id + '"]'); if (card) card.remove(); }
-        else alert(json.error || '删除失败');
+        else aiToast(json.error || '删除失败');
       })
-      .catch(function (err) { alert(err.message || '删除失败'); });
+      .catch(function (err) { aiToast(err.message || '删除失败'); });
   };
 
   // ============ 设置 ============
@@ -958,7 +1089,8 @@
       's_ai_context_size', 's_ai_history_window', 's_ai_reasoning_enabled', 's_ai_auto_continue', 's_ai_auto_continue_max',
       's_ai_world_recursion', 's_ai_world_recursion_steps', 's_ai_world_budget_percent', 's_ai_world_scan_depth',
       's_ai_world_auto_enhance', 's_ai_world_auto_secondary', 's_ai_world_auto_constant',
-      's_ai_predict_enabled', 's_ai_predict_count'].forEach(function (id) {
+      's_ai_predict_enabled', 's_ai_predict_count',
+      's_ai_rp_default_format', 's_ai_rp_default_hud', 's_ai_rp_default_vn', 's_ai_rp_max_personas'].forEach(function (id) {
       // 服务端读取不带 s_ 前缀的字段名，此处剥离前缀以对齐（历史遗留：此前未剥离导致保存被忽略）
       form.append(id.replace(/^s_/, ''), document.getElementById(id).value);
     });
@@ -992,10 +1124,10 @@
     fd.append('id', id);
     csrfFetch('/admin/ai-chat/knowledge/reembed', { method: 'POST', body: fd }, 120000)
       .then(function (json) {
-        alert(json.success ? ('重新嵌入成功（' + json.data.chunkCount + ' 分块）') : (json.error || '失败'));
+        aiToast(json.success ? ('重新嵌入成功（' + json.data.chunkCount + ' 分块）') : (json.error || '失败'));
         if (json.success) location.reload();
       })
-      .catch(function (err) { alert(err.message || '失败'); });
+      .catch(function (err) { aiToast(err.message || '失败'); });
   };
 
   window.deleteDoc = function (id) {
@@ -1005,9 +1137,9 @@
     csrfFetch('/admin/ai-chat/knowledge/delete', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
         if (json.success) { var row = document.querySelector('tr[data-kb-id="' + id + '"]'); if (row) row.remove(); }
-        else alert(json.error || '删除失败');
+        else aiToast(json.error || '删除失败');
       })
-      .catch(function (err) { alert(err.message || '删除失败'); });
+      .catch(function (err) { aiToast(err.message || '删除失败'); });
   };
 
   // ============ 默认世界书 ============
@@ -1034,6 +1166,10 @@
       document.getElementById('dwb_sort_order').value = 0;
       document.getElementById('dwb_probability').value = 100;
       document.getElementById('dwb_depth').value = 4;
+      document.getElementById('dwb_sticky').value = 0;
+      document.getElementById('dwb_cooldown').value = 0;
+      document.getElementById('dwb_delay').value = 0;
+      document.getElementById('dwb_exclude_recursion').checked = false;
       document.getElementById('dwb_constant').checked = false;
       document.getElementById('dwb_selective').checked = false;
       document.getElementById('dwb_enabled').checked = true;
@@ -1051,6 +1187,10 @@
     document.getElementById('dwb_secondary_keys').value = w.secondary_keys || '';
     document.getElementById('dwb_probability').value = w.probability == null ? 100 : w.probability;
     document.getElementById('dwb_depth').value = w.depth == null ? 4 : w.depth;
+    document.getElementById('dwb_sticky').value = w.sticky || 0;
+    document.getElementById('dwb_cooldown').value = w.cooldown || 0;
+    document.getElementById('dwb_delay').value = w.delay || 0;
+    document.getElementById('dwb_exclude_recursion').checked = !!w.exclude_recursion;
     document.getElementById('dwb_constant').checked = !!w.constant;
     document.getElementById('dwb_selective').checked = !!w.selective;
     document.getElementById('dwb_enabled').checked = !!w.enabled;
@@ -1069,6 +1209,10 @@
     fd.append('secondary_keys', document.getElementById('dwb_secondary_keys').value);
     fd.append('probability', document.getElementById('dwb_probability').value);
     fd.append('depth', document.getElementById('dwb_depth').value);
+    fd.append('sticky', document.getElementById('dwb_sticky').value || '0');
+    fd.append('cooldown', document.getElementById('dwb_cooldown').value || '0');
+    fd.append('delay', document.getElementById('dwb_delay').value || '0');
+    fd.append('exclude_recursion', document.getElementById('dwb_exclude_recursion').checked ? '1' : '0');
     fd.append('selective', document.getElementById('dwb_selective').checked ? '1' : '0');
     fd.append('constant', document.getElementById('dwb_constant').checked ? '1' : '0');
     fd.append('enabled', document.getElementById('dwb_enabled').checked ? '1' : '0');
@@ -1092,15 +1236,19 @@
     fd.append('secondary_keys', w.secondary_keys || '');
     fd.append('probability', w.probability == null ? 100 : w.probability);
     fd.append('depth', w.depth == null ? 4 : w.depth);
+    fd.append('sticky', w.sticky || 0);
+    fd.append('cooldown', w.cooldown || 0);
+    fd.append('delay', w.delay || 0);
+    fd.append('exclude_recursion', w.exclude_recursion ? '1' : '0');
     fd.append('selective', w.selective ? '1' : '0');
     fd.append('constant', w.constant ? '1' : '0');
     fd.append('enabled', enabled ? '0' : '1');
     csrfFetch('/admin/ai-chat/world-book-defaults/save', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
         if (json.success) location.reload();
-        else alert(json.error || '操作失败');
+        else aiToast(json.error || '操作失败');
       })
-      .catch(function (err) { alert(err.message || '操作失败'); });
+      .catch(function (err) { aiToast(err.message || '操作失败'); });
   };
 
   window.deleteDefaultWorldBook = function (id) {
@@ -1110,9 +1258,9 @@
     csrfFetch('/admin/ai-chat/world-book-defaults/delete', { method: 'POST', body: fd }, 20000)
       .then(function (json) {
         if (json.success) { var row = document.querySelector('tr[data-dwb-id="' + id + '"]'); if (row) row.remove(); }
-        else alert(json.error || '删除失败');
+        else aiToast(json.error || '删除失败');
       })
-      .catch(function (err) { alert(err.message || '删除失败'); });
+      .catch(function (err) { aiToast(err.message || '删除失败'); });
   };
 
   // ---- 默认世界书批量操作 ----
@@ -1138,7 +1286,7 @@
 
   function dwbBatch(path, payload, confirmText) {
     var ids = dwbSelectedIds();
-    if (!ids.length) { alert('请先勾选要操作的条目'); return; }
+    if (!ids.length) { aiToast('请先勾选要操作的条目'); return; }
     if (confirmText && !window.confirm(confirmText.replace('{n}', ids.length))) return;
     var fd = new FormData();
     fd.append('ids', ids.join(','));
@@ -1146,9 +1294,9 @@
     csrfFetch(path, { method: 'POST', body: fd }, 30000)
       .then(function (json) {
         if (json.success) location.reload();
-        else alert(json.error || '操作失败');
+        else aiToast(json.error || '操作失败');
       })
-      .catch(function (err) { alert(err.message || '操作失败'); });
+      .catch(function (err) { aiToast(err.message || '操作失败'); });
   }
 
   window.dwbBatchEnabled = function (enabled) {
@@ -1162,7 +1310,7 @@
   window.dwbBatchPosition = function () {
     var sel = document.getElementById('dwbBatchPosition');
     var pos = sel ? sel.value : '';
-    if (!pos) { alert('请先在下拉里选择要应用的注入位置'); return; }
+    if (!pos) { aiToast('请先在下拉里选择要应用的注入位置'); return; }
     dwbBatch('/admin/ai-chat/world-book-defaults/batch-position', { position: pos },
       '把选中的 {n} 条世界书条目的注入位置改为 ' + pos + '？');
   };
@@ -1200,32 +1348,114 @@
     return String(v);
   }
 
+  function renderTrendSvg(dailyTrend) {
+    var box = document.getElementById('tokenTrendWrap');
+    var chart = document.getElementById('tokenTrendChart');
+    var sum = document.getElementById('tokenTrendSummary');
+    if (!box || !chart || !Array.isArray(dailyTrend) || !dailyTrend.length) return;
+    box.style.display = 'block';
+    var maxTok = Math.max(10, Math.max.apply(null, dailyTrend.map(function (d) { return Number(d.tokens) || 0; })));
+    var totalCalls = dailyTrend.reduce(function (s, d) { return s + (Number(d.calls) || 0); }, 0);
+    var totalTok = dailyTrend.reduce(function (s, d) { return s + (Number(d.tokens) || 0); }, 0);
+    if (sum) sum.textContent = '14天合计：' + totalCalls + ' 次调用 · ' + fmtTok(totalTok) + ' Token';
+    var w = 720; var h = 150; var padL = 12; var padR = 12; var padT = 16; var padB = 26;
+    var barW = Math.floor((w - padL - padR) / dailyTrend.length) - 8;
+    var bars = dailyTrend.map(function (d, i) {
+      var val = Number(d.tokens) || 0;
+      var bh = Math.max(val > 0 ? 4 : 2, Math.round((val / maxTok) * (h - padT - padB)));
+      var x = padL + i * ((w - padL - padR) / dailyTrend.length) + 4;
+      var y = h - padB - bh;
+      var label = String(d.day || '').slice(5);
+      var fill = val > 0 ? 'url(#aiTokGrad)' : 'rgba(148,163,184,0.28)';
+      return '<g><rect x="' + x.toFixed(1) + '" y="' + y + '" width="' + Math.max(8, barW) + '" height="' + bh + '" rx="4" fill="' + fill + '"><title>' + escapeHtml(d.day) + '：' + (Number(d.calls) || 0) + ' 次 / ' + fmtTok(val) + ' Token</title></rect>' +
+        '<text x="' + (x + Math.max(8, barW) / 2).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.6">' + escapeHtml(label) + '</text></g>';
+    }).join('');
+    chart.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" style="width:100%;max-width:960px;height:auto;display:block;"><defs><linearGradient id="aiTokGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ec4899"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs>' + bars + '</svg>';
+  }
+
   function loadTokenStats() {
     var box = document.getElementById('tokenStatsWrap');
+    var sideWrap = document.getElementById('tokenModelAndUserWrap');
+    var recentWrap = document.getElementById('recentConvsWrap');
     if (!box) return;
     fetch('/admin/ai-chat/stats', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
       .then(function (r) { return r.json(); })
       .then(function (json) {
         if (!json.success || !json.data || !json.data.tokenStats) return;
-        var ts = json.data.tokenStats;
-        var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px;">' +
-          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">今日消耗 Token</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.todayTokens) + '</div></div>' +
-          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">累计输入 Token</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.totalInputTokens) + '</div></div>' +
-          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">累计输出 Token</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.totalOutputTokens) + '</div></div>' +
-          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">累计总消耗</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.totalTokens) + '</div></div>' +
-          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">缓存命中节省</div><div style="font-size:20px;font-weight:700;margin-top:4px;color:#059669;">' + fmtTok(ts.totalCachedTokens) + '</div></div>' +
+        var d = json.data;
+        var ts = d.tokenStats;
+        box.innerHTML = '<div class="ai-chat-kpi-grid">' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">会话总数</div><div class="k-val">' + (Number(d.convCount) || 0) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">消息总数</div><div class="k-val">' + (Number(d.msgCount) || 0) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">活跃用户数</div><div class="k-val">' + (Number(d.userCount) || 0) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">今日新增会话</div><div class="k-val">' + (Number(d.todayConv) || 0) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">今日消耗 Token</div><div class="k-val">' + fmtTok(ts.todayTokens) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">累计输入 Token</div><div class="k-val">' + fmtTok(ts.totalInputTokens) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">累计输出 Token</div><div class="k-val">' + fmtTok(ts.totalOutputTokens) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">累计总消耗</div><div class="k-val">' + fmtTok(ts.totalTokens) + '</div></div>' +
+          '<div class="ai-chat-kpi-card"><div class="k-label">缓存命中节省</div><div class="k-val" style="color:#059669;">' + fmtTok(ts.totalCachedTokens) + '</div></div>' +
           '</div>';
-        if (ts.byModel && ts.byModel.length) {
-          html += '<table class="admin-table" style="max-width:960px;margin-bottom:10px;"><thead><tr><th>模型</th><th>调用次数</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th></tr></thead><tbody>';
-          ts.byModel.forEach(function (m) {
-            html += '<tr><td>' + escapeHtml(m.model || '') + '</td><td>' + (Number(m.calls) || 0) + '</td><td>' + fmtTok(m.input_tokens) + '</td><td>' + fmtTok(m.output_tokens) + '</td><td><strong>' + fmtTok(m.total_tokens) + '</strong></td></tr>';
-          });
-          html += '</tbody></table>';
+        renderTrendSvg(ts.dailyTrend || []);
+        if (sideWrap) {
+          var sideHtml = '';
+          if (ts.byModel && ts.byModel.length) {
+            sideHtml += '<div><h3 style="font-size:14px;margin-bottom:8px;">按模型消耗</h3><table class="admin-table" style="width:100%;"><thead><tr><th>模型</th><th>次数</th><th>输入</th><th>输出</th><th>总计</th></tr></thead><tbody>';
+            ts.byModel.forEach(function (m) {
+              sideHtml += '<tr><td>' + escapeHtml(m.model || '') + '</td><td>' + (Number(m.calls) || 0) + '</td><td>' + fmtTok(m.input_tokens) + '</td><td>' + fmtTok(m.output_tokens) + '</td><td><strong>' + fmtTok(m.total_tokens) + '</strong></td></tr>';
+            });
+            sideHtml += '</tbody></table></div>';
+          }
+          if (ts.byUser && ts.byUser.length) {
+            sideHtml += '<div><h3 style="font-size:14px;margin-bottom:8px;">用户 Token Top 10</h3><table class="admin-table" style="width:100%;"><thead><tr><th>用户</th><th>今日 Token</th><th>累计 Token</th><th>缓存节省</th></tr></thead><tbody>';
+            ts.byUser.forEach(function (u) {
+              sideHtml += '<tr><td>' + escapeHtml(u.nickname || u.username || ('#' + u.id)) + '</td><td>' + fmtTok(u.daily_tokens_used) + '</td><td><strong>' + fmtTok(u.total_tokens_used) + '</strong></td><td style="color:#059669;">' + fmtTok(u.cached_tokens_total) + '</td></tr>';
+            });
+            sideHtml += '</tbody></table></div>';
+          }
+          sideWrap.innerHTML = sideHtml;
         }
-        box.innerHTML = html;
+        if (recentWrap) {
+          if (d.recent && d.recent.length) {
+            var rHtml = '<h3 style="font-size:14px;margin-bottom:8px;">最近 20 条会话概览</h3><table class="admin-table" style="max-width:960px;"><thead><tr><th>ID</th><th>用户</th><th>标题</th><th>消息数</th><th>创建时间</th></tr></thead><tbody>';
+            d.recent.forEach(function (c) {
+              rHtml += '<tr><td>' + c.id + '</td><td>' + escapeHtml(c.username || '-') + '</td><td>' + escapeHtml(c.title || '新对话') + '</td><td>' + (Number(c.message_count) || 0) + '</td><td>' + escapeHtml(String(c.created_at || '').slice(0, 16)) + '</td></tr>';
+            });
+            rHtml += '</tbody></table>';
+            recentWrap.innerHTML = rHtml;
+          } else {
+            recentWrap.innerHTML = '';
+          }
+        }
       })
       .catch(function () { /* ignore */ });
   }
+
+  window.filterQuotaRows = function () {
+    var kw = ((document.getElementById('quotaSearch') && document.getElementById('quotaSearch').value) || '').trim().toLowerCase();
+    document.querySelectorAll('#quotaWrap tr[data-quota-user]').forEach(function (tr) {
+      var name = (tr.getAttribute('data-quota-name') || '').toLowerCase();
+      tr.style.display = (!kw || name.indexOf(kw) !== -1) ? '' : 'none';
+    });
+  };
+
+  window.syncDefaultQuota = function (all) {
+    var ids = [];
+    if (!all) {
+      ids = Array.prototype.map.call(document.querySelectorAll('#quotaWrap .quota-select:checked'), function (c) { return c.value; });
+      if (!ids.length) { aiToast('请先勾选要同步的用户，或点击「同步默认限额到全部用户」', 'info'); return; }
+    }
+    var tip = all ? '确定将全局默认限额同步到全部已有配额用户？' : ('确定将全局默认限额同步到选中的 ' + ids.length + ' 个用户？');
+    if (!window.confirm(tip)) return;
+    csrfFetch('/admin/ai-chat/quota/batch-sync-default', {
+      method: 'POST',
+      body: JSON.stringify(all ? { all: '1' } : { user_ids: ids })
+    }, 20000)
+      .then(function (json) {
+        if (json.success) { aiToast('已同步默认限额到 ' + ((json.data && json.data.updated) || 0) + ' 个用户', 'success'); loadQuota(); }
+        else aiToast(json.error || '同步失败', 'error');
+      })
+      .catch(function (err) { aiToast((err && err.message) || '同步失败', 'error'); });
+  };
 
   function loadQuota() {
     loadTokenStats();
@@ -1237,9 +1467,10 @@
         if (!json.success) { wrap.innerHTML = '<p class="text-muted">' + escapeHtml(json.error || '加载失败') + '</p>'; return; }
         var rows = json.data || [];
         if (!rows.length) { wrap.innerHTML = '<p class="text-muted">暂无配额记录（用户首次使用 AI 聊天时自动创建）</p>'; return; }
-        var html = '<table class="admin-table" style="max-width:1180px;"><thead><tr><th>用户</th><th>角色</th><th>今日次数</th><th>每日限额</th><th>累计次数</th><th>总量限额</th><th>今日 Token</th><th>每日 Token 限额</th><th>累计 Token</th><th>累计 Token 限额</th><th>操作</th></tr></thead><tbody>';
+        var html = '<table class="admin-table" style="max-width:1240px;"><thead><tr><th style="width:28px;"></th><th>用户</th><th>角色</th><th>今日次数</th><th>每日限额</th><th>累计次数</th><th>总量限额</th><th>今日 Token</th><th>每日 Token 限额</th><th>累计 Token</th><th>累计 Token 限额</th><th>操作</th></tr></thead><tbody>';
         rows.forEach(function (r) {
           var uid = parseInt(r.user_id, 10) || 0;
+          var label = r.nickname || r.username || ('#' + uid);
           var dailyUsed = parseInt(r.daily_used, 10) || 0;
           var dailyLimit = parseInt(r.daily_limit, 10) || 0;
           var totalUsed = parseInt(r.total_used, 10) || 0;
@@ -1248,8 +1479,9 @@
           var dTokLimit = parseInt(r.daily_token_limit, 10) || 0;
           var tTokUsed = parseInt(r.total_tokens_used, 10) || 0;
           var tTokLimit = parseInt(r.total_token_limit, 10) || 0;
-          html += '<tr data-quota-user="' + uid + '">' +
-            '<td>' + escapeHtml(r.nickname || r.username || ('#' + uid)) + '</td>' +
+          html += '<tr data-quota-user="' + uid + '" data-quota-name="' + escapeHtml(label + ' ' + (r.username || '')) + '">' +
+            '<td><input type="checkbox" class="quota-select" value="' + uid + '" style="width:auto;margin:0;"></td>' +
+            '<td>' + escapeHtml(label) + '</td>' +
             '<td>' + escapeHtml(r.role || 'user') + '</td>' +
             '<td>' + dailyUsed + '</td>' +
             '<td><input type="number" min="0" value="' + dailyLimit + '" style="width:72px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_limit"></td>' +
@@ -1259,10 +1491,11 @@
             '<td><input type="number" min="0" step="1000" value="' + dTokLimit + '" style="width:92px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_token_limit"></td>' +
             '<td>' + fmtTok(tTokUsed) + '</td>' +
             '<td><input type="number" min="0" step="10000" value="' + tTokLimit + '" style="width:96px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="total_token_limit"></td>' +
-            '<td><button type="button" class="btn btn-sm" onclick="updateQuota(' + uid + ')">保存</button></td></tr>';
+            '<td style="white-space:nowrap;"><button type="button" class="btn btn-sm" onclick="updateQuota(' + uid + ')">保存</button> <button type="button" class="btn btn-sm" onclick="resetUserTodayQuota(' + uid + ')">重置今日</button></td></tr>';
         });
         html += '</tbody></table>';
         wrap.innerHTML = html;
+        window.filterQuotaRows();
       })
       .catch(function () { wrap.innerHTML = '<p class="text-muted">加载失败</p>'; });
   }
@@ -1277,8 +1510,22 @@
     fd.append('daily_token_limit', tr.querySelector('[data-field="daily_token_limit"]').value);
     fd.append('total_token_limit', tr.querySelector('[data-field="total_token_limit"]').value);
     csrfFetch('/admin/ai-chat/quota/update', { method: 'POST', body: fd }, 20000)
-      .then(function (json) { alert(json.success ? '已保存' : (json.error || '保存失败')); })
-      .catch(function (err) { alert(err.message || '保存失败'); });
+      .then(function (json) { aiToast(json.success ? '配额已保存' : (json.error || '保存失败'), json.success ? 'success' : 'error'); })
+      .catch(function (err) { aiToast(err.message || '保存失败', 'error'); });
+  };
+
+  window.resetUserTodayQuota = function (userId) {
+    if (!window.confirm('重置用户 #' + userId + ' 的今日调用次数与今日 Token 消耗？')) return;
+    var fd = new FormData();
+    fd.append('user_id', userId);
+    fd.append('reset_daily_used', '1');
+    fd.append('reset_daily_tokens', '1');
+    csrfFetch('/admin/ai-chat/quota/update', { method: 'POST', body: fd }, 20000)
+      .then(function (json) {
+        if (json.success) { aiToast('已重置今日配额', 'success'); loadQuota(); }
+        else aiToast(json.error || '重置失败', 'error');
+      })
+      .catch(function (err) { aiToast(err.message || '重置失败', 'error'); });
   };
 
   // ============ 生成预设 ============
@@ -1341,8 +1588,8 @@
     var fd = new FormData();
     fd.append('id', id);
     csrfFetch('/admin/ai-chat/presets/delete', { method: 'POST', body: fd }, 20000)
-      .then(function (json) { if (json.success) location.reload(); else alert(json.error || '删除失败'); })
-      .catch(function (err) { alert(err.message); });
+      .then(function (json) { if (json.success) location.reload(); else aiToast(json.error || '删除失败'); })
+      .catch(function (err) { aiToast(err.message); });
   };
 
   // ============ 提示词模板 ============
@@ -1390,8 +1637,8 @@
     var fd = new FormData();
     fd.append('id', id);
     csrfFetch('/admin/ai-chat/prompt-templates/delete', { method: 'POST', body: fd }, 20000)
-      .then(function (json) { if (json.success) location.reload(); else alert(json.error || '删除失败'); })
-      .catch(function (err) { alert(err.message); });
+      .then(function (json) { if (json.success) location.reload(); else aiToast(json.error || '删除失败'); })
+      .catch(function (err) { aiToast(err.message); });
   };
 
   // ============ 全站角色卡（仅超级管理员） ============

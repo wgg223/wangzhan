@@ -550,8 +550,31 @@
   <% const perms = typeof userPermissions !== "undefined" ? userPermissions : []; %>
   <% const hasPerm = (key) => (typeof hasPermKey === 'function' ? hasPermKey(perms, key) : perms.indexOf(key) !== -1); %>
 
+  <% if (typeof dedupIssueCount !== 'undefined' && dedupIssueCount > 0) { %>
+  <div class="alert alert-warning" style="justify-content:space-between;flex-wrap:wrap;">
+    <span>⚠️ 检测到 <strong>image_categories</strong> 分类表存在 <strong><%= dedupIssueCount %></strong> 条重复记录，可能导致唯一索引未生效。</span>
+    <a href="/admin/maintenance" class="btn btn-sm btn-warning">前往数据库去重 →</a>
+  </div>
+  <% } %>
+
   <!-- ===== 1. 统计卡片区域 ===== -->
   <div class="stats-grid">
+    <% if (typeof aiSummary !== 'undefined' && hasPerm("aichat.manage")) { %>
+    <div class="stat-card card-pink">
+      <span class="stat-icon">🤖</span>
+      <p class="stat-number"><%= aiSummary.todayCalls %></p>
+      <span class="stat-label">今日 AI 调用（<%= aiSummary.todayTokens >= 1000 ? (aiSummary.todayTokens / 1000).toFixed(1) + 'k' : aiSummary.todayTokens %> Token）</span>
+      <a href="/admin/ai-chat#tab-quota" class="stat-link">配额与趋势 →</a>
+    </div>
+    <% } %>
+    <% if (typeof appVersion !== 'undefined') { %>
+    <div class="stat-card card-indigo">
+      <span class="stat-icon">🚀</span>
+      <p class="stat-number" style="font-size:20px;">v<%= appVersion %></p>
+      <span class="stat-label">当前系统版本</span>
+      <a href="/admin/system-update" class="stat-link">检查更新 →</a>
+    </div>
+    <% } %>
     <% if (hasPerm("articles.manage")) { %>
     <div class="stat-card card-blue">
       <span class="stat-icon">📝</span>

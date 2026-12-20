@@ -400,10 +400,13 @@ function generateShareToken() {
 
 // 头像只允许站内路径或 data URL（拒绝外链，避免 SSRF / 失效 / 追踪像素）
 function sanitizeAvatar(v) {
-  const s = txt(v, LIMITS.avatar);
-  if (!s) return '';
+  const raw = String(v == null ? '' : v).trim();
+  if (!raw) return '';
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(raw)) {
+    return raw.length <= 400000 ? raw : '';
+  }
+  const s = txt(raw, LIMITS.avatar);
   if (s.indexOf('/uploads/') === 0 || s.indexOf('/assets/') === 0) return s;
-  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(s) && s.length <= 400000) return s;
   return '';
 }
 

@@ -159,6 +159,29 @@ router.get('/', isAuthenticated, isSuperAdmin, (req, res) => {
     ) || [];
   } catch (e) { /* ignore */ }
 
+  // ===== AI 聊天今日概览、当前版本与数据库去重体检 =====
+  let aiSummary = { todayCalls: 0, todayTokens: 0, totalConvs: 0 };
+  try {
+    const convRow = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_conversations');
+    const msgRow = queryOne(db, "SELECT COUNT(*) AS c, COALESCE(SUM(tokens), 0) AS t FROM ai_messages WHERE role = 'assistant' AND date(created_at, '+8 hours') = date('now', '+8 hours')");
+    aiSummary = {
+      totalConvs: Number(convRow && convRow.c) || 0,
+      todayCalls: Number(msgRow && msgRow.c) || 0,
+      todayTokens: Number(msgRow && msgRow.t) || 0
+    };
+  } catch (e) { /* ignore */ }
+
+  let appVersion = '0.0.0';
+  try {
+    appVersion = require('../../../package.json').version || '0.0.0';
+  } catch (e) { /* ignore */ }
+
+  let dedupIssueCount = 0;
+  try {
+    const dupRow = queryOne(db, 'SELECT COUNT(*) - COUNT(DISTINCT LOWER(TRIM(name))) AS dup FROM image_categories');
+    dedupIssueCount = Math.max(0, Number(dupRow && dupRow.dup) || 0);
+  } catch (e) { /* ignore */ }
+
   res.render('admin/dashboard', {
     user: req.session.user,
     stats: {
@@ -180,6 +203,9 @@ router.get('/', isAuthenticated, isSuperAdmin, (req, res) => {
       serverLogsCount: serverLogs.length,
       authLogsCount: authLogs.length,
     },
+    aiSummary,
+    appVersion,
+    dedupIssueCount,
     recentActivities: recentActivities,
     imageShareLogs: imageShareLogs,
     // 新增数据

@@ -2050,3 +2050,124 @@ body.ac-vn-mode .ac-msg.assistant {
   backdrop-filter: blur(10px);
   border-radius: 14px;
 }
+
+/* ============ Stage B: Workspace 增强样式（文件夹 / 跨会话搜索 / 能力徽标 / 可视化世界书 / TTS 队列条） ============ */
+.ac-global-search-wrap { position: relative; padding: 0 10px 6px; }
+.ac-global-search-wrap input {
+  width: 100%; padding: 6px 10px; font-size: 12px;
+  border: 1px solid var(--ac-border); border-radius: 8px;
+  background: var(--ac-surface); color: var(--ac-text);
+}
+.ac-gs-results {
+  position: absolute; left: 10px; right: 10px; top: calc(100% - 2px); z-index: 60;
+  max-height: 280px; overflow-y: auto;
+  background: var(--ac-surface); border: 1px solid var(--ac-border);
+  border-radius: 10px; box-shadow: 0 12px 28px rgba(0, 0, 0, .18); padding: 4px;
+}
+.ac-gs-item {
+  display: block; width: 100%; text-align: left; padding: 8px 10px;
+  border: 0; border-radius: 7px; background: transparent; color: inherit; cursor: pointer;
+}
+.ac-gs-item:hover { background: var(--ac-hover); }
+.ac-gs-title { font-size: 12px; font-weight: 600; color: var(--ac-text); }
+.ac-gs-snip { font-size: 11px; color: var(--ac-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-gs-empty { padding: 12px; font-size: 12px; color: var(--ac-muted); text-align: center; }
+
+.ac-folder-bar {
+  display: flex; align-items: center; gap: 5px;
+  padding: 2px 10px 8px; overflow-x: auto; scrollbar-width: none;
+}
+.ac-folder-bar::-webkit-scrollbar { display: none; }
+.ac-folder-chip {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; font-size: 11px; border-radius: 999px;
+  border: 1px solid var(--ac-border); background: transparent; color: var(--ac-muted); cursor: pointer;
+}
+.ac-folder-chip.is-active { background: var(--ac-accent); color: #fff; border-color: transparent; }
+.ac-folder-chip.is-add { padding: 3px 8px; font-weight: 600; }
+.ac-folder-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+.ac-cap-badges { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.ac-cap-badge { font-size: 10px; padding: 1px 6px; border-radius: 999px; font-weight: 600; }
+.ac-cap-badge.is-vision { background: rgba(14, 165, 233, .14); color: #0284c7; }
+.ac-cap-badge.is-reasoning { background: rgba(139, 92, 246, .14); color: #7c3aed; }
+
+.ac-wb-toolbar { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.ac-wb-visual-wrap { border: 1px solid var(--ac-border); border-radius: 8px; padding: 8px; margin-bottom: 8px; max-height: 240px; overflow-y: auto; }
+.ac-wb-row { border: 1px solid var(--ac-border); border-radius: 7px; padding: 8px; margin-bottom: 8px; }
+.ac-wb-row:last-child { margin-bottom: 0; }
+.ac-wb-row-top { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+.ac-wb-row-top input { flex: 1; min-width: 0; padding: 4px 8px; font-size: 12px; border: 1px solid var(--ac-border); border-radius: 6px; background: var(--ac-surface); color: var(--ac-text); }
+.ac-wb-row-top select { padding: 4px 6px; font-size: 12px; border: 1px solid var(--ac-border); border-radius: 6px; background: var(--ac-surface); color: var(--ac-text); }
+.ac-wb-row textarea { width: 100%; padding: 5px 8px; font-size: 12px; border: 1px solid var(--ac-border); border-radius: 6px; background: var(--ac-surface); color: var(--ac-text); resize: vertical; }
+.ac-wb-empty { font-size: 12px; color: var(--ac-muted); text-align: center; padding: 10px; }
+.ac-macro-preview {
+  padding: 8px 10px; margin: 0 0 10px; border-radius: 8px;
+  border: 1px dashed var(--ac-border); background: var(--ac-surface-2, rgba(148, 163, 184, .08));
+  font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow-y: auto;
+}
+
+.ac-tts-player-bar {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 80;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-radius: 999px;
+  background: var(--ac-surface); border: 1px solid var(--ac-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .2); font-size: 12px;
+}
+.ac-tts-bar-progress { font-variant-numeric: tabular-nums; color: var(--ac-muted); min-width: 56px; text-align: center; }
+.ac-btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
+
+/* ============ 对话头像与角色卡/自定义背景样式 ============ */
+body.ac-has-chat-bg .ac-main {
+  position: relative;
+  background-color: var(--bg-primary);
+}
+body.ac-has-chat-bg .ac-main::before {
+  content: '';
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image: var(--ac-chat-bg-img, none);
+  background-size: cover;
+  background-position: center 20%;
+  opacity: var(--ac-chat-bg-opacity, 0.24);
+  filter: blur(var(--ac-chat-bg-blur, 8px)) saturate(1.1);
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+body.ac-has-chat-bg .ac-main > * { position: relative; z-index: 1; }
+body.ac-has-chat-bg .ac-msg.assistant .ac-msg-content {
+  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.ac-my-avatar-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; margin-bottom: 12px;
+  border: 1px solid var(--ac-border); border-radius: 10px;
+  background: var(--ac-surface-2, rgba(148, 163, 184, .06));
+  flex-wrap: wrap;
+}
+.ac-my-avatar-preview {
+  width: 42px; height: 42px; border-radius: 50%; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--info), var(--info-dark));
+  color: #fff; font-weight: 600; flex: 0 0 42px;
+}
+.ac-my-avatar-preview img { width: 100%; height: 100%; object-fit: cover; }
+.ac-my-avatar-info { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 2px; }
+.ac-my-avatar-info strong { font-size: 13px; }
+.ac-my-avatar-info small { font-size: 11px; color: var(--ac-muted); }
+
+.ac-bg-btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.ac-bg-role-picker {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px; margin-bottom: 10px;
+}
+.ac-bg-role-thumb {
+  aspect-ratio: 1 / 1; padding: 0; border-radius: 8px; overflow: hidden;
+  border: 2px solid transparent; cursor: pointer; background: transparent;
+}
+.ac-bg-role-thumb.is-active { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(90, 111, 240, 0.25); }
+.ac-bg-role-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ac-bg-empty { grid-column: 1 / -1; font-size: 11px; color: var(--ac-muted); line-height: 1.5; }

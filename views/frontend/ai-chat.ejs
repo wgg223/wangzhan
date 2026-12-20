@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220e';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220g';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -57,11 +57,18 @@
       <button type="button" class="ac-kbd-hint" id="acCmdOpenBtn" title="打开命令面板 (Ctrl+K)">⌘K</button>
     </div>
 
+    <div class="ac-global-search-wrap" id="acGlobalSearchWrap">
+      <input type="search" id="acGlobalSearchInput" placeholder="跨会话搜索历史消息…" autocomplete="off" spellcheck="false">
+      <div class="ac-gs-results" id="acGlobalSearchResults" hidden></div>
+    </div>
+
+    <div class="ac-folder-bar" id="acFolderBar"></div>
+
     <div class="ac-conv-list" id="acConvList"></div>
 
     <div class="ac-sidebar-foot">
-      <div class="ac-sidebar-user">
-        <img class="ac-user-avatar" src="<%= user.avatar %>" alt="">
+      <div class="ac-sidebar-user" id="acSidebarUserBox" title="点击更换对话头像/人设" style="cursor:pointer;">
+        <img class="ac-user-avatar" id="acSidebarUserAvatar" src="<%= user.avatar || '' %>" alt=""<% if (!user.avatar) { %> hidden<% } %>>
         <div class="ac-user-meta">
           <div class="ac-user-name"><%= user.nickname || user.username %></div>
           <span class="ac-quota-badge" id="acQuotaBadge"></span>
@@ -321,6 +328,25 @@
           <label class="ac-field ac-check"><input type="checkbox" id="acRpFormatToggle" checked> RP 动作/对话高亮排版</label>
           <button class="ac-btn ac-btn-sm ac-btn-primary" id="acRpConfigSave" style="width:100%;margin-top:8px;">保存 RP 设置</button>
         </div>
+        <div class="ac-panel-section">
+          <h4>对话背景图片</h4>
+          <label class="ac-field">背景模式
+            <select id="acBgModeSelect">
+              <option value="none">默认纯色/主题背景</option>
+              <option value="role">跟随当前角色卡图片</option>
+              <option value="custom">指定角色卡或自定义图片</option>
+            </select>
+          </label>
+          <div class="ac-bg-btn-row">
+            <button type="button" class="ac-btn ac-btn-xs" id="acBgUseRoleBtn">用当前角色图</button>
+            <button type="button" class="ac-btn ac-btn-xs" id="acBgUploadBtn">上传背景图</button>
+            <input type="file" id="acBgUploadFile" accept="image/*" hidden>
+            <button type="button" class="ac-btn ac-btn-xs" id="acBgResetBtn">恢复默认</button>
+          </div>
+          <div class="ac-bg-role-picker" id="acBgRolePicker"></div>
+          <div class="ac-slider-group"><label>背景透明度 <span id="acBgOpacityVal">24</span>%</label><input type="range" id="acBgOpacity" min="5" max="65" step="1" value="24"></div>
+          <div class="ac-slider-group"><label>背景模糊度 <span id="acBgBlurVal">8</span>px</label><input type="range" id="acBgBlur" min="0" max="24" step="1" value="8"></div>
+        </div>
       </div>
       <div class="ac-panel-page" id="panel-worldbook">
         <div class="ac-panel-section">
@@ -563,7 +589,7 @@
 
 <div class="ac-modal-overlay" id="acRoleUrlModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>抓取角色卡</h2><button class="ac-modal-close" data-ac-close="acRoleUrlModal">×</button></div><div class="ac-modal-body"><label class="ac-field">URL<input id="acRoleUrlInput" type="url" placeholder="https://example.com/characters/xxx" maxlength="500"></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleUrlModal">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleUrlFetch">抓取并导入</button></div></div></div>
 
-<div class="ac-modal-overlay" id="acRoleCreateModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>创建角色</h2><button class="ac-modal-close" data-ac-close="acRoleCreateModal">×</button></div><div class="ac-modal-body"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;"><div class="ac-role-card-avatar" id="acNewRoleAvatarPreview" style="width:56px;height:56px;font-size:24px;cursor:pointer;">🎭</div><div style="flex:1;"><label class="ac-field" style="margin-bottom:4px;">头像<input type="text" id="acNewRoleAvatar" placeholder="URL（可选）" maxlength="500" class="ac-model-input" style="margin-top:4px;"></label><input type="file" id="acNewRoleAvatarFile" accept="image/*" style="display:none;"><button type="button" class="ac-btn ac-btn-sm" id="acNewRoleAvatarBtn" style="font-size:11px;">上传</button></div></div><label class="ac-field">名称<input id="acNewRoleName" maxlength="50"></label><label class="ac-field">设定<textarea id="acNewRolePrompt" rows="5" maxlength="32000"></textarea></label><label class="ac-field">开场白<textarea id="acNewRoleGreeting" rows="2" maxlength="2000"></textarea></label><label class="ac-field">简介<textarea id="acNewRoleDesc" rows="2" maxlength="500"></textarea></label><label class="ac-field">标签<small>逗号分隔，最多 10 个</small><input id="acNewRoleTags" maxlength="300" placeholder="如：助手,写作,中文"></label><details class="ac-field ac-role-advanced"><summary>高级（兼容 SillyTavern / RP-Hub 角色卡字段）</summary><label class="ac-field">性格<textarea id="acNewRolePersonality" rows="2" maxlength="4000"></textarea></label><label class="ac-field">场景<textarea id="acNewRoleScenario" rows="2" maxlength="4000"></textarea></label><label class="ac-field">示例对话<textarea id="acNewRoleExamples" rows="3" maxlength="8000"></textarea></label><label class="ac-field">结尾指令（post_history_instructions）<textarea id="acNewRolePostHistory" rows="2" maxlength="8000" placeholder="拼接在历史记录之后的指令"></textarea></label><label class="ac-field">备选开场白<small>每行一条，最多 5 条；建会话时可挑选</small><textarea id="acNewRoleAltGreetings" rows="3" maxlength="10000"></textarea></label><label class="ac-field">作者署名<input id="acNewRoleCreator" maxlength="100"></label><label class="ac-field">创作者备注<textarea id="acNewRoleCreatorNotes" rows="2" maxlength="1000"></textarea></label><label class="ac-field">世界书（character_book JSON，可留空）<textarea id="acNewRoleWorldBook" rows="4" maxlength="200000" placeholder='{"name":"…","entries":[{"key":["关键词"],"content":"内容","position":"before_char"}]}'></textarea></label></details></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleCreateModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleSave">保存</button></div></div></div>
+<div class="ac-modal-overlay" id="acRoleCreateModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>创建角色</h2><button class="ac-modal-close" data-ac-close="acRoleCreateModal">×</button></div><div class="ac-modal-body"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;"><div class="ac-role-card-avatar" id="acNewRoleAvatarPreview" style="width:56px;height:56px;font-size:24px;cursor:pointer;">🎭</div><div style="flex:1;"><label class="ac-field" style="margin-bottom:4px;">头像<input type="text" id="acNewRoleAvatar" placeholder="URL（可选）" maxlength="500" class="ac-model-input" style="margin-top:4px;"></label><input type="file" id="acNewRoleAvatarFile" accept="image/*" style="display:none;"><button type="button" class="ac-btn ac-btn-sm" id="acNewRoleAvatarBtn" style="font-size:11px;">上传</button></div></div><label class="ac-field">名称<input id="acNewRoleName" maxlength="50"></label><label class="ac-field">设定<textarea id="acNewRolePrompt" rows="5" maxlength="32000"></textarea></label><label class="ac-field">开场白<textarea id="acNewRoleGreeting" rows="2" maxlength="2000"></textarea></label><div class="ac-wb-toolbar"><button type="button" class="ac-btn ac-btn-xs" id="acRoleMacroPreviewBtn">宏预览</button><span class="ac-modal-hint" style="margin:0;">预览 {{char}} / {{user}} / {{roll}} 替换效果</span></div><pre class="ac-macro-preview" id="acRoleMacroPreviewBox" hidden></pre><label class="ac-field">简介<textarea id="acNewRoleDesc" rows="2" maxlength="500"></textarea></label><label class="ac-field">标签<small>逗号分隔，最多 10 个</small><input id="acNewRoleTags" maxlength="300" placeholder="如：助手,写作,中文"></label><details class="ac-field ac-role-advanced"><summary>高级（兼容 SillyTavern / RP-Hub 角色卡字段）</summary><label class="ac-field">性格<textarea id="acNewRolePersonality" rows="2" maxlength="4000"></textarea></label><label class="ac-field">场景<textarea id="acNewRoleScenario" rows="2" maxlength="4000"></textarea></label><label class="ac-field">示例对话<textarea id="acNewRoleExamples" rows="3" maxlength="8000"></textarea></label><label class="ac-field">结尾指令（post_history_instructions）<textarea id="acNewRolePostHistory" rows="2" maxlength="8000" placeholder="拼接在历史记录之后的指令"></textarea></label><label class="ac-field">备选开场白<small>每行一条，最多 5 条；建会话时可挑选</small><textarea id="acNewRoleAltGreetings" rows="3" maxlength="10000"></textarea></label><label class="ac-field">作者署名<input id="acNewRoleCreator" maxlength="100"></label><label class="ac-field">创作者备注<textarea id="acNewRoleCreatorNotes" rows="2" maxlength="1000"></textarea></label><div class="ac-wb-toolbar"><button type="button" class="ac-btn ac-btn-xs" id="acRoleWbVisualBtn">可视化编辑条目</button><button type="button" class="ac-btn ac-btn-xs" id="acRoleWbAddEntry">＋ 添加条目</button></div><div class="ac-wb-visual-wrap" id="acRoleWbVisualWrap" hidden><div id="acRoleWbEntryList"></div></div><label class="ac-field">世界书（character_book JSON，可留空）<textarea id="acNewRoleWorldBook" rows="4" maxlength="200000" placeholder='{"name":"…","entries":[{"key":["关键词"],"content":"内容","position":"before_char"}]}'></textarea></label></details></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleCreateModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleSave">保存</button></div></div></div>
 
 <div class="ac-modal-overlay" id="acBookModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2 id="acBookTitle">角色世界书</h2><button class="ac-modal-close" data-ac-close="acBookModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow:auto;"><p class="ac-modal-hint" id="acBookDesc" style="margin:0 0 10px;"></p><div class="ac-field-row" style="margin-bottom:10px;"><button type="button" class="ac-btn ac-btn-sm" id="acBookAll">全选</button><button type="button" class="ac-btn ac-btn-sm" id="acBookNone">全不选</button><span class="ac-modal-hint" id="acBookCount"></span></div><div id="acBookList" class="ac-book-list"></div></div><div class="ac-modal-foot"><button type="button" class="ac-btn ac-btn-sm" id="acBookSkip">暂不注入</button><span style="flex:1"></span><button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acBookApply">注入所选条目</button></div></div></div>
 
@@ -577,12 +603,31 @@
       <button class="ac-modal-close" data-ac-close="acPersonaModal">×</button>
     </div>
     <div class="ac-modal-body" style="max-height:66vh;overflow-y:auto;">
+      <div class="ac-my-avatar-bar">
+        <div class="ac-my-avatar-preview" id="acMyAvatarPreviewWrap">
+          <img id="acMyAvatarPreview" src="<%= user.avatar || '' %>" alt=""<% if (!user.avatar) { %> hidden<% } %>>
+          <span id="acMyAvatarFallback"<% if (user.avatar) { %> hidden<% } %>><%= (user.nickname || user.username || '我').slice(0, 1) %></span>
+        </div>
+        <div class="ac-my-avatar-info">
+          <strong>我的对话头像</strong>
+          <small>未启用人设头像时，在所有对话中代入此头像</small>
+        </div>
+        <button type="button" class="ac-btn ac-btn-sm ac-btn-primary" id="acMyAvatarUploadBtn">上传更换</button>
+        <input type="file" id="acMyAvatarFile" accept="image/*" hidden>
+        <button type="button" class="ac-btn ac-btn-sm" id="acMyAvatarResetBtn">恢复账号头像</button>
+      </div>
       <div class="ac-persona-list" id="acPersonaList"></div>
       <div style="margin-top:14px;border-top:1px solid var(--border-color);padding-top:12px;">
         <h4 style="margin-bottom:8px;">新建 / 编辑人设</h4>
         <div class="ac-field-row">
           <label class="ac-field">人设名称（替换 {{user}}）<input id="acPersonaName" maxlength="60" placeholder="如：林风"></label>
-          <label class="ac-field">头像 URL（可选）<input id="acPersonaAvatar" maxlength="500" placeholder="https://..."></label>
+          <label class="ac-field">人设头像
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="acPersonaAvatar" maxlength="500" placeholder="图片 URL 或点右侧上传" style="flex:1;min-width:0;">
+              <button type="button" class="ac-btn ac-btn-xs" id="acPersonaAvatarUploadBtn">上传</button>
+              <input type="file" id="acPersonaAvatarFile" accept="image/*" hidden>
+            </div>
+          </label>
         </div>
         <label class="ac-field">人设描述（替换 {{persona}} 并注入对话）<textarea id="acPersonaDesc" rows="3" maxlength="2000" placeholder="如：银发旅行者，性格冷静谨慎，擅长剑术与古老遗迹解读…"></textarea></label>
         <label class="ac-field ac-check"><input type="checkbox" id="acPersonaDefault"> 设为默认人设（新建会话自动生效）</label>
@@ -621,9 +666,18 @@
 
 <div class="ac-modal-overlay" id="acMemoryBackfillModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>记忆补录</h2><button class="ac-modal-close" data-ac-close="acMemoryBackfillModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div id="acBackfillStatus" style="font-size:13px;line-height:1.8;color:var(--text-muted);">加载中…</div><div id="acBackfillEmbWarn" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(255,180,0,.14);color:#e0a800;font-size:12px;line-height:1.6;"></div><div id="acBackfillProgress" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div id="acBackfillPhase" style="font-size:13px;font-weight:600;margin-bottom:6px;"></div><div style="height:8px;background:var(--border-color);border-radius:4px;overflow:hidden;"><div id="acBackfillBar" style="height:100%;width:0;background:var(--primary);transition:width .3s;"></div></div><div id="acBackfillMeta" style="font-size:12px;color:var(--text-muted);margin-top:6px;"></div></div><p class="ac-modal-hint" style="margin-top:12px;">后台补录会等待当前回复结束后再继续。增强（向量）补录需先在后台配置向量模型。</p></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acBackfillCancel" style="display:none;">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" id="acBackfillSummaries">逐轮总结</button><button class="ac-btn ac-btn-sm" id="acBackfillVectors">向量坐标</button><button class="ac-btn ac-btn-sm" id="acBackfillGroups">二次压缩</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acBackfillAll">全部补录</button></div></div></div>
 
+<div class="ac-tts-player-bar" id="acTtsPlayerBar" hidden>
+  <span class="ac-tts-bar-icon">🔊</span>
+  <span class="ac-tts-bar-progress" id="acTtsBarProgress">0 / 0 句</span>
+  <button type="button" class="ac-btn ac-btn-xs" id="acTtsBarPause">暂停</button>
+  <button type="button" class="ac-btn ac-btn-xs" id="acTtsBarNext">下一句</button>
+  <button type="button" class="ac-btn ac-btn-xs" id="acTtsBarRate" title="切换语速">1.0x</button>
+  <button type="button" class="ac-btn ac-btn-xs ac-btn-danger" id="acTtsBarStop">停止</button>
+</div>
+
 <script type="application/json" id="ai-chat-data"><%- jsJson({
   csrfToken: csrfToken,
-  user: { id: user.id, username: user.username, role: user.role },
+  user: { id: user.id, username: user.username, nickname: user.nickname || '', avatar: user.avatar || '', role: user.role },
   siteName: settings.site_name || '',
   canPickPrompt: !!canPickPrompt,
   canShareLink: !!canShareLink,
@@ -638,6 +692,7 @@
 <script src="<%= acBust('/js/ai-chat-artifacts.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-enhance.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-rp.js') %>" defer></script>
+<script src="<%= acBust('/js/ai-chat-workspace.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-help.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat.js') %>" defer></script>
 </body>

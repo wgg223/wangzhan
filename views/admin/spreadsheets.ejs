@@ -255,10 +255,10 @@ function deleteSheet(id, name) {
   fetch('/admin/spreadsheets/' + id, { method: 'DELETE' })
     .then(r => r.json())
     .then(data => {
-      if (data.success) { alert('删除成功'); location.reload(); }
-      else { alert(data.error || '删除失败'); }
+      if (data.success) { showToast('删除成功'); location.reload(); }
+      else { showToast(data.error || '删除失败'); }
     })
-    .catch(err => alert('删除失败: ' + err.message));
+    .catch(err => showToast('删除失败: ' + err.message));
 }
 
 // ===== 批量管理 =====
@@ -293,7 +293,7 @@ function toggleSelectAllRows() {
 
 function batchAction(action) {
   var ids = getSelectedSheetIds();
-  if (!ids.length) { alert('请先勾选要操作的表格'); return; }
+  if (!ids.length) { showToast('请先勾选要操作的表格'); return; }
   var meta = BATCH_ACTION_META[action];
   if (!confirm(meta.confirm.replace('{n}', ids.length))) return;
   fetch('/admin/spreadsheets/batch', {
@@ -306,13 +306,13 @@ function batchAction(action) {
       if (res.success) {
         var msg = meta.label + '完成：成功 ' + res.data.ok + '/' + res.data.total;
         if (res.data.failed) msg += '，失败 ' + res.data.failed;
-        alert(msg);
+        showToast(msg);
         location.reload();
       } else {
-        alert(res.error || '操作失败');
+        showToast(res.error || '操作失败');
       }
     })
-    .catch(err => alert('操作失败: ' + err.message));
+    .catch(err => showToast('操作失败: ' + err.message));
 }
 
 // ===== 权限管理弹窗 =====
@@ -343,10 +343,10 @@ function loadSheetPerms() {
   fetch('/admin/spreadsheets/' + permsSheetId + '/permissions')
     .then(r => r.json())
     .then(res => {
-      if (!res.success) { alert(res.error || '加载失败'); return; }
+      if (!res.success) { showToast(res.error || '加载失败'); return; }
       renderSheetPerms(res.data);
     })
-    .catch(err => alert('加载失败: ' + err.message));
+    .catch(err => showToast('加载失败: ' + err.message));
 }
 
 function renderSheetPerms(data) {
@@ -409,17 +409,17 @@ function renderSheetPerms(data) {
     })
       .then(r => r.json())
       .then(res => {
-        if (res.success) { alert(to ? '已开启公开只读' : '已关闭公开只读'); }
-        else { alert(res.error || '操作失败'); cb.checked = !to; }
+        if (res.success) { showToast(to ? '已开启公开只读' : '已关闭公开只读'); }
+        else { showToast(res.error || '操作失败'); cb.checked = !to; }
       })
-      .catch(err => { alert('操作失败: ' + err.message); cb.checked = !to; });
+      .catch(err => { showToast('操作失败: ' + err.message); cb.checked = !to; });
   });
 }
 
 function grantSheetPerm() {
   var uid = document.getElementById('permGrantUser').value;
   var permType = document.getElementById('permGrantType').value;
-  if (!uid) { alert('请选择要授权的用户'); return; }
+  if (!uid) { showToast('请选择要授权的用户'); return; }
   fetch('/admin/spreadsheets/' + permsSheetId + '/permissions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -427,10 +427,10 @@ function grantSheetPerm() {
   })
     .then(r => r.json())
     .then(res => {
-      if (res.success) { alert(res.message || '已授予'); loadSheetPerms(); }
-      else { alert(res.error || '授予失败'); }
+      if (res.success) { showToast(res.message || '已授予'); loadSheetPerms(); }
+      else { showToast(res.error || '授予失败'); }
     })
-    .catch(err => alert('授予失败: ' + err.message));
+    .catch(err => showToast('授予失败: ' + err.message));
 }
 
 function revokeSheetPerm(userId, permType) {
@@ -444,10 +444,10 @@ function revokeSheetPerm(userId, permType) {
   })
     .then(r => r.json())
     .then(res => {
-      if (res.success) { alert(res.message || '已撤销'); loadSheetPerms(); }
-      else { alert(res.error || '撤销失败'); }
+      if (res.success) { showToast(res.message || '已撤销'); loadSheetPerms(); }
+      else { showToast(res.error || '撤销失败'); }
     })
-    .catch(err => alert('撤销失败: ' + err.message));
+    .catch(err => showToast('撤销失败: ' + err.message));
 }
 
 var batchPreviewData = null;
@@ -470,13 +470,13 @@ function closeBatchImport() {
 function previewBatchFile() {
   var fileInput = document.getElementById('batchImportFile');
   if (!fileInput.files || fileInput.files.length === 0) {
-    alert('请选择 Excel 文件');
+    showToast('请选择 Excel 文件');
     return;
   }
   var file = fileInput.files[0];
   var maxSize = IMPORT_MAX_MB * 1024 * 1024;
   if (file.size > maxSize) {
-    alert('文件大小超过 ' + IMPORT_MAX_MB + 'MB 限制，请压缩或拆分后再上传');
+    showToast('文件大小超过 ' + IMPORT_MAX_MB + 'MB 限制，请压缩或拆分后再上传');
     return;
   }
   var btn = document.getElementById('batchPreviewBtn');
@@ -514,10 +514,10 @@ function previewBatchFile() {
         document.getElementById('batchPreviewBtn').style.display = 'none';
         document.getElementById('batchImportBtn').style.display = 'inline-block';
       } else {
-        alert(res.error || '预览失败');
+        showToast(res.error || '预览失败');
       }
     })
-    .catch(function(err) { alert('预览失败: ' + err.message); })
+    .catch(function(err) { showToast('预览失败: ' + err.message); })
     .finally(function() {
       btn.disabled = false;
       btn.textContent = '🔍 预览工作表';
@@ -536,7 +536,7 @@ function confirmBatchImport() {
     selectedSheets.push(cb.getAttribute('data-sheet-name'));
   });
   if (selectedSheets.length === 0) {
-    alert('请至少选择一个工作表');
+    showToast('请至少选择一个工作表');
     return;
   }
   var btn = document.getElementById('batchImportBtn');
@@ -580,12 +580,12 @@ function confirmBatchImport() {
         btn.textContent = '关闭并刷新';
         btn.onclick = function() { location.reload(); };
       } else {
-        alert(res.error || '导入失败');
+        showToast(res.error || '导入失败');
         btn.disabled = false;
         btn.textContent = '开始导入选中项';
       }
     })
-    .catch(function(err) { alert('导入失败: ' + err.message); })
+    .catch(function(err) { showToast('导入失败: ' + err.message); })
     .finally(function() {
       if (!btn.onclick) {
         btn.disabled = false;

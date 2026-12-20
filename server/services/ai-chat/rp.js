@@ -61,6 +61,41 @@ function ensureRpTables(db) {
     PRIMARY KEY (conversation_id, entry_id),
     FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT DEFAULT '',
+    sort_order INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_conv_folders_user ON ai_conv_folders(user_id)');
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_folder_items (
+    conversation_id INTEGER PRIMARY KEY,
+    folder_id INTEGER NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE,
+    FOREIGN KEY (folder_id) REFERENCES ai_conv_folders(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_conv_folder_items_folder ON ai_conv_folder_items(folder_id)');
+  db.run(`CREATE TABLE IF NOT EXISTS ai_default_world_book_timing (
+    default_entry_id INTEGER PRIMARY KEY,
+    sticky INTEGER DEFAULT 0,
+    cooldown INTEGER DEFAULT 0,
+    delay INTEGER DEFAULT 0,
+    exclude_recursion INTEGER DEFAULT 0,
+    FOREIGN KEY (default_entry_id) REFERENCES ai_default_world_book(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_visual_prefs (
+    user_id INTEGER PRIMARY KEY,
+    user_avatar TEXT DEFAULT '',
+    bg_mode TEXT DEFAULT 'none',
+    bg_url TEXT DEFAULT '',
+    bg_opacity INTEGER DEFAULT 24,
+    bg_blur INTEGER DEFAULT 8,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
   ensuredDbs.add(db);
 }
 
@@ -75,13 +110,13 @@ function listPersonas(db, userId) {
   );
 }
 
-function savePersona(db, userId, payload = {}) {
+function savePersona(db, userId, payload = {}, maxPersonasOverride) {
   ensureRpTables(db);
+  const maxPersonas = Math.min(Math.max(parseInt(maxPersonasOverride, 10) || MAX_PERSONAS_PER_USER, 1), 100);
   const id = parseInt(payload.id, 10) || 0;
   const name = String(payload.name || '').trim().slice(0, 60);
   if (!name) throw Object.assign(new Error('人设名称不能为空'), { status: 400 });
-  const rawAvatar = String(payload.avatar || '').trim().slice(0, 500);
-  const avatar = (!rawAvatar || /^(https?:\/\/|\/)/i.test(rawAvatar)) ? rawAvatar : '';
+  const avatar = sanitizeMediaUrl(payload.avatar);
   const description = String(payload.description || '').trim().slice(0, 2000);
   const isDefault = payload.is_default === true || payload.is_default === 1 || payload.is_default === '1' ? 1 : 0;
 
@@ -98,8 +133,8 @@ function savePersona(db, userId, payload = {}) {
   }
 
   const cntRow = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_user_personas WHERE user_id = ?', [userId]);
-  if ((cntRow && cntRow.c) >= MAX_PERSONAS_PER_USER) {
-    throw Object.assign(new Error('最多创建 ' + MAX_PERSONAS_PER_USER + ' 套玩家人设'), { status: 400 });
+  if ((cntRow && cntRow.c) >= maxPersonas) {
+    throw Object.assign(new Error('最多创建 ' + maxPersonas + ' 套玩家人设'), { status: 400 });
   }
   if (isDefault) db.run('UPDATE ai_user_personas SET is_default = 0 WHERE user_id = ?', [userId]);
   db.run(
@@ -370,8 +405,201 @@ function pickNaturalGroupSpeakers(members, mutedIds, userMsg, lastSpeakerRoleId)
   return [pool[Math.floor(Math.random() * pool.length)]];
 }
 
+// ============ 默认世界书时序伴随表 ============
+
+function getDefaultWorldBookTimingMap(db) {
+  ensureRpTables(db);
+  const map = new Map();
+  let rows = [];
+  try {
+    rows = queryAll(db, 'SELECT default_entry_id, sticky, cooldown, delay, exclude_recursion FROM ai_default_world_book_timing') || [];
+  } catch (e) { return map; }
+  rows.forEach(r => {
+    map.set(r.default_entry_id, {
+      sticky: Math.max(0, parseInt(r.sticky, 10) || 0),
+      cooldown: Math.max(0, parseInt(r.cooldown, 10) || 0),
+      delay: Math.max(0, parseInt(r.delay, 10) || 0),
+      exclude_recursion: r.exclude_recursion ? 1 : 0
+    });
+  });
+  return map;
+}
+
+function saveDefaultWorldBookTiming(db, defaultEntryId, timing = {}) {
+  ensureRpTables(db);
+  const id = parseInt(defaultEntryId, 10) || 0;
+  if (!id) return;
+  const sticky = Math.min(Math.max(parseInt(timing.sticky, 10) || 0, 0), 50);
+  const cooldown = Math.min(Math.max(parseInt(timing.cooldown, 10) || 0, 0), 50);
+  const delay = Math.min(Math.max(parseInt(timing.delay, 10) || 0, 0), 100);
+  const excludeRec = timing.exclude_recursion === true || timing.exclude_recursion === 1 || timing.exclude_recursion === '1' || timing.exclude_recursion === 'on' ? 1 : 0;
+
+  const exist = queryOne(db, 'SELECT default_entry_id FROM ai_default_world_book_timing WHERE default_entry_id = ?', [id]);
+  if (exist) {
+    db.run(
+      'UPDATE ai_default_world_book_timing SET sticky = ?, cooldown = ?, delay = ?, exclude_recursion = ? WHERE default_entry_id = ?',
+      [sticky, cooldown, delay, excludeRec, id]
+    );
+  } else {
+    db.run(
+      'INSERT INTO ai_default_world_book_timing (default_entry_id, sticky, cooldown, delay, exclude_recursion) VALUES (?, ?, ?, ?, ?)',
+      [id, sticky, cooldown, delay, excludeRec]
+    );
+  }
+}
+
+// ============ 会话文件夹（Folders） ============
+
+function listConvFolders(db, userId) {
+  ensureRpTables(db);
+  const folders = queryAll(
+    db,
+    'SELECT id, user_id, name, color, sort_order, created_at FROM ai_conv_folders WHERE user_id = ? ORDER BY sort_order ASC, id ASC',
+    [userId]
+  ) || [];
+  const items = queryAll(
+    db,
+    `SELECT fi.conversation_id, fi.folder_id
+     FROM ai_conv_folder_items fi
+     JOIN ai_conv_folders f ON f.id = fi.folder_id
+     WHERE f.user_id = ?`,
+    [userId]
+  ) || [];
+  const map = {};
+  items.forEach(it => { map[it.conversation_id] = it.folder_id; });
+  return { folders, map };
+}
+
+function saveConvFolder(db, userId, payload = {}) {
+  ensureRpTables(db);
+  const id = parseInt(payload.id, 10) || 0;
+  const name = String(payload.name || '').trim().slice(0, 40);
+  if (!name) throw Object.assign(new Error('文件夹名称不能为空'), { status: 400 });
+  const rawColor = String(payload.color || '').trim();
+  const color = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : '';
+
+  if (id) {
+    const exist = queryOne(db, 'SELECT id FROM ai_conv_folders WHERE id = ? AND user_id = ?', [id, userId]);
+    if (!exist) throw Object.assign(new Error('文件夹不存在'), { status: 404 });
+    db.run('UPDATE ai_conv_folders SET name = ?, color = ? WHERE id = ?', [name, color, id]);
+    saveDatabase();
+    return queryOne(db, 'SELECT id, user_id, name, color, sort_order, created_at FROM ai_conv_folders WHERE id = ?', [id]);
+  }
+  const cntRow = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_conv_folders WHERE user_id = ?', [userId]);
+  if ((cntRow && cntRow.c) >= 30) {
+    throw Object.assign(new Error('最多创建 30 个会话文件夹'), { status: 400 });
+  }
+  db.run('INSERT INTO ai_conv_folders (user_id, name, color, sort_order) VALUES (?, ?, ?, ?)', [userId, name, color, (cntRow && cntRow.c) || 0]);
+  const created = queryOne(db, 'SELECT id, user_id, name, color, sort_order, created_at FROM ai_conv_folders WHERE id = last_insert_rowid()');
+  saveDatabase();
+  return created;
+}
+
+function deleteConvFolder(db, userId, folderId) {
+  ensureRpTables(db);
+  const id = parseInt(folderId, 10) || 0;
+  const exist = queryOne(db, 'SELECT id FROM ai_conv_folders WHERE id = ? AND user_id = ?', [id, userId]);
+  if (!exist) return false;
+  db.run('DELETE FROM ai_conv_folder_items WHERE folder_id = ?', [id]);
+  db.run('DELETE FROM ai_conv_folders WHERE id = ? AND user_id = ?', [id, userId]);
+  saveDatabase();
+  return true;
+}
+
+function assignConvFolder(db, userId, convId, folderId) {
+  ensureRpTables(db);
+  const cid = parseInt(convId, 10) || 0;
+  const fid = parseInt(folderId, 10) || 0;
+  const conv = queryOne(db, 'SELECT id FROM ai_conversations WHERE id = ? AND user_id = ?', [cid, userId]);
+  if (!conv) throw Object.assign(new Error('会话不存在'), { status: 404 });
+  if (!fid) {
+    db.run('DELETE FROM ai_conv_folder_items WHERE conversation_id = ?', [cid]);
+    saveDatabase();
+    return null;
+  }
+  const folder = queryOne(db, 'SELECT id FROM ai_conv_folders WHERE id = ? AND user_id = ?', [fid, userId]);
+  if (!folder) throw Object.assign(new Error('文件夹不存在'), { status: 404 });
+  db.run(
+    `INSERT INTO ai_conv_folder_items (conversation_id, folder_id)
+     VALUES (?, ?)
+     ON CONFLICT(conversation_id) DO UPDATE SET folder_id = excluded.folder_id`,
+    [cid, fid]
+  );
+  saveDatabase();
+  return fid;
+}
+
+// ============ 用户视觉偏好（自定义头像 / 聊天背景） ============
+
+function sanitizeMediaUrl(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(s)) {
+    return s.length <= 400000 ? s : '';
+  }
+  const clipped = s.slice(0, 500);
+  if (/^\/(uploads|assets)\//i.test(clipped) || /^https?:\/\//i.test(clipped)) {
+    return clipped.replace(/["'()\\\r\n]/g, '');
+  }
+  return '';
+}
+
+function getUserVisualPrefs(db, userId) {
+  ensureRpTables(db);
+  const row = queryOne(
+    db,
+    'SELECT user_avatar, bg_mode, bg_url, bg_opacity, bg_blur FROM ai_user_visual_prefs WHERE user_id = ?',
+    [userId]
+  );
+  if (!row) {
+    return { user_avatar: '', bg_mode: 'none', bg_url: '', bg_opacity: 24, bg_blur: 8 };
+  }
+  const mode = ['none', 'role', 'custom'].includes(row.bg_mode) ? row.bg_mode : 'none';
+  return {
+    user_avatar: sanitizeMediaUrl(row.user_avatar),
+    bg_mode: mode,
+    bg_url: sanitizeMediaUrl(row.bg_url),
+    bg_opacity: Math.min(Math.max(parseInt(row.bg_opacity, 10) || 24, 5), 65),
+    bg_blur: Math.min(Math.max(row.bg_blur != null ? (parseInt(row.bg_blur, 10) || 0) : 8, 0), 24)
+  };
+}
+
+function saveUserVisualPrefs(db, userId, patch = {}) {
+  ensureRpTables(db);
+  const cur = getUserVisualPrefs(db, userId);
+  const userAvatar = patch.user_avatar !== undefined ? sanitizeMediaUrl(patch.user_avatar) : cur.user_avatar;
+  const bgMode = patch.bg_mode !== undefined && ['none', 'role', 'custom'].includes(patch.bg_mode)
+    ? patch.bg_mode
+    : cur.bg_mode;
+  const bgUrl = patch.bg_url !== undefined ? sanitizeMediaUrl(patch.bg_url) : cur.bg_url;
+  const bgOpacity = patch.bg_opacity !== undefined
+    ? Math.min(Math.max(parseInt(patch.bg_opacity, 10) || 24, 5), 65)
+    : cur.bg_opacity;
+  const bgBlur = patch.bg_blur !== undefined
+    ? Math.min(Math.max(parseInt(patch.bg_blur, 10) || 0, 0), 24)
+    : cur.bg_blur;
+
+  db.run(
+    `INSERT INTO ai_user_visual_prefs (user_id, user_avatar, bg_mode, bg_url, bg_opacity, bg_blur, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id) DO UPDATE SET
+       user_avatar = excluded.user_avatar,
+       bg_mode = excluded.bg_mode,
+       bg_url = excluded.bg_url,
+       bg_opacity = excluded.bg_opacity,
+       bg_blur = excluded.bg_blur,
+       updated_at = CURRENT_TIMESTAMP`,
+    [userId, userAvatar, bgMode, bgUrl, bgOpacity, bgBlur]
+  );
+  saveDatabase();
+  return getUserVisualPrefs(db, userId);
+}
+
 module.exports = {
   ensureRpTables,
+  sanitizeMediaUrl,
+  getUserVisualPrefs,
+  saveUserVisualPrefs,
   listPersonas,
   savePersona,
   deletePersona,
@@ -382,8 +610,14 @@ module.exports = {
   getHiddenMessageSet,
   getWorldBookTimingMap,
   saveWorldBookTiming,
+  getDefaultWorldBookTimingMap,
+  saveDefaultWorldBookTiming,
   getWorldBookStateMap,
   recordWorldBookTriggers,
   pickNaturalGroupSpeakers,
+  listConvFolders,
+  saveConvFolder,
+  deleteConvFolder,
+  assignConvFolder,
   DEFAULT_HUD_INSTRUCTION
 };

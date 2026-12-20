@@ -24,7 +24,7 @@ const router = express.Router();
 const { isAuthenticated, hasPermission, isAdminRole } = require('../../middlewares/auth');
 const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
-const { encrypt } = require('../../config/crypto-secure');
+const { encrypt, decrypt } = require('../../config/crypto-secure');
 const { getSettings, upsertSettings } = require('../../utils/settings');
 const { resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings, fetchModelList } = require('../../services/ai-chat/provider');
 const { embedDocument, invalidateRagCache } = require('../../services/ai-chat/rag');
@@ -32,6 +32,7 @@ const { normalizeError } = require('../../services/ai-chat/utils');
 const { parseWorldBook } = require('../../utils/world-book-parse');
 const { first, toInt } = require('../../utils/common');
 const { ensureTokenQuotaTable, todayStr } = require('../../services/ai-chat/quota');
+const { getDefaultWorldBookTimingMap, saveDefaultWorldBookTiming } = require('../../services/ai-chat/rp');
 const characterCards = require('../../services/ai-chat/characters');
 
 // ============ AI 聊天管理（模型/角色/设置/知识库/配额） ============
@@ -43,6 +44,19 @@ router.get('/ai-chat', isAuthenticated, hasPermission('aichat.manage'), (req, re
   const settings = getSettings(db);
   const models = queryAll(db, "SELECT * FROM ai_models WHERE user_id IS NULL ORDER BY is_default DESC, sort_order ASC, id ASC");
   models.forEach(m => { m.has_key = Boolean(m.api_key && m.api_key.indexOf('ENC:') === 0); });
+  const modelsSafe = models.map(m => ({
+    id: m.id,
+    name: m.name,
+    model_key: m.model_key,
+    provider: m.provider || 'openai',
+    api_endpoint: m.api_endpoint || '',
+    max_tokens: toInt(m.max_tokens, 4096),
+    temperature: m.temperature != null ? Number(m.temperature) : 0.7,
+    is_default: m.is_default ? 1 : 0,
+    is_enabled: m.is_enabled === 0 ? 0 : 1,
+    sort_order: toInt(m.sort_order, 0),
+    has_key: m.has_key
+  }));
   const roles = queryAll(db, "SELECT * FROM ai_roles WHERE is_official = 1 ORDER BY sort_order ASC, id ASC");
   const roleCategories = Array.from(new Set(roles.map(r => r.category || 'default')));
   // 官方卡可能有上百张，页面只渲染摘要；完整正文按需通过 /ai-chat/roles/detail 拉取
@@ -68,6 +82,14 @@ router.get('/ai-chat', isAuthenticated, hasPermission('aichat.manage'), (req, re
     excerpt: String(r.description || r.personality || r.system_prompt || '').slice(0, 140)
   }));
   const defaultWorldBook = queryAll(db, 'SELECT * FROM ai_default_world_book ORDER BY sort_order ASC, id ASC');
+  const dwbTimingMap = getDefaultWorldBookTimingMap(db);
+  defaultWorldBook.forEach(w => {
+    const t = dwbTimingMap.get(w.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 };
+    w.sticky = t.sticky;
+    w.cooldown = t.cooldown;
+    w.delay = t.delay;
+    w.exclude_recursion = t.exclude_recursion;
+  });
   const docs = queryAll(db, 'SELECT * FROM ai_knowledge_docs ORDER BY id DESC');
   const quotaRows = queryAll(db, `
     SELECT q.*, u.username, u.nickname, u.role
@@ -86,6 +108,7 @@ router.get('/ai-chat', isAuthenticated, hasPermission('aichat.manage'), (req, re
     settings: res.locals.settings || {},
     aiSettings: settings,
     models,
+    modelsSafe,
     roles: rolesLean,
     roleCategories,
     defaultWorldBook,
@@ -156,8 +179,8 @@ router.post('/ai-chat/models/save', isAuthenticated, hasPermission('aichat.manag
     db.run('UPDATE ai_models SET name = ?, model_key = ?, provider = ?, api_endpoint = ?, api_key = ?, max_tokens = ?, temperature = ?, is_default = ?, is_enabled = ? WHERE id = ?',
       [name, modelKey, provider, apiEndpoint, apiKey, maxTokens, temperature, isDefault, enabled, existing.id]);
   } else {
-    db.run('INSERT INTO ai_models (name, model_key, provider, api_endpoint, api_key, is_enabled, is_default, user_id, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0)',
-      [name, modelKey, provider, apiEndpoint, apiKey, enabled, isDefault]);
+    db.run('INSERT INTO ai_models (name, model_key, provider, api_endpoint, api_key, max_tokens, temperature, is_enabled, is_default, user_id, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)',
+      [name, modelKey, provider, apiEndpoint, apiKey, maxTokens, temperature, enabled, isDefault]);
   }
   if (isDefault) {
     db.run('UPDATE ai_models SET is_default = 0 WHERE user_id IS NULL AND model_key != ?', [modelKey]);
@@ -178,27 +201,70 @@ router.post('/ai-chat/models/delete', isAuthenticated, hasPermission('aichat.man
   res.json({ success: true });
 });
 
+router.post('/ai-chat/models/toggle', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
+  const db = req.db;
+  const row = queryOne(db, 'SELECT id, name, is_enabled FROM ai_models WHERE id = ? AND user_id IS NULL', [toInt(first(req.body.id), 0)]);
+  if (!row) return res.status(404).json({ error: '模型不存在' });
+  const next = req.body.enabled !== undefined
+    ? (first(req.body.enabled) === '1' || first(req.body.enabled) === 'true' ? 1 : 0)
+    : (row.is_enabled === 0 ? 1 : 0);
+  db.run('UPDATE ai_models SET is_enabled = ? WHERE id = ?', [next, row.id]);
+  saveDatabase();
+  logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'ai_model', target_title: row.name, detail: `${next ? '启用' : '停用'} AI 聊天模型：${row.name}`, ip: req.ip });
+  res.json({ success: true, data: { id: row.id, is_enabled: next } });
+});
+
+router.post('/ai-chat/models/move', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
+  const db = req.db;
+  const id = toInt(first(req.body.id), 0);
+  const dir = first(req.body.dir) === 'up' ? 'up' : 'down';
+  const rows = queryAll(db, 'SELECT id, sort_order FROM ai_models WHERE user_id IS NULL ORDER BY is_default DESC, sort_order ASC, id ASC');
+  const idx = rows.findIndex(r => r.id === id);
+  if (idx === -1) return res.status(404).json({ error: '模型不存在' });
+  const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+  if (swapIdx >= 0 && swapIdx < rows.length) {
+    const tmp = rows[idx];
+    rows[idx] = rows[swapIdx];
+    rows[swapIdx] = tmp;
+    rows.forEach((r, i) => db.run('UPDATE ai_models SET sort_order = ? WHERE id = ?', [i, r.id]));
+    saveDatabase();
+  }
+  res.json({ success: true });
+});
+
 router.post('/ai-chat/models/test', isAuthenticated, hasPermission('aichat.manage'), async (req, res) => {
   const db = req.db;
   const row = queryOne(db, 'SELECT * FROM ai_models WHERE id = ? AND user_id IS NULL', [toInt(first(req.body.id), 0)]);
   if (!row) return res.status(404).json({ error: '模型不存在' });
+  const started = Date.now();
   try {
     const { content } = await callChatCompletion({
       name: row.name, provider: row.provider, model_key: row.model_key,
-      api_endpoint: row.api_endpoint, api_key: row.api_key ? (row.api_key.indexOf('ENC:') === 0 ? require('../../config/crypto-secure').decrypt(row.api_key) : row.api_key) : null,
+      api_endpoint: row.api_endpoint, api_key: row.api_key ? (row.api_key.indexOf('ENC:') === 0 ? decrypt(row.api_key) : row.api_key) : null,
       max_tokens: Math.min(toInt(row.max_tokens, 4096), 256),
       temperature: 0.3
     }, [{ role: 'user', content: '你好，请只回复"连接成功"四个字' }], { stream: false });
-    res.json({ success: true, data: { reply: String(content || '').slice(0, 200) } });
+    res.json({ success: true, data: { reply: String(content || '').slice(0, 200), latencyMs: Date.now() - started } });
   } catch (err) {
     res.status(400).json({ error: normalizeError(err) });
   }
 });
 
-// 获取模型列表（按端点 + Key 调 OpenAI 兼容 /models）
+// 获取模型列表（按端点 + Key 调 OpenAI 兼容 /models；编辑态支持凭 model_id 复用已存 Key）
 router.post('/ai-chat/api/models/fetch', isAuthenticated, hasPermission('aichat.manage'), async (req, res) => {
-  const endpoint = String(req.body.api_endpoint || '').trim();
-  const apiKey = String(req.body.api_key || '').trim();
+  const db = req.db;
+  let endpoint = String(req.body.api_endpoint || '').trim();
+  let apiKey = String(req.body.api_key || '').trim();
+  const modelId = toInt(first(req.body.model_id), 0);
+  if (modelId && (!apiKey || !endpoint)) {
+    const saved = queryOne(db, 'SELECT api_endpoint, api_key FROM ai_models WHERE id = ? AND user_id IS NULL', [modelId]);
+    if (saved) {
+      if (!endpoint && saved.api_endpoint) endpoint = String(saved.api_endpoint).trim();
+      if (!apiKey && saved.api_key) {
+        apiKey = saved.api_key.indexOf('ENC:') === 0 ? (decrypt(saved.api_key) || '') : String(saved.api_key);
+      }
+    }
+  }
   try {
     const list = await fetchModelList(endpoint, apiKey);
     res.json({ success: true, data: list });
@@ -462,6 +528,7 @@ router.post('/ai-chat/world-book-defaults/save', isAuthenticated, hasPermission(
   const selective = first(req.body.selective) === '1' || first(req.body.selective) === 'on' ? 1 : 0;
   const probability = Math.min(Math.max(toInt(first(req.body.probability), 100), 0), 100);
   const depth = Math.min(Math.max(toInt(first(req.body.depth), 4), 0), 200);
+  let savedId = id;
   if (id) {
     const existing = queryOne(db, 'SELECT * FROM ai_default_world_book WHERE id = ?', [id]);
     if (!existing) return res.status(404).json({ error: '条目不存在' });
@@ -474,10 +541,20 @@ router.post('/ai-chat/world-book-defaults/save', isAuthenticated, hasPermission(
     db.run(`INSERT INTO ai_default_world_book (key, content, position, sort_order, enabled, constant,
         secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [key, content, position, sortOrder, enabled, constant, secondaryKeys, selective, probability, depth]);
+    const inserted = queryOne(db, 'SELECT id FROM ai_default_world_book WHERE id = last_insert_rowid()');
+    savedId = inserted ? inserted.id : 0;
+  }
+  if (savedId && (req.body.sticky !== undefined || req.body.cooldown !== undefined || req.body.delay !== undefined || req.body.exclude_recursion !== undefined)) {
+    saveDefaultWorldBookTiming(db, savedId, {
+      sticky: first(req.body.sticky),
+      cooldown: first(req.body.cooldown),
+      delay: first(req.body.delay),
+      exclude_recursion: first(req.body.exclude_recursion)
+    });
   }
   saveDatabase();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'ai_default_world_book', target_title: key || '（常驻）', detail: `保存默认世界书条目：${key || '（常驻）'}`, ip: req.ip });
-  res.json({ success: true });
+  res.json({ success: true, data: { id: savedId } });
 });
 
 router.post('/ai-chat/world-book-defaults/delete', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
@@ -671,7 +748,12 @@ router.post('/ai-chat/settings/save', isAuthenticated, hasPermission('aichat.man
     ai_reasoning_enabled: first(req.body.ai_reasoning_enabled) === '1' || first(req.body.ai_reasoning_enabled) === 'on' ? '1' : '0',
     // 预测建议回复
     ai_predict_enabled: first(req.body.ai_predict_enabled) === '1' || first(req.body.ai_predict_enabled) === 'on' ? '1' : '0',
-    ai_predict_count: String(Math.min(Math.max(toInt(first(req.body.ai_predict_count), 3), 1), 5))
+    ai_predict_count: String(Math.min(Math.max(toInt(first(req.body.ai_predict_count), 3), 1), 5)),
+    // 角色扮演（RP）默认策略
+    ai_rp_default_format: first(req.body.ai_rp_default_format) === '0' ? '0' : '1',
+    ai_rp_default_hud: first(req.body.ai_rp_default_hud) === '0' ? '0' : '1',
+    ai_rp_default_vn: first(req.body.ai_rp_default_vn) === '0' ? '0' : '1',
+    ai_rp_max_personas: String(Math.min(Math.max(toInt(first(req.body.ai_rp_max_personas), 20), 1), 50))
   });
   saveDatabase();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'ai_settings', target_title: 'AI聊天设置', detail: '更新 AI 聊天系统设置', ip: req.ip });
@@ -758,9 +840,11 @@ router.post('/ai-chat/quota/update', isAuthenticated, hasPermission('aichat.mana
   if (!userId) return res.status(400).json({ error: '参数错误' });
   const row = queryOne(db, 'SELECT * FROM ai_quota WHERE user_id = ?', [userId]);
   if (!row) return res.status(404).json({ error: '用户配额不存在' });
-  db.run('UPDATE ai_quota SET daily_limit = ?, total_limit = ? WHERE id = ?',
+  const nextDailyUsed = first(req.body.reset_daily_used) === '1' ? 0 : row.daily_used;
+  db.run('UPDATE ai_quota SET daily_limit = ?, total_limit = ?, daily_used = ? WHERE id = ?',
     [Math.max(toInt(first(req.body.daily_limit), row.daily_limit), 0),
-      Math.max(toInt(first(req.body.total_limit), row.total_limit), 0), row.id]);
+      Math.max(toInt(first(req.body.total_limit), row.total_limit), 0),
+      nextDailyUsed, row.id]);
 
   // 同步更新 Token 配额伴随表（0 = 不限）
   const hasTokenFields = req.body.daily_token_limit !== undefined || req.body.total_token_limit !== undefined || first(req.body.reset_daily_tokens) === '1';
@@ -783,6 +867,48 @@ router.post('/ai-chat/quota/update', isAuthenticated, hasPermission('aichat.mana
   res.json({ success: true });
 });
 
+// 批量同步全局默认限额到指定用户（或全部已有配额记录用户）
+router.post('/ai-chat/quota/batch-sync-default', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
+  const db = req.db;
+  ensureTokenQuotaTable(db);
+  const s = getSettings(db);
+  const dailyLimit = Math.max(toInt(s.ai_default_daily_limit, 50), 0);
+  const totalLimit = Math.max(toInt(s.ai_default_total_limit, 1000), 0);
+  const dailyTokLimit = Math.max(toInt(s.ai_default_daily_token_limit, 0), 0);
+  const totalTokLimit = Math.max(toInt(s.ai_default_total_token_limit, 0), 0);
+
+  const rawIds = req.body.user_ids;
+  const applyAll = first(req.body.all) === '1' || req.body.all === true;
+  let ids = [];
+  if (Array.isArray(rawIds)) {
+    ids = rawIds.map(v => parseInt(v, 10)).filter(n => n > 0);
+  } else if (typeof rawIds === 'string' && rawIds.trim()) {
+    ids = rawIds.split(',').map(v => parseInt(v.trim(), 10)).filter(n => n > 0);
+  }
+
+  let updated = 0;
+  if (applyAll || !ids.length) {
+    db.run('UPDATE ai_quota SET daily_limit = ?, total_limit = ?', [dailyLimit, totalLimit]);
+    const qUsers = queryAll(db, 'SELECT user_id FROM ai_quota') || [];
+    qUsers.forEach(u => {
+      db.run('INSERT OR IGNORE INTO ai_token_quota (user_id, last_reset_date) VALUES (?, ?)', [u.user_id, todayStr()]);
+    });
+    db.run('UPDATE ai_token_quota SET daily_token_limit = ?, total_token_limit = ?, updated_at = CURRENT_TIMESTAMP', [dailyTokLimit, totalTokLimit]);
+    updated = qUsers.length;
+  } else {
+    const ph = ids.map(() => '?').join(',');
+    db.run(`UPDATE ai_quota SET daily_limit = ?, total_limit = ? WHERE user_id IN (${ph})`, [dailyLimit, totalLimit, ...ids]);
+    ids.forEach(uid => {
+      db.run('INSERT OR IGNORE INTO ai_token_quota (user_id, last_reset_date) VALUES (?, ?)', [uid, todayStr()]);
+    });
+    db.run(`UPDATE ai_token_quota SET daily_token_limit = ?, total_token_limit = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id IN (${ph})`, [dailyTokLimit, totalTokLimit, ...ids]);
+    updated = ids.length;
+  }
+  saveDatabase();
+  logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'ai_quota', target_title: '批量同步默认限额', detail: `将全局默认限额同步到 ${updated} 个用户`, ip: req.ip });
+  res.json({ success: true, data: { updated, dailyLimit, totalLimit, dailyTokLimit, totalTokLimit } });
+});
+
 // ============ 统计 ============
 
 router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
@@ -791,7 +917,7 @@ router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (r
   const convCount = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_conversations');
   const msgCount = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_messages');
   const userCount = queryOne(db, 'SELECT COUNT(DISTINCT user_id) AS c FROM ai_conversations');
-  const todayConv = queryOne(db, "SELECT COUNT(*) AS c FROM ai_conversations WHERE date(created_at) = date('now')");
+  const todayConv = queryOne(db, "SELECT COUNT(*) AS c FROM ai_conversations WHERE date(created_at, '+8 hours') = date('now', '+8 hours')");
   const recent = queryAll(db, `
     SELECT c.id, c.title, c.message_count, c.created_at, u.username
     FROM ai_conversations c LEFT JOIN users u ON c.user_id = u.id
@@ -802,7 +928,7 @@ router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (r
            COALESCE(SUM(input_tokens), 0) AS input_tokens,
            COALESCE(SUM(output_tokens), 0) AS output_tokens
     FROM ai_messages`) || {};
-  const todayTokRow = queryOne(db, "SELECT COALESCE(SUM(tokens), 0) AS t FROM ai_messages WHERE date(created_at) = date('now')") || {};
+  const todayTokRow = queryOne(db, "SELECT COALESCE(SUM(tokens), 0) AS t FROM ai_messages WHERE date(created_at, '+8 hours') = date('now', '+8 hours')") || {};
   const cacheRow = queryOne(db, 'SELECT COALESCE(SUM(cached_tokens_total), 0) AS c FROM ai_token_quota') || {};
   const byModel = queryAll(db, `
     SELECT model, COUNT(*) AS calls,
@@ -824,6 +950,28 @@ router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (r
     ORDER BY tq.total_tokens_used DESC
     LIMIT 10`);
 
+  // 近 14 天每日 Token 与调用量趋势（按东八区补齐空缺日期）
+  const trendRaw = queryAll(db, `
+    SELECT date(created_at, '+8 hours') AS day,
+           COUNT(*) AS calls,
+           COALESCE(SUM(tokens), 0) AS tokens
+    FROM ai_messages
+    WHERE role = 'assistant' AND date(created_at, '+8 hours') >= date('now', '+8 hours', '-13 days')
+    GROUP BY date(created_at, '+8 hours')
+    ORDER BY day ASC`) || [];
+  const trendMap = new Map(trendRaw.map(r => [r.day, r]));
+  const dailyTrend = [];
+  const nowUtc8 = Date.now() + 8 * 3600 * 1000;
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(nowUtc8 - i * 86400 * 1000).toISOString().slice(0, 10);
+    const hit = trendMap.get(d);
+    dailyTrend.push({
+      day: d,
+      calls: hit ? (Number(hit.calls) || 0) : 0,
+      tokens: hit ? (Number(hit.tokens) || 0) : 0
+    });
+  }
+
   res.json({
     success: true,
     data: {
@@ -839,7 +987,8 @@ router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (r
         totalOutputTokens: Number(tokAgg.output_tokens) || 0,
         totalCachedTokens: Number(cacheRow.c) || 0,
         byModel,
-        byUser
+        byUser,
+        dailyTrend
       }
     }
   });
