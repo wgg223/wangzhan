@@ -211,8 +211,16 @@
     <label>默认模型（model_key，留空自动选择）<input id="s_ai_default_model" value="<%= aiSettings.ai_default_model || '' %>" placeholder="如：deepseek-chat"></label>
     <label>允许用户自填模型/Key<select id="s_ai_allow_user_models"><option value="1" <%= aiSettings.ai_allow_user_models !== '0' ? 'selected' : '' %>>允许</option><option value="0" <%= aiSettings.ai_allow_user_models === '0' ? 'selected' : '' %>>禁止</option></select></label>
     <label>流式输出<select id="s_ai_stream_enabled"><option value="1" <%= aiSettings.ai_stream_enabled !== '0' ? 'selected' : '' %>>启用</option><option value="0" <%= aiSettings.ai_stream_enabled === '0' ? 'selected' : '' %>>关闭（JSON 一次性返回）</option></select></label>
-    <label>默认每日限额<input id="s_ai_default_daily_limit" type="number" min="0" value="<%= aiSettings.ai_default_daily_limit || 50 %>"></label>
-    <label>默认总量限额<input id="s_ai_default_total_limit" type="number" min="0" value="<%= aiSettings.ai_default_total_limit || 1000 %>"></label>
+    <label>默认每日限额（次数）<input id="s_ai_default_daily_limit" type="number" min="0" value="<%= aiSettings.ai_default_daily_limit || 50 %>"></label>
+    <label>默认总量限额（次数）<input id="s_ai_default_total_limit" type="number" min="0" value="<%= aiSettings.ai_default_total_limit || 1000 %>"></label>
+    <label>默认每日 Token 限额（0=不限）<input id="s_ai_default_daily_token_limit" type="number" min="0" step="1000" value="<%= aiSettings.ai_default_daily_token_limit || 0 %>"></label>
+    <label>默认累计 Token 限额（0=不限）<input id="s_ai_default_total_token_limit" type="number" min="0" step="10000" value="<%= aiSettings.ai_default_total_token_limit || 0 %>"></label>
+    <label>默认 Token 省流模式<select id="s_ai_default_token_mode">
+      <option value="economy" <%= aiSettings.ai_default_token_mode === 'economy' ? 'selected' : '' %>>省流（economy）</option>
+      <option value="balanced" <%= aiSettings.ai_default_token_mode !== 'economy' && aiSettings.ai_default_token_mode !== 'full' ? 'selected' : '' %>>均衡（balanced）</option>
+      <option value="full" <%= aiSettings.ai_default_token_mode === 'full' ? 'selected' : '' %>>完整（full）</option>
+    </select></label>
+    <label>轻量辅助模型（总结/命名/预测，留空沿用会话模型）<input id="s_ai_utility_model" value="<%= aiSettings.ai_utility_model || '' %>" placeholder="如：deepseek-chat / gpt-4o-mini"></label>
     <label>摘要记忆（默认开启）<select id="s_ai_memory_enabled"><option value="1" <%= aiSettings.ai_memory_enabled !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_memory_enabled === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <label>记忆模式<select id="s_ai_memory_mode">
       <option value="summary" <%= aiSettings.ai_memory_mode !== 'vector' && aiSettings.ai_memory_mode !== 'both' && aiSettings.ai_memory_mode !== 'off' ? 'selected' : '' %>>摘要记忆</option>
@@ -368,7 +376,8 @@
 
 <!-- ============ 配额统计 ============ -->
 <div class="ai-chat-panel" id="tab-quota">
-  <div class="ai-chat-hint">管理员 / super_admin 不受配额限制。今日剩余 = daily_limit − daily_used（跨天自动重置）。</div>
+  <div class="ai-chat-hint">管理员 / super_admin 与用户自有 API 不受配额限制。次数配额与 Token 配额独立统计（0 表示 Token 不限）；历史 <code>&lt;think&gt;</code> 块自动在上下文组装时剥离以节省输入消耗。</div>
+  <div id="tokenStatsWrap" style="margin:12px 0 18px;"></div>
   <div id="quotaWrap"></div>
 </div>
 
@@ -940,7 +949,9 @@
     msg.textContent = '';
     var form = new FormData();
     ['s_ai_enabled', 's_ai_default_model', 's_ai_allow_user_models', 's_ai_stream_enabled',
-      's_ai_default_daily_limit', 's_ai_default_total_limit', 's_ai_memory_enabled', 's_ai_memory_mode',
+      's_ai_default_daily_limit', 's_ai_default_total_limit',
+      's_ai_default_daily_token_limit', 's_ai_default_total_token_limit', 's_ai_default_token_mode', 's_ai_utility_model',
+      's_ai_memory_enabled', 's_ai_memory_mode',
       's_ai_memory_interval', 's_ai_memory_keep_recent', 's_ai_memory_recall_min_score', 's_ai_memory_recall_max',
       's_ai_memory_group_recent', 's_ai_memory_group_size', 's_ai_rag_enabled', 's_ai_rag_max_results', 's_ai_rag_min_score',
       's_ai_embedding_api_base', 's_ai_embedding_model', 's_ai_embedding_api_key',
@@ -1182,7 +1193,42 @@
   };
 
   // ============ 配额统计 ============
+  function fmtTok(n) {
+    var v = Number(n) || 0;
+    if (v >= 1000000) return (v / 1000000).toFixed(2).replace(/\.00$/, '') + 'M';
+    if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return String(v);
+  }
+
+  function loadTokenStats() {
+    var box = document.getElementById('tokenStatsWrap');
+    if (!box) return;
+    fetch('/admin/ai-chat/stats', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (json) {
+        if (!json.success || !json.data || !json.data.tokenStats) return;
+        var ts = json.data.tokenStats;
+        var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px;">' +
+          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">今日消耗 Token</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.todayTokens) + '</div></div>' +
+          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">累计输入 Token</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.totalInputTokens) + '</div></div>' +
+          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">累计输出 Token</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.totalOutputTokens) + '</div></div>' +
+          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">累计总消耗</div><div style="font-size:20px;font-weight:700;margin-top:4px;">' + fmtTok(ts.totalTokens) + '</div></div>' +
+          '<div style="padding:12px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-card);"><div class="text-muted" style="font-size:12px;">缓存命中节省</div><div style="font-size:20px;font-weight:700;margin-top:4px;color:#059669;">' + fmtTok(ts.totalCachedTokens) + '</div></div>' +
+          '</div>';
+        if (ts.byModel && ts.byModel.length) {
+          html += '<table class="admin-table" style="max-width:960px;margin-bottom:10px;"><thead><tr><th>模型</th><th>调用次数</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th></tr></thead><tbody>';
+          ts.byModel.forEach(function (m) {
+            html += '<tr><td>' + escapeHtml(m.model || '') + '</td><td>' + (Number(m.calls) || 0) + '</td><td>' + fmtTok(m.input_tokens) + '</td><td>' + fmtTok(m.output_tokens) + '</td><td><strong>' + fmtTok(m.total_tokens) + '</strong></td></tr>';
+          });
+          html += '</tbody></table>';
+        }
+        box.innerHTML = html;
+      })
+      .catch(function () { /* ignore */ });
+  }
+
   function loadQuota() {
+    loadTokenStats();
     var wrap = document.getElementById('quotaWrap');
     wrap.innerHTML = '<p class="text-muted">加载中…</p>';
     fetch('/admin/ai-chat/quota', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
@@ -1191,20 +1237,28 @@
         if (!json.success) { wrap.innerHTML = '<p class="text-muted">' + escapeHtml(json.error || '加载失败') + '</p>'; return; }
         var rows = json.data || [];
         if (!rows.length) { wrap.innerHTML = '<p class="text-muted">暂无配额记录（用户首次使用 AI 聊天时自动创建）</p>'; return; }
-        var html = '<table class="admin-table" style="max-width:900px;"><thead><tr><th>用户</th><th>角色</th><th>今日已用</th><th>每日限额</th><th>累计已用</th><th>总量限额</th><th>操作</th></tr></thead><tbody>';
+        var html = '<table class="admin-table" style="max-width:1180px;"><thead><tr><th>用户</th><th>角色</th><th>今日次数</th><th>每日限额</th><th>累计次数</th><th>总量限额</th><th>今日 Token</th><th>每日 Token 限额</th><th>累计 Token</th><th>累计 Token 限额</th><th>操作</th></tr></thead><tbody>';
         rows.forEach(function (r) {
           var uid = parseInt(r.user_id, 10) || 0;
           var dailyUsed = parseInt(r.daily_used, 10) || 0;
           var dailyLimit = parseInt(r.daily_limit, 10) || 0;
           var totalUsed = parseInt(r.total_used, 10) || 0;
           var totalLimit = parseInt(r.total_limit, 10) || 0;
+          var dTokUsed = parseInt(r.daily_tokens_used, 10) || 0;
+          var dTokLimit = parseInt(r.daily_token_limit, 10) || 0;
+          var tTokUsed = parseInt(r.total_tokens_used, 10) || 0;
+          var tTokLimit = parseInt(r.total_token_limit, 10) || 0;
           html += '<tr data-quota-user="' + uid + '">' +
             '<td>' + escapeHtml(r.nickname || r.username || ('#' + uid)) + '</td>' +
             '<td>' + escapeHtml(r.role || 'user') + '</td>' +
             '<td>' + dailyUsed + '</td>' +
-            '<td><input type="number" min="0" value="' + dailyLimit + '" style="width:80px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_limit"></td>' +
+            '<td><input type="number" min="0" value="' + dailyLimit + '" style="width:72px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_limit"></td>' +
             '<td>' + totalUsed + '</td>' +
-            '<td><input type="number" min="0" value="' + totalLimit + '" style="width:80px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="total_limit"></td>' +
+            '<td><input type="number" min="0" value="' + totalLimit + '" style="width:72px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="total_limit"></td>' +
+            '<td>' + fmtTok(dTokUsed) + '</td>' +
+            '<td><input type="number" min="0" step="1000" value="' + dTokLimit + '" style="width:92px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="daily_token_limit"></td>' +
+            '<td>' + fmtTok(tTokUsed) + '</td>' +
+            '<td><input type="number" min="0" step="10000" value="' + tTokLimit + '" style="width:96px; padding:4px 6px; border:1px solid var(--border-color); border-radius:6px; background:var(--bg-card);" data-field="total_token_limit"></td>' +
             '<td><button type="button" class="btn btn-sm" onclick="updateQuota(' + uid + ')">保存</button></td></tr>';
         });
         html += '</tbody></table>';
@@ -1220,6 +1274,8 @@
     fd.append('user_id', userId);
     fd.append('daily_limit', tr.querySelector('[data-field="daily_limit"]').value);
     fd.append('total_limit', tr.querySelector('[data-field="total_limit"]').value);
+    fd.append('daily_token_limit', tr.querySelector('[data-field="daily_token_limit"]').value);
+    fd.append('total_token_limit', tr.querySelector('[data-field="total_token_limit"]').value);
     csrfFetch('/admin/ai-chat/quota/update', { method: 'POST', body: fd }, 20000)
       .then(function (json) { alert(json.success ? '已保存' : (json.error || '保存失败')); })
       .catch(function (err) { alert(err.message || '保存失败'); });

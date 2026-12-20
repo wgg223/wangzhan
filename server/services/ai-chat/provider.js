@@ -10,8 +10,52 @@ const { queryAll, queryOne } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
 const { decrypt } = require('../../config/crypto-secure');
 const { normalizeError } = require('./utils');
+const { boundedSet } = require('../../utils/common');
 
 const POLLINATIONS_ENDPOINT = 'https://text.pollinations.ai/openai';
+
+// 记录不支持 stream_options.include_usage 的端点（30 分钟 TTL，避免每次多发一次 400 往返）
+const noStreamOptionsEndpoints = new Map();
+const NO_STREAM_OPTS_TTL = 30 * 60 * 1000;
+
+function shouldSendStreamOptions(url) {
+  const ts = noStreamOptionsEndpoints.get(url);
+  if (!ts) return true;
+  if (Date.now() - ts >= NO_STREAM_OPTS_TTL) {
+    noStreamOptionsEndpoints.delete(url);
+    return true;
+  }
+  return false;
+}
+
+function markNoStreamOptions(url) {
+  const now = Date.now();
+  boundedSet(noStreamOptionsEndpoints, url, now, 200, v => now - v >= NO_STREAM_OPTS_TTL);
+}
+
+// 统一归一化 usage 字段（兼容 OpenAI / DeepSeek / Anthropic 代理的 cached_tokens 与 reasoning_tokens）
+function normalizeUsage(u) {
+  if (!u || typeof u !== 'object') return null;
+  const prompt = Number(u.prompt_tokens) || 0;
+  const completion = Number(u.completion_tokens) || 0;
+  const total = Number(u.total_tokens) || (prompt + completion);
+  const cached = Number(
+    (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) ||
+    u.prompt_cache_hit_tokens ||
+    u.cached_tokens || 0
+  );
+  const reasoning = Number(
+    (u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens) ||
+    u.reasoning_tokens || 0
+  );
+  return {
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: total,
+    cached_tokens: cached,
+    reasoning_tokens: reasoning
+  };
+}
 
 const BLOCKED_METADATA_HOSTS = new Set([
   'metadata.google.internal',
@@ -192,6 +236,23 @@ async function fetchModelList(apiEndpoint, apiKey) {
 }
 
 /**
+ * 解析轻量辅助模型（用于标题生成 / 记忆总结 / 预测建议回复）
+ * 规则：若当前会话使用用户自有 API（is_own），始终尊重用户自有模型不切站内 Key；
+ *      否则若后台配置了 settings.ai_utility_model 且匹配已启用的全局模型，则优先使用该轻量模型。
+ */
+function resolveUtilityModel(db, userId, convModelKey) {
+  const primary = resolveModel(db, userId, convModelKey);
+  if (primary && primary.is_own) return primary;
+  const settings = getSettings(db);
+  const utilKey = String(settings.ai_utility_model || '').trim();
+  if (utilKey) {
+    const row = queryOne(db, 'SELECT * FROM ai_models WHERE user_id IS NULL AND is_enabled = 1 AND model_key = ? LIMIT 1', [utilKey]);
+    if (row) return modelInfoFromRow(row);
+  }
+  return primary;
+}
+
+/**
  * 解析 embeddings 配置（向量记忆/RAG 用；未配置返回 null 表示降级）
  */
 function resolveEmbeddings(db) {
@@ -243,10 +304,30 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   if (gp.frequency_penalty != null && gp.frequency_penalty !== 0) body.frequency_penalty = gp.frequency_penalty;
   if (gp.presence_penalty != null && gp.presence_penalty !== 0) body.presence_penalty = gp.presence_penalty;
   // stream_options 只能随 stream=true 发送，否则服务商会直接报错（预测是非流式请求）
-  if (stream) { body.stream = true; body.stream_options = { include_usage: true }; }
+  const attachStreamOpts = stream && shouldSendStreamOptions(url);
+  if (stream) {
+    body.stream = true;
+    if (attachStreamOpts) body.stream_options = { include_usage: true };
+  }
 
   if (stream) {
-    return streamCompletion(url, headers, body, signal, onDelta, onReasoning, idleTimeout);
+    try {
+      return await streamCompletion(url, headers, body, signal, onDelta, onReasoning, idleTimeout);
+    } catch (err) {
+      const status = err && err.response && err.response.status;
+      const errText = String(
+        (err && err.message) || ''
+      ) + ' ' + String(
+        (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
+      );
+      if (attachStreamOpts && status === 400 && /stream_options|include_usage|unknown|unrecognized|extra_forbidden/i.test(errText)) {
+        markNoStreamOptions(url);
+        const retryBody = Object.assign({}, body);
+        delete retryBody.stream_options;
+        return streamCompletion(url, headers, retryBody, signal, onDelta, onReasoning, idleTimeout);
+      }
+      throw err;
+    }
   }
 
   const resp = await axios.post(url, body, { headers, timeout, signal });
@@ -262,14 +343,9 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   };
   if (reasoning) result.reasoning = String(reasoning);
 
-  // 提取 usage 信息（prompt_tokens, completion_tokens, total_tokens）
-  if (data && data.usage) {
-    result.usage = {
-      prompt_tokens: data.usage.prompt_tokens || 0,
-      completion_tokens: data.usage.completion_tokens || 0,
-      total_tokens: data.usage.total_tokens || 0
-    };
-  }
+  // 提取 usage 信息（含 prompt/completion/total/cached/reasoning）
+  const normUsage = normalizeUsage(data && data.usage);
+  if (normUsage) result.usage = normUsage;
 
   return result;
 }
@@ -347,13 +423,10 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
               finish(err);
               return;
             }
-            // 提取 usage 信息（通常在最后一个 chunk 中）
+            // 提取 usage 信息（通常在最后一个 chunk 中，兼容 cached_tokens 与 reasoning_tokens）
             if (parsed.usage) {
-              usage = {
-                prompt_tokens: parsed.usage.prompt_tokens || 0,
-                completion_tokens: parsed.usage.completion_tokens || 0,
-                total_tokens: parsed.usage.total_tokens || 0
-              };
+              const normUsage = normalizeUsage(parsed.usage);
+              if (normUsage) usage = normUsage;
             }
             const choice = parsed.choices && parsed.choices[0];
             if (!choice) continue;
@@ -422,5 +495,6 @@ async function callEmbeddings(embCfg, texts) {
 }
 
 module.exports = {
-  resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings, fetchModelList, validateProviderEndpoint, POLLINATIONS_ENDPOINT
+  resolveModel, resolveUtilityModel, resolveEmbeddings, callChatCompletion, callEmbeddings,
+  fetchModelList, validateProviderEndpoint, normalizeUsage, POLLINATIONS_ENDPOINT
 };

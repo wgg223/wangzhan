@@ -31,6 +31,7 @@ const { embedDocument, invalidateRagCache } = require('../../services/ai-chat/ra
 const { normalizeError } = require('../../services/ai-chat/utils');
 const { parseWorldBook } = require('../../utils/world-book-parse');
 const { first, toInt } = require('../../utils/common');
+const { ensureTokenQuotaTable, todayStr } = require('../../services/ai-chat/quota');
 const characterCards = require('../../services/ai-chat/characters');
 
 // ============ AI 聊天管理（模型/角色/设置/知识库/配额） ============
@@ -633,6 +634,10 @@ router.post('/ai-chat/settings/save', isAuthenticated, hasPermission('aichat.man
     ai_allow_user_models: first(req.body.ai_allow_user_models) === '1' || first(req.body.ai_allow_user_models) === 'on' ? '1' : '0',
     ai_default_daily_limit: String(Math.max(toInt(first(req.body.ai_default_daily_limit), 50), 0)),
     ai_default_total_limit: String(Math.max(toInt(first(req.body.ai_default_total_limit), 1000), 0)),
+    ai_default_daily_token_limit: String(Math.max(toInt(first(req.body.ai_default_daily_token_limit), 0), 0)),
+    ai_default_total_token_limit: String(Math.max(toInt(first(req.body.ai_default_total_token_limit), 0), 0)),
+    ai_utility_model: (first(req.body.ai_utility_model) || '').trim().slice(0, 100),
+    ai_default_token_mode: ['economy', 'balanced', 'full'].indexOf(first(req.body.ai_default_token_mode)) !== -1 ? first(req.body.ai_default_token_mode) : 'balanced',
     ai_rag_enabled: first(req.body.ai_rag_enabled) === '1' || first(req.body.ai_rag_enabled) === 'on' ? '1' : '0',
     ai_rag_max_results: String(Math.min(Math.max(toInt(first(req.body.ai_rag_max_results), 5), 1), 20)),
     ai_rag_min_score: String(Math.min(Math.max(parseFloat(first(req.body.ai_rag_min_score)) || 0.3, 0), 1)),
@@ -731,15 +736,24 @@ router.post('/ai-chat/knowledge/reembed', isAuthenticated, hasPermission('aichat
 
 router.get('/ai-chat/quota', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
   const db = req.db;
+  ensureTokenQuotaTable(db);
   const rows = queryAll(db, `
-    SELECT q.*, u.username, u.nickname, u.role
-    FROM ai_quota q LEFT JOIN users u ON q.user_id = u.id
+    SELECT q.*, u.username, u.nickname, u.role,
+           COALESCE(tq.daily_token_limit, 0) AS daily_token_limit,
+           COALESCE(tq.daily_tokens_used, 0) AS daily_tokens_used,
+           COALESCE(tq.total_token_limit, 0) AS total_token_limit,
+           COALESCE(tq.total_tokens_used, 0) AS total_tokens_used,
+           COALESCE(tq.cached_tokens_total, 0) AS cached_tokens_total
+    FROM ai_quota q
+    LEFT JOIN users u ON q.user_id = u.id
+    LEFT JOIN ai_token_quota tq ON tq.user_id = q.user_id
     ORDER BY q.daily_used DESC, q.id DESC LIMIT 200`);
   res.json({ success: true, data: rows });
 });
 
 router.post('/ai-chat/quota/update', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
   const db = req.db;
+  ensureTokenQuotaTable(db);
   const userId = toInt(first(req.body.user_id), 0);
   if (!userId) return res.status(400).json({ error: '参数错误' });
   const row = queryOne(db, 'SELECT * FROM ai_quota WHERE user_id = ?', [userId]);
@@ -747,6 +761,23 @@ router.post('/ai-chat/quota/update', isAuthenticated, hasPermission('aichat.mana
   db.run('UPDATE ai_quota SET daily_limit = ?, total_limit = ? WHERE id = ?',
     [Math.max(toInt(first(req.body.daily_limit), row.daily_limit), 0),
       Math.max(toInt(first(req.body.total_limit), row.total_limit), 0), row.id]);
+
+  // 同步更新 Token 配额伴随表（0 = 不限）
+  const hasTokenFields = req.body.daily_token_limit !== undefined || req.body.total_token_limit !== undefined || first(req.body.reset_daily_tokens) === '1';
+  if (hasTokenFields) {
+    let tRow = queryOne(db, 'SELECT * FROM ai_token_quota WHERE user_id = ?', [userId]);
+    if (!tRow) {
+      db.run('INSERT OR IGNORE INTO ai_token_quota (user_id, last_reset_date) VALUES (?, ?)', [userId, todayStr()]);
+      tRow = queryOne(db, 'SELECT * FROM ai_token_quota WHERE user_id = ?', [userId]);
+    }
+    if (tRow) {
+      const dLimit = req.body.daily_token_limit !== undefined ? Math.max(toInt(first(req.body.daily_token_limit), tRow.daily_token_limit), 0) : tRow.daily_token_limit;
+      const tLimit = req.body.total_token_limit !== undefined ? Math.max(toInt(first(req.body.total_token_limit), tRow.total_token_limit), 0) : tRow.total_token_limit;
+      const dUsed = first(req.body.reset_daily_tokens) === '1' ? 0 : tRow.daily_tokens_used;
+      db.run('UPDATE ai_token_quota SET daily_token_limit = ?, total_token_limit = ?, daily_tokens_used = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [dLimit, tLimit, dUsed, tRow.id]);
+    }
+  }
   saveDatabase();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'ai_quota', target_title: '用户 #' + userId, detail: `调整 AI 聊天配额（用户 #${userId}）`, ip: req.ip });
   res.json({ success: true });
@@ -756,6 +787,7 @@ router.post('/ai-chat/quota/update', isAuthenticated, hasPermission('aichat.mana
 
 router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
   const db = req.db;
+  ensureTokenQuotaTable(db);
   const convCount = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_conversations');
   const msgCount = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_messages');
   const userCount = queryOne(db, 'SELECT COUNT(DISTINCT user_id) AS c FROM ai_conversations');
@@ -764,6 +796,34 @@ router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (r
     SELECT c.id, c.title, c.message_count, c.created_at, u.username
     FROM ai_conversations c LEFT JOIN users u ON c.user_id = u.id
     ORDER BY c.id DESC LIMIT 20`);
+
+  const tokAgg = queryOne(db, `
+    SELECT COALESCE(SUM(tokens), 0) AS total_tokens,
+           COALESCE(SUM(input_tokens), 0) AS input_tokens,
+           COALESCE(SUM(output_tokens), 0) AS output_tokens
+    FROM ai_messages`) || {};
+  const todayTokRow = queryOne(db, "SELECT COALESCE(SUM(tokens), 0) AS t FROM ai_messages WHERE date(created_at) = date('now')") || {};
+  const cacheRow = queryOne(db, 'SELECT COALESCE(SUM(cached_tokens_total), 0) AS c FROM ai_token_quota') || {};
+  const byModel = queryAll(db, `
+    SELECT model, COUNT(*) AS calls,
+           COALESCE(SUM(input_tokens), 0) AS input_tokens,
+           COALESCE(SUM(output_tokens), 0) AS output_tokens,
+           COALESCE(SUM(tokens), 0) AS total_tokens
+    FROM ai_messages
+    WHERE role = 'assistant' AND model != ''
+    GROUP BY model
+    ORDER BY total_tokens DESC
+    LIMIT 8`);
+  const byUser = queryAll(db, `
+    SELECT u.id, u.username, u.nickname,
+           COALESCE(tq.daily_tokens_used, 0) AS daily_tokens_used,
+           COALESCE(tq.total_tokens_used, 0) AS total_tokens_used,
+           COALESCE(tq.cached_tokens_total, 0) AS cached_tokens_total
+    FROM ai_token_quota tq
+    LEFT JOIN users u ON u.id = tq.user_id
+    ORDER BY tq.total_tokens_used DESC
+    LIMIT 10`);
+
   res.json({
     success: true,
     data: {
@@ -771,7 +831,16 @@ router.get('/ai-chat/stats', isAuthenticated, hasPermission('aichat.manage'), (r
       msgCount: msgCount ? msgCount.c : 0,
       userCount: userCount ? userCount.c : 0,
       todayConv: todayConv ? todayConv.c : 0,
-      recent
+      recent,
+      tokenStats: {
+        todayTokens: Number(todayTokRow.t) || 0,
+        totalTokens: Number(tokAgg.total_tokens) || 0,
+        totalInputTokens: Number(tokAgg.input_tokens) || 0,
+        totalOutputTokens: Number(tokAgg.output_tokens) || 0,
+        totalCachedTokens: Number(cacheRow.c) || 0,
+        byModel,
+        byUser
+      }
     }
   });
 });

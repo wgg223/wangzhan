@@ -15,6 +15,13 @@ const { callChatCompletion, callEmbeddings, resolveEmbeddings } = require('./pro
 const { cosineSimilarity } = require('./utils');
 const { sleep, boundedSet } = require('../../utils/common');
 
+function stripThink(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '')
+    .trim();
+}
+
 const ROUND_SUMMARY_PROMPT =
   '你负责为单轮对话生成简明的长期记忆摘要。' +
   '提炼：用户意图、AI 回应要点、关键事实、偏好与已发生事件。' +
@@ -111,14 +118,14 @@ async function summarizeRound(db, conv, modelInfo, round) {
     upsertRound(db, conv.id, round, '', 'empty');
     return null;
   }
-  const lines = ['用户：' + round.userInput.slice(0, 600)]
-    .concat(round.assistantMsgs.map(a => 'AI：' + String(a.content || '').slice(0, 600)))
+  const lines = ['用户：' + round.userInput.slice(0, 450)]
+    .concat(round.assistantMsgs.map(a => 'AI：' + stripThink(a.content).slice(0, 450)))
     .join('\n');
   try {
     const result = await callChatCompletion(modelInfo, [
       { role: 'system', content: ROUND_SUMMARY_PROMPT },
       { role: 'user', content: '以下是待摘要的单轮对话：\n' + lines }
-    ], { stream: false, timeout: 60000 });
+    ], { stream: false, timeout: 60000, genParams: { temperature: 0.3, max_tokens: 220 } });
     const summary = String(result.content || '').trim();
     if (!summary) throw new Error('空摘要');
     upsertRound(db, conv.id, round, summary, 'done');
@@ -236,7 +243,7 @@ async function runGroupCompression(db, conv, modelInfo, rounds, settings, onProg
         const result = await callChatCompletion(modelInfo, [
           { role: 'system', content: GROUP_COMPRESS_PROMPT },
           { role: 'user', content: '以下是若干轮对话的逐轮摘要，请压缩为一段长期记忆：\n' + lines }
-        ], { stream: false, timeout: 60000 });
+        ], { stream: false, timeout: 60000, genParams: { temperature: 0.3, max_tokens: 320 } });
         const compressed = String(result.content || '').trim();
         if (compressed) upsertGroup(db, conv.id, group[0].index, group[group.length - 1].index, compressed);
       } catch (err) {

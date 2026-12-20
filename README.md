@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.20** ｜ 许可证：[GPL v3](./LICENSE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.20-1** ｜ 许可证：[GPL v3](./LICENSE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -199,6 +199,19 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.20-1 (2026-12-20)
+
+**Token 消耗优化、双维度配额与 Q&A 使用指南全面升级**
+
+- **双维度配额与历史 Bug 修复**：零 `ALTER TABLE` 新增伴随表 `ai_token_quota`（[db-schema.js](server/config/db-schema.js)、[quota.js](server/services/ai-chat/quota.js)），彻底分离「次数配额」与「Token 配额」；修复此前将 Token 误写入 `ai_quota.total_used` 的单位 Bug，并在旧库首次读取时自动迁移自愈脏数据；支持配置每日/累计 Token 限额（`0` 表示不限）。
+- **省流降耗引擎与精准 Usage 统计**：
+  - [context.js](server/services/ai-chat/context.js)：历史消息组装时自动剥离旧轮 `<think>...</think>` 思考块（不改动数据库原文），上线三档省流模式（`省流 economy` / `均衡 balanced` / `完整 full`）；
+  - [provider.js](server/services/ai-chat/provider.js)：统一归一化 `cached_tokens` / `reasoning_tokens`；对不支持 `stream_options.include_usage` 的端点自动缓存 30 分钟并透明降级重试；新增 `resolveUtilityModel`（后台可配置 `ai_utility_model` 让命名/总结/预测走低价轻量模型，自有 API 会话保持使用用户自有模型）；
+  - [memory.js](server/services/ai-chat/memory.js) & [index.js](server/services/ai-chat/index.js)：跨自动续写 pass 累加真实 usage 并回退估算 `reasoning`；收紧预测建议与记忆摘要 token 上限；
+  - [routes/ai-chat.js](server/routes/ai-chat.js)：修复 `continue` / `impersonate` / `swipe-regenerate` 的 Token 统计与累加，`context-preview` 支持 `?mode=`，新增 `GET /ai-chat/api/token-stats`。
+- **前后台 Token 可视化**：前台顶栏 `#acConvTokens` 升级为可点击胶囊打开 `#acTokenModal`（上下文预算进度条、输入/输出/缓存/总计卡片、三档模式切换与一键压缩），修复流式完成后 `input_tokens`/`output_tokens` 不即时刷新 Bug 并计入附件预估；后台 [routes/admin/ai-chat.js](server/routes/admin/ai-chat.js) 与 [admin/ai-chat.ejs](views/admin/ai-chat.ejs) 新增全站 Token KPI 概览、按模型消耗排行与双维度配额编辑表。
+- **Q&A 使用指南全面重构**：抽离独立模块 [public/js/ai-chat-help.js](public/js/ai-chat-help.js)（`window.AiChatHelp`），扩充至 **69 条不重复 Q&A（11 个分类）**，新增 `Token 与省流`、`多模态与预览`、`效率与快捷键` 及 **15 条 `故障排查`（失败与报错）** 专题；支持分类计数、多词检索、安全 `<mark>` 关键词高亮、搜索自动展开前 2 条、`NEW`/`排障` 徽标、全部展开/收起与深链别名跳转（`?help=plaza|token|troubleshoot|new|shortcuts`）。
 
 ### v2026.12.20 (2026-12-20)
 

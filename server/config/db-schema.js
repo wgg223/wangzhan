@@ -825,7 +825,7 @@ function createTables(db) {
     FOREIGN KEY (blocked_by) REFERENCES users(id) ON DELETE SET NULL
   )`);
 
-  // AI 用户配额表
+  // AI 用户配额表（按次数限额）
   db.run(`CREATE TABLE IF NOT EXISTS ai_quota (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL UNIQUE,
@@ -834,6 +834,20 @@ function createTables(db) {
     total_limit INTEGER DEFAULT 1000,
     total_used INTEGER DEFAULT 0,
     last_reset_date TEXT,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // AI 用户 Token 配额伴随表（独立于次数配额，避免 ALTER TABLE 破坏存量库）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_token_quota (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL UNIQUE,
+    daily_token_limit INTEGER DEFAULT 0,
+    daily_tokens_used INTEGER DEFAULT 0,
+    total_token_limit INTEGER DEFAULT 0,
+    total_tokens_used INTEGER DEFAULT 0,
+    cached_tokens_total INTEGER DEFAULT 0,
+    last_reset_date TEXT,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
 
@@ -869,6 +883,10 @@ function createTables(db) {
     ['ai_allow_user_models', '1'],
     ['ai_default_daily_limit', '50'],
     ['ai_default_total_limit', '1000'],
+    ['ai_default_daily_token_limit', '0'],
+    ['ai_default_total_token_limit', '0'],
+    ['ai_utility_model', ''],
+    ['ai_default_token_mode', 'balanced'],
     ['ai_rag_enabled', '0'],
     ['ai_rag_max_results', '5'],
     ['ai_rag_min_score', '0.5'],

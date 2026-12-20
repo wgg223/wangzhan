@@ -33,22 +33,92 @@ const WORLD_SCAN_DEPTH = 6;
 // 群聊其余成员卡注入总预算（字符）：按人数均分，避免大群撑爆上下文。
 // 10500 = 7 × 1500，保证 8 人及以下群聊每成员仍可获得完整 1500 字摘要（与旧行为一致）。
 const GROUP_CARD_BUDGET = 10500;
-// 单条消息 token 上限：超过则截断（节省上下文 token）
+// 单条消息默认 token 上限：超过则截断（节省上下文 token）
 const MSG_TOKEN_LIMIT = 500;
 // 世界书条目内容长度上限（字符）
 const WORLD_BOOK_CONTENT_LIMIT = 2000;
 // 世界书注入位置全集（in_chat = SillyTavern @Depth 深度注入）
 const WORLD_POSITIONS = ['system_top', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
+// Token 省流模式白名单
+const TOKEN_MODES = ['economy', 'balanced', 'full'];
 
 /**
- * 压缩单条消息：超过 MSG_TOKEN_LIMIT 时截断并添加标记
+ * 归一化 Token 模式
  */
-function compressMessage(content) {
-  const text = String(content || '');
+function normalizeTokenMode(mode, fallback = 'balanced') {
+  const m = String(mode || '').trim().toLowerCase();
+  if (TOKEN_MODES.indexOf(m) !== -1) return m;
+  const f = String(fallback || 'balanced').trim().toLowerCase();
+  return TOKEN_MODES.indexOf(f) !== -1 ? f : 'balanced';
+}
+
+/**
+ * 计算指定 Token 省流模式对应的预算策略
+ */
+function getTokenModeConfig(mode, settings) {
+  const s = settings || {};
+  const resolved = normalizeTokenMode(mode, s.ai_default_token_mode || 'balanced');
+  const baseContextSize = Math.max(2000, parseInt(s.ai_context_size, 10) || 16000);
+  const baseHistoryWindow = Math.max(500, parseInt(s.ai_history_window, 10) || HISTORY_TOKEN_WINDOW);
+  if (resolved === 'economy') {
+    return {
+      mode: 'economy',
+      contextSize: Math.max(2000, Math.floor(baseContextSize * 0.6)),
+      historyWindow: Math.min(baseHistoryWindow, 1500),
+      msgTokenLimit: 260,
+      worldBudgetMultiplier: 0.5,
+      maxOutputTokens: 1024,
+      allowAutoContinue: false
+    };
+  }
+  if (resolved === 'full') {
+    return {
+      mode: 'full',
+      contextSize: baseContextSize,
+      historyWindow: Math.min(Math.round(baseHistoryWindow * 1.5), baseContextSize),
+      msgTokenLimit: 900,
+      worldBudgetMultiplier: 1,
+      maxOutputTokens: null,
+      allowAutoContinue: true
+    };
+  }
+  return {
+    mode: 'balanced',
+    contextSize: baseContextSize,
+    historyWindow: baseHistoryWindow,
+    msgTokenLimit: MSG_TOKEN_LIMIT,
+    worldBudgetMultiplier: 1,
+    maxOutputTokens: null,
+    allowAutoContinue: true
+  };
+}
+
+/**
+ * 剥离历史消息中的 <think>...</think> 推理块（含未闭合尾部块），避免重复计入后续轮次输入 Token
+ * 注意：仅在组装 prompt 时调用，不改动数据库原始消息
+ */
+function stripThinkBlocks(text) {
+  const s = String(text == null ? '' : text);
+  if (s.indexOf('<think>') === -1 && s.indexOf('<THINK>') === -1 && s.toLowerCase().indexOf('<think>') === -1) {
+    return s;
+  }
+  return s
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * 压缩单条消息：先剥离 <think> 思考块，再按 maxTokens 上限截断并添加标记
+ */
+function compressMessage(content, maxTokens = MSG_TOKEN_LIMIT) {
+  const text = stripThinkBlocks(content);
+  const limit = Math.max(80, parseInt(maxTokens, 10) || MSG_TOKEN_LIMIT);
   const tokens = estimateTokens(text);
-  if (tokens <= MSG_TOKEN_LIMIT) return text;
+  if (tokens <= limit) return text;
   // 按字符估算截断位置（1 token ≈ 1.5 字符 for CJK, 4 chars for others）
-  const maxChars = Math.floor(MSG_TOKEN_LIMIT * 2.5);
+  const maxChars = Math.floor(limit * 2.5);
   return text.slice(0, maxChars) + '\n\n[... 消息已截断，原文 ' + tokens + ' tokens]';
 }
 
@@ -341,8 +411,9 @@ function trimMessagesToBudget(messages, budgetTokens) {
  * @param {Object} opts - { excludeMsgId, modelInfo, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles }
  */
 function buildContext(db, conv, userMsg, opts = {}) {
-  const { excludeMsgId, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles } = opts;
+  const { excludeMsgId, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles, tokenMode } = opts;
   const settings = getSettings(db);
+  const modeCfg = getTokenModeConfig(tokenMode, settings);
   const isGroup = !!conv.is_group;
   const members = isGroup ? getGroupMembers(db, conv) : [];
   const speaker = isGroup ? (members.find(m => m.id === speakerRoleId) || members[0] || null) : null;
@@ -351,9 +422,10 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const prepared = prepareWorldBook(db, conv, settings);
   const entries = prepared.entries;
 
-  // ---- 世界书扫描（后台可配：递归/步数/预算/扫描深度/自动增强） ----
-  const contextSize = prepared.cfg.contextSize;
+  // ---- 世界书扫描（后台可配：递归/步数/预算/扫描深度/自动增强，并叠加省流模式系数） ----
+  const contextSize = modeCfg.contextSize;
   const scanDepth = prepared.cfg.scanDepth;
+  const worldBudgetTokens = Math.floor(prepared.cfg.budgetTokens * modeCfg.worldBudgetMultiplier);
 
   // ---- 当前分支历史（先取历史，供世界书触发词扫描与对话窗口复用） ----
   const branchId = conv.current_branch_id || 0;
@@ -366,7 +438,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const scan = scanWorldBook(entries, userMsg, recentForScan, {
     recursion: prepared.cfg.recursion,
     recursionSteps: prepared.cfg.recursionSteps,
-    budgetTokens: prepared.cfg.budgetTokens
+    budgetTokens: worldBudgetTokens
   });
   const byPos = scan.byPosition;
   const joinEntries = (pos) => (byPos[pos] || []).map(e => String(e.content || '')).filter(Boolean).join('\n');
@@ -480,7 +552,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const summaryMap = memoryOn ? getRoundSummaryMap(db, conv.id) : {};
   const rounds = memoryOn ? getRounds(db, conv.id, branchId) : [];
   const useFloors = memoryOn && rounds.length > 0;
-  const historyWindow = Math.max(500, parseInt(settings.ai_history_window, 10) || HISTORY_TOKEN_WINDOW);
+  const historyWindow = modeCfg.historyWindow;
 
   // 决定保留全文的楼：从最新楼往前，最多 keepRecent 楼且不超过 token 窗口
   const fullRoundSet = new Set();
@@ -489,7 +561,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
   for (let i = rounds.length - 1; i >= 0 && fullCount < memSettings.keepRecent; i--) {
     const r = rounds[i];
     if (excludeMsgId && r.userMsgId === excludeMsgId) continue;
-    const floorTokens = estimateTokens(r.userInput) + r.assistantMsgs.reduce((s, a) => s + estimateTokens(a.content), 0);
+    const floorTokens = estimateTokens(r.userInput) + r.assistantMsgs.reduce((s, a) => s + estimateTokens(stripThinkBlocks(a.content)), 0);
     if (budget - floorTokens < 0 && fullRoundSet.size) break;
     budget -= floorTokens;
     fullRoundSet.add(r.index);
@@ -500,11 +572,11 @@ function buildContext(db, conv, userMsg, opts = {}) {
   if (useFloors) {
     rounds.forEach(r => {
       if (excludeMsgId && r.userMsgId === excludeMsgId) return;
-      windowMsgs.push({ role: 'user', content: compressMessage(r.userInput), speaker_role_id: null });
+      windowMsgs.push({ role: 'user', content: compressMessage(r.userInput, modeCfg.msgTokenLimit), speaker_role_id: null });
       if (fullRoundSet.has(r.index)) {
         r.assistantMsgs.forEach(a => {
           if (a.status === 'error' || a.status === 'stopped') return;
-          windowMsgs.push({ role: 'assistant', content: compressMessage(a.content), speaker_role_id: a.speaker_role_id || null });
+          windowMsgs.push({ role: 'assistant', content: compressMessage(a.content, modeCfg.msgTokenLimit), speaker_role_id: a.speaker_role_id || null });
         });
       } else {
         // 较早楼：用户原文保留，AI 正文以对应逐轮总结替代（不删除原聊天）
@@ -514,7 +586,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
         } else {
           r.assistantMsgs.forEach(a => {
             if (a.status === 'error' || a.status === 'stopped') return;
-            windowMsgs.push({ role: 'assistant', content: compressMessage(a.content), speaker_role_id: a.speaker_role_id || null });
+            windowMsgs.push({ role: 'assistant', content: compressMessage(a.content, modeCfg.msgTokenLimit), speaker_role_id: a.speaker_role_id || null });
           });
         }
       }
@@ -526,7 +598,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       if (m.status === 'error' || m.status === 'stopped') continue;
       if (m.is_active === 0) continue; // 跳过非活跃 alternate
-      const compressed = compressMessage(m.content);
+      const compressed = compressMessage(m.content, modeCfg.msgTokenLimit);
       windowMsgs.unshift({ role: m.role, content: compressed, speaker_role_id: m.speaker_role_id || null });
     }
   }
@@ -633,5 +705,7 @@ function getTemplateContent(db, conv) {
 module.exports = {
   buildContext, getRole, getGroupMembers, getWorldBook, matchWorldBook, scanWorldBook,
   prepareWorldBook, worldBookConfig, inspectWorldBook,
-  trimMessagesToBudget, estimateMessageTokens, WORLD_POSITIONS, HISTORY_TOKEN_WINDOW
+  trimMessagesToBudget, estimateMessageTokens, stripThinkBlocks,
+  normalizeTokenMode, getTokenModeConfig, TOKEN_MODES,
+  WORLD_POSITIONS, HISTORY_TOKEN_WINDOW
 };

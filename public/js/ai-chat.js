@@ -1,4 +1,4 @@
-/* global AiChatRenderer, AiChatEnhance, AiAppearance */
+/* global AiChatRenderer, AiChatEnhance, AiChatHelp, AiAppearance */
 /**
  * AI 聊天前端逻辑：会话管理、SSE 流式对话、消息操作、世界书/记忆/分支/角色/模型
  * 依赖 views/frontend/layout 的 utils.js（csrfFetch/showToast/escapeHtml/copyToClipboard）
@@ -35,7 +35,9 @@
     presets: [],
     promptTemplates: [],
     regexScripts: [],
-    helpSeen: false
+    helpSeen: false,
+    tokenMode: 'balanced',
+    contextSize: 16000
   };
 
   var els = {};
@@ -96,7 +98,10 @@
     'acSidebarCollapse', 'acSidebarExpand', 'acSidebarBackdrop',
     'acMyModelsModal', 'acOpenMyModelsFromPicker', 'acAppearanceBtn',
     'acCmdOpenBtn', 'acInChatSearchBtn', 'acPinnedBtn', 'acScrollBottom',
-    'acMoreToolsBtn', 'acMorePopover', 'acEmptyGreeting', 'acStarterGrid']
+    'acMoreToolsBtn', 'acMorePopover', 'acEmptyGreeting', 'acStarterGrid',
+    'acTokenModeBtn', 'acTokenModal', 'acTmCtxBar', 'acTmCtxText',
+    'acTmConvIn', 'acTmConvOut', 'acTmConvCached', 'acTmConvTotal',
+    'acTmQuotaSummary', 'acTmCompressBtn', 'acTmPreviewBtn']
     .forEach(function (id) { els[id] = document.getElementById(id); });
 
   // ============ 通用请求 ============
@@ -196,6 +201,13 @@
           defaultModelIsOwn: !!d.defaultModelIsOwn,
           memoryDefaults: d.memoryDefaults || {}
         };
+        if (d.contextSize) state.contextSize = Number(d.contextSize) || 16000;
+        var savedMode = null;
+        try { savedMode = localStorage.getItem('ac_token_mode'); } catch (e) { /* ignore */ }
+        state.tokenMode = (savedMode && ['economy', 'balanced', 'full'].indexOf(savedMode) !== -1)
+          ? savedMode
+          : (d.defaultTokenMode || 'balanced');
+        syncTokenModeUI();
         applyPredictAvailability();
         state.quota = d.quota || null;
         state.quotaUnlimited = !!d.quotaUnlimited;
@@ -712,8 +724,20 @@
     }
     var q = state.quota || {};
     var remaining = typeof q.remaining === 'number' ? q.remaining : q.dailyLimit - q.dailyUsed;
+    var tokRem = typeof q.remainingTokens === 'number' ? q.remainingTokens : null;
+    var tokLimit = q.dailyTokenLimit || 0;
+    var tokBlocked = tokLimit > 0 && tokRem != null && tokRem <= 0;
+    var tokWarn = tokLimit > 0 && tokRem != null && tokRem <= tokLimit * 0.15;
     els.acQuotaBadge.textContent = '今日剩余 ' + Math.max(0, remaining) + '/' + (q.dailyLimit || 0);
-    els.acQuotaBadge.className = 'ac-quota-badge' + (remaining <= 0 ? ' blocked' : remaining <= 5 ? ' warn' : '');
+    if (tokLimit > 0) {
+      els.acQuotaBadge.title = '今日 Token 剩余 ' + formatCompactTokens(Math.max(0, tokRem)) + '/' + formatCompactTokens(tokLimit) +
+        '（累计缓存命中 ' + formatCompactTokens(q.cachedTokensTotal || 0) + '）';
+    } else if (q.dailyTokensUsed > 0) {
+      els.acQuotaBadge.title = '今日已用 ' + formatCompactTokens(q.dailyTokensUsed) + ' tokens';
+    } else {
+      els.acQuotaBadge.title = '';
+    }
+    els.acQuotaBadge.className = 'ac-quota-badge' + ((remaining <= 0 || tokBlocked) ? ' blocked' : (remaining <= 5 || tokWarn) ? ' warn' : '');
   }
 
   // ============ 会话选择 / 消息加载 ============
@@ -852,22 +876,119 @@
 
   // ============ 消息渲染 ============
 
+  function formatCompactTokens(n) {
+    var v = Number(n) || 0;
+    if (v >= 1000000) return (v / 1000000).toFixed(2).replace(/\.00$/, '') + 'M';
+    if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return String(v);
+  }
+
+  function syncTokenModeUI() {
+    var mode = state.tokenMode || 'balanced';
+    var labels = { economy: '省流', balanced: '均衡', full: '完整' };
+    if (els.acTokenModeBtn) {
+      els.acTokenModeBtn.textContent = labels[mode] || '均衡';
+      els.acTokenModeBtn.setAttribute('data-mode', mode);
+    }
+    document.querySelectorAll('[data-token-mode]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-token-mode') === mode);
+    });
+  }
+
+  function setTokenMode(mode) {
+    if (['economy', 'balanced', 'full'].indexOf(mode) === -1) return;
+    state.tokenMode = mode;
+    try { localStorage.setItem('ac_token_mode', mode); } catch (e) { /* ignore */ }
+    syncTokenModeUI();
+    showToast('已切换为「' + ({ economy: '省流', balanced: '均衡', full: '完整' }[mode]) + '」模式');
+    if (els.acTokenModal && !els.acTokenModal.hidden) refreshTokenModal();
+  }
+
+  function refreshTokenModal() {
+    if (!els.acTokenModal) return;
+    var qUrl = '/ai-chat/api/token-stats?mode=' + encodeURIComponent(state.tokenMode || 'balanced');
+    if (state.currentConv && state.currentConv.id) qUrl += '&conversation_id=' + state.currentConv.id;
+    fetch(qUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (json) {
+        if (!json.success || !json.data) return;
+        var d = json.data;
+        var conv = d.conversation;
+        if (conv) {
+          if (els.acTmConvIn) els.acTmConvIn.textContent = formatCompactTokens(conv.inputTokens);
+          if (els.acTmConvOut) els.acTmConvOut.textContent = formatCompactTokens(conv.outputTokens);
+          if (els.acTmConvCached) els.acTmConvCached.textContent = formatCompactTokens(conv.cachedTokens);
+          if (els.acTmConvTotal) els.acTmConvTotal.textContent = formatCompactTokens(conv.totalTokens);
+          var pct = Math.max(0, Math.min(100, conv.usagePercent || 0));
+          if (els.acTmCtxText) {
+            els.acTmCtxText.textContent = formatCompactTokens(conv.estimatedContextTokens) + ' / ' + formatCompactTokens(conv.contextBudget) + ' (' + pct + '%)';
+          }
+          if (els.acTmCtxBar) {
+            els.acTmCtxBar.style.width = pct + '%';
+            els.acTmCtxBar.classList.toggle('warn', pct >= 75 && pct < 90);
+            els.acTmCtxBar.classList.toggle('over', pct >= 90);
+          }
+        } else {
+          if (els.acTmConvIn) els.acTmConvIn.textContent = '0';
+          if (els.acTmConvOut) els.acTmConvOut.textContent = '0';
+          if (els.acTmConvCached) els.acTmConvCached.textContent = '0';
+          if (els.acTmConvTotal) els.acTmConvTotal.textContent = '0';
+          if (els.acTmCtxText) els.acTmCtxText.textContent = '0 / ' + formatCompactTokens(d.contextBudget || state.contextSize) + ' (0%)';
+          if (els.acTmCtxBar) { els.acTmCtxBar.style.width = '0%'; els.acTmCtxBar.classList.remove('warn', 'over'); }
+        }
+        if (els.acTmQuotaSummary) {
+          var q = d.quota || {};
+          if (d.unlimited) {
+            els.acTmQuotaSummary.textContent = '管理员账户不限额 · 今日已用 ' + formatCompactTokens(q.dailyTokensUsed) + ' tokens · 累计 ' + formatCompactTokens(q.totalTokensUsed) + ' tokens（缓存命中 ' + formatCompactTokens(q.cachedTokensTotal) + '）';
+          } else {
+            var dayLim = q.dailyTokenLimit > 0 ? formatCompactTokens(q.dailyTokenLimit) : '不限';
+            var totLim = q.totalTokenLimit > 0 ? formatCompactTokens(q.totalTokenLimit) : '不限';
+            els.acTmQuotaSummary.textContent = '今日次数 ' + (q.dailyUsed || 0) + '/' + (q.dailyLimit || 0) +
+              ' · 今日 Token ' + formatCompactTokens(q.dailyTokensUsed) + '/' + dayLim +
+              ' · 累计 Token ' + formatCompactTokens(q.totalTokensUsed) + '/' + totLim +
+              ' · 缓存命中节省 ' + formatCompactTokens(q.cachedTokensTotal);
+          }
+        }
+      })
+      .catch(function () {
+        if (els.acTmQuotaSummary) els.acTmQuotaSummary.textContent = '暂无法拉取 Token 统计';
+      });
+  }
+
+  function openTokenModal() {
+    syncTokenModeUI();
+    showModal('acTokenModal');
+    refreshTokenModal();
+  }
+
   function updateConvTokens() {
     if (!els.acConvTokens) return;
     var total = state.messages.reduce(function (sum, m) { return sum + (m.tokens || 0); }, 0);
     var totalInput = state.messages.reduce(function (sum, m) { return sum + (m.input_tokens || 0); }, 0);
     var totalOutput = state.messages.reduce(function (sum, m) { return sum + (m.output_tokens || 0); }, 0);
+    var totalCached = state.messages.reduce(function (sum, m) {
+      if (m.cached_tokens) return sum + m.cached_tokens;
+      var gi = m.genInfo || (m.gen_info ? tryParseJson(m.gen_info) : null);
+      return sum + ((gi && gi.cached_tokens) ? Number(gi.cached_tokens) : 0);
+    }, 0);
     if (total > 0) {
       if (totalInput > 0 || totalOutput > 0) {
-        els.acConvTokens.textContent = '本会话 ↑' + totalInput + ' ↓' + totalOutput + ' (共 ' + total + ' tokens)';
-        els.acConvTokens.title = '输入 ' + totalInput + ' + 输出 ' + totalOutput + ' = ' + total + ' tokens';
+        var label = '↑' + formatCompactTokens(totalInput) + ' ↓' + formatCompactTokens(totalOutput);
+        if (totalCached > 0) label += ' · ⚡' + formatCompactTokens(totalCached);
+        els.acConvTokens.textContent = label;
+        els.acConvTokens.title = '本会话输入 ' + totalInput + ' + 输出 ' + totalOutput + ' = ' + total + ' tokens' +
+          (totalCached > 0 ? '（缓存命中 ' + totalCached + '）' : '') + ' · 点击查看详情';
       } else {
-        els.acConvTokens.textContent = '本会话 ≈ ' + total + ' tokens';
-        els.acConvTokens.title = '';
+        els.acConvTokens.textContent = '≈ ' + formatCompactTokens(total) + ' tok';
+        els.acConvTokens.title = '本会话约 ' + total + ' tokens · 点击查看详情';
       }
+      var pct = state.contextSize > 0 ? (total / state.contextSize) : 0;
+      els.acConvTokens.classList.toggle('warn', pct >= 0.75 && pct < 1.2);
+      els.acConvTokens.classList.toggle('over', pct >= 1.2);
     } else {
       els.acConvTokens.textContent = '';
       els.acConvTokens.title = '';
+      els.acConvTokens.classList.remove('warn', 'over');
     }
   }
 
@@ -1002,13 +1123,23 @@
     if (m.tokens != null && m.tokens > 0) {
       var ttag = document.createElement('span');
       ttag.className = 'ac-msg-token-tag';
-      if (m.input_tokens > 0 || m.output_tokens > 0) {
-        ttag.textContent = '↑' + m.input_tokens + ' ↓' + m.output_tokens;
-        ttag.title = '输入 ' + m.input_tokens + ' + 输出 ' + m.output_tokens + ' = ' + m.tokens + ' tokens';
+      var mIn = m.input_tokens != null ? m.input_tokens : (m.inputTokens || 0);
+      var mOut = m.output_tokens != null ? m.output_tokens : (m.outputTokens || 0);
+      if (mIn > 0 || mOut > 0) {
+        ttag.textContent = '↑' + formatCompactTokens(mIn) + ' ↓' + formatCompactTokens(mOut);
+        ttag.title = '输入 ' + mIn + ' + 输出 ' + mOut + ' = ' + m.tokens + ' tokens';
       } else {
-        ttag.textContent = m.tokens + ' tokens';
+        ttag.textContent = formatCompactTokens(m.tokens) + ' tokens';
       }
       meta.appendChild(ttag);
+    }
+    var mCached = m.cached_tokens || (gi && gi.cached_tokens ? Number(gi.cached_tokens) : 0);
+    if (m.role === 'assistant' && mCached > 0) {
+      var ctag = document.createElement('span');
+      ctag.className = 'ac-msg-cache-tag';
+      ctag.textContent = '⚡缓存 ' + formatCompactTokens(mCached);
+      ctag.title = 'Prompt 缓存命中 ' + mCached + ' tokens';
+      meta.appendChild(ctag);
     }
     body.appendChild(meta);
 
@@ -1388,7 +1519,7 @@
         scrollToBottom(true);
       }
 
-      var sendPayload = { conversation_id: conv.id, content: content };
+      var sendPayload = { conversation_id: conv.id, content: content, token_mode: state.tokenMode || 'balanced' };
       if (quotedId) sendPayload.quoted_message_id = quotedId;
       if (pendingItems.length) sendPayload.attachments = pendingItems;
       startStream('/ai-chat/api/send', sendPayload, assistantMsg);
@@ -1404,7 +1535,7 @@
     state.messages.push(placeholder);
     appendMessageEl(placeholder, true);
     scrollToBottom(true);
-    startStream('/ai-chat/api/messages/regenerate', { conversation_id: state.currentConv.id, message_id: m.id }, placeholder);
+    startStream('/ai-chat/api/messages/regenerate', { conversation_id: state.currentConv.id, message_id: m.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
   }
 
   function showSwipeUI(m, container) {
@@ -1450,7 +1581,7 @@
           state.messages.push(placeholder);
           appendMessageEl(placeholder, true);
           scrollToBottom(true);
-          startStream('/ai-chat/api/messages/swipe-regenerate', { conversation_id: state.currentConv.id, message_id: m.id }, placeholder);
+          startStream('/ai-chat/api/messages/swipe-regenerate', { conversation_id: state.currentConv.id, message_id: m.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
         });
         swipe.appendChild(prev);
         swipe.appendChild(count);
@@ -1631,8 +1762,11 @@
         currentMsg.id = data.id;
         currentMsg.content = data.content || currentMsg.content;
         currentMsg.tokens = data.tokens;
-        currentMsg.inputTokens = data.inputTokens;
-        currentMsg.outputTokens = data.outputTokens;
+        currentMsg.inputTokens = data.inputTokens || 0;
+        currentMsg.outputTokens = data.outputTokens || 0;
+        currentMsg.input_tokens = data.inputTokens || 0;
+        currentMsg.output_tokens = data.outputTokens || 0;
+        currentMsg.cached_tokens = data.cachedTokens || 0;
         if (data.reasoning != null) currentMsg.reasoning = data.reasoning;
         if (data.gen_info) currentMsg.genInfo = data.gen_info;
         if (data.model) currentMsg.model = data.model;
@@ -1804,7 +1938,7 @@
     els.acEmpty.style.display = 'none';
     appendMessageEl(placeholder, true);
     scrollToBottom(true);
-    startStream('/ai-chat/api/group/reply', { conversation_id: state.currentConv.id, role_id: role.id }, placeholder);
+    startStream('/ai-chat/api/group/reply', { conversation_id: state.currentConv.id, role_id: role.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
   }
 
   function openGroupModal(conv) {
@@ -3625,7 +3759,7 @@
 
   function closeAllModals() {
     ['acRoleModal', 'acRoleCreateModal', 'acRoleUrlModal', 'acWorldEditModal', 'acBranchModal',
-      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal',
+      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal', 'acTokenModal',
       'acTemplateModal', 'acPresetSaveModal', 'acContextModal', 'acRegexModal', 'acHelpModal']
       .forEach(hideModal);
   }
@@ -3696,9 +3830,17 @@
   function updateTokenEstimate() {
     if (!els.acInputTokens) return;
     var text = els.acInput.value || '';
-    if (!text.trim()) { els.acInputTokens.textContent = ''; return; }
-    var tokens = estimateTokens(text);
-    els.acInputTokens.textContent = '≈ ' + tokens + ' tokens';
+    var attachState = window.AiChatEnhance ? AiChatEnhance.getPendingAttachments() : { items: [] };
+    var attItems = (attachState && attachState.items) || [];
+    var attTokens = attItems.reduce(function (sum, a) {
+      if (!a) return sum;
+      if (a.type === 'image') return sum + 256;
+      return sum + estimateTokens(a.text || '');
+    }, 0);
+    if (!text.trim() && attTokens === 0) { els.acInputTokens.textContent = ''; return; }
+    var tokens = estimateTokens(text) + attTokens;
+    els.acInputTokens.textContent = '≈ ' + formatCompactTokens(tokens) + ' tok';
+    els.acInputTokens.title = attTokens > 0 ? ('正文 ' + estimateTokens(text) + ' + 附件约 ' + attTokens + ' tokens') : ('约 ' + tokens + ' tokens');
     els.acInputTokens.classList.remove('warn', 'over');
     if (tokens > 4000) els.acInputTokens.classList.add('over');
     else if (tokens > 2000) els.acInputTokens.classList.add('warn');
@@ -3823,6 +3965,29 @@
   if (els.acSidebarExpand) els.acSidebarExpand.addEventListener('click', function () { setSidebarCollapsed(false); });
   if (els.acSidebarBackdrop) els.acSidebarBackdrop.addEventListener('click', closeMobileSidebar);
   if (els.acConvTitle) els.acConvTitle.addEventListener('click', startTopbarTitleRename);
+  if (els.acConvTokens) els.acConvTokens.addEventListener('click', openTokenModal);
+  if (els.acTokenModeBtn) {
+    els.acTokenModeBtn.addEventListener('click', function () {
+      var order = ['economy', 'balanced', 'full'];
+      var idx = order.indexOf(state.tokenMode || 'balanced');
+      setTokenMode(order[(idx + 1) % order.length]);
+    });
+  }
+  document.querySelectorAll('[data-token-mode]').forEach(function (btn) {
+    btn.addEventListener('click', function () { setTokenMode(btn.getAttribute('data-token-mode')); });
+  });
+  if (els.acTmCompressBtn) {
+    els.acTmCompressBtn.addEventListener('click', function () {
+      hideModal('acTokenModal');
+      compressConversation();
+    });
+  }
+  if (els.acTmPreviewBtn) {
+    els.acTmPreviewBtn.addEventListener('click', function () {
+      hideModal('acTokenModal');
+      if (els.acContextPreview) els.acContextPreview.click();
+    });
+  }
 
   document.addEventListener('click', function (e) {
     if (window.innerWidth <= 820 && els.acSidebar.classList.contains('open') &&
@@ -4144,6 +4309,7 @@
 
   function fetchPredictions() {
     if (!predictOn || predictInFlight) return;
+    if (state.tokenMode === 'economy') return; // 省流模式自动跳过额外预测调用
     if (state.streaming || !state.currentConv) return;
     if (state.settings && !state.settings.predictEnabled) return;
     if (state.quota && !state.quotaUnlimited && !convUsesOwnModel(state.currentConv) && state.quota.remaining <= 0) return;
@@ -4857,117 +5023,9 @@
     });
   }
 
-  // ============ AI 聊天使用指南（Q&A） ============
+  // ============ AI 聊天使用指南与故障排查（Q&A，委托 window.AiChatHelp 模块） ============
 
-  var HELP_QA = [
-    { cat: '入门', q: '如何开始第一次对话？', a: '点击左侧「＋ 新对话」，选择一个角色（🎭）与模型（⚙️），在底部输入框发送消息即可。\n也可以直接点空对话页推荐的角色芯片快速开始。' },
-    { cat: '入门', q: '角色（🎭）是什么？', a: '角色是预设的人设、开场白、性格与场景，决定 AI 的身份和说话风格。\n可选官方角色，也可创建自己的角色。' },
-    { cat: '入门', q: '模型（⚙️）怎么选？', a: '点顶部「⚙️ 模型」切换。可用管理员配置的全局模型；\n也可在设置面板「我的 API」填写自己的服务商 Key（自有 API 不占站内配额）。' },
-    { cat: '入门', q: '这个指南怎么再次打开？', a: '点顶部「❓ 指南」随时查看。\n每个账户首次进入聊天页会自动弹出一次，之后不再自动打扰。' },
-    { cat: '模型与配额', q: '什么是自有 API？为什么不占配额？', a: '在设置面板「我的 API」添加你自己的服务商端点与 Key 后，用该模型对话走你自己的额度，不消耗站内配额。' },
-    { cat: '模型与配额', q: '配额用完了怎么办？', a: '顶部配额徽章显示剩余。可等待重置、改用自有 API，或联系管理员。\n未配置时可用免费的 Pollinations 模型兜底。' },
-    { cat: '模型与配额', q: '支持哪些服务商？', a: '任意 OpenAI 兼容端点（OpenAI、DeepSeek、硅基流动等）以及内置提供商。\n在「我的 API」选择提供商会自动带出端点与 Key 获取链接，也可一键拉取模型列表。' },
-    { cat: '对话操作', q: '如何停止 / 继续生成？', a: '生成中点「停止」会保留已生成的半截内容；\n对最后一条 AI 消息点「继续」可接着往下写。' },
-    { cat: '对话操作', q: '「模仿用户」是什么？', a: '让 AI 以你的身份生成一条用户消息，常用于快速推进剧情或补全输入。' },
-    { cat: '对话操作', q: '如何重新生成 / 切换回复？', a: 'AI 消息上可「重新生成」；多次生成会形成可切换的候选回复（swipe），用消息上的分支操作左右查看。' },
-    { cat: '对话操作', q: '剧情分支怎么用？', a: '在 AI 消息上点「分叉」从该处创建新分支，各分支互不影响；\n可在面板或分支弹窗中查看与切换。' },
-    { cat: '对话操作', q: '能编辑 / 删除消息吗？', a: '可以。用户消息可编辑后重新生成，消息也支持删除；\n编辑作用于当前所在分支。' },
-    { cat: '角色与世界书', q: '如何创建自己的角色？', a: '「🎭 角色」→「＋ 创建角色」，填写名称、设定、开场白、性格、场景、示例，可上传头像。\n支持导入角色卡（JSON/PNG）与 URL 抓取；也可在「🏛️ 广场」点「＋ 创建」直接跳到该表单。' },
-    { cat: '角色与世界书', q: '世界书是什么？', a: '世界书是按需注入的背景设定条目。设置触发词后，当对话命中关键词时自动把条目内容插入上下文，节省 token。' },
-    { cat: '角色与世界书', q: '世界书有哪些触发方式？', a: '常驻（constant）、主触发词、二级触发词、选择性、概率触发；\n未勾选「选择性」时：主触发词或二级触发词任一命中即注入（二级键是补充触发词）；\n勾选「选择性」后：主键命中且二级键也命中才注入（SillyTavern AND 语义）；\n位置可选系统前 / 角色前后 / 用户消息前 / AI 前 / 按深度插入。' },
-    { cat: '角色与世界书', q: '设定写了却没注入怎么办？', a: '多半是触发词太窄或写成了「世界观 / 设定」这类不会出现在对话里的标签词。\n系统默认开启「自动识别」：① 从条目内容里抽专名/术语自动补成二级触发词（主键或补充词任一命中即注入）；② 触发词为空、全是全局标签、或条目名与内容自称全局设定的条目自动按常驻注入。\n自动识别只在扫描时叠加，不会改写你填写的字段；世界书列表会显示「自动常驻 / 自动二级键」徽标，编辑弹窗里能看到具体补了哪些词。想完全自己控制就把二级键填满或勾选常驻。' },
-    { cat: '角色与世界书', q: '怎么确认某句话能触发哪些条目？', a: '设置面板「上下文」→「🔍 预览上下文」，在顶部输入框写一句话点「试算」（或回车），\n展开「世界书命中诊断」即可逐条看到：是否注入、命中了哪些词、未命中的原因（触发词未命中 / 概率未通过 / 预算不足）、是否自动常驻或自动补键，以及递归第几层被激活。' },
-    { cat: '角色与世界书', q: '默认世界书模板是什么？', a: '管理员维护的全局模板：新建会话时自动把「启用中」的条目复制到该会话（副本，会话内可自由编辑）；\n世界书弹窗也可手动「从默认模板添加」。后台「AI 聊天 → 默认世界书」支持勾选后批量启用/停用、设为常驻、改注入位置、删除与批量导入。' },
-    { cat: '角色卡广场', q: '角色卡广场在哪里？', a: '聊天页顶部「🏛️ 广场」一键直达 /characters。\n游客可只读浏览与预览，登录并有 AI 聊天权限后可导入、上传、创建与分享。' },
-    { cat: '角色卡广场', q: '怎么把广场的卡用到我的对话？', a: '打开卡片详情点「导入到我」，会复制成你自己的私有卡，然后在「🎭 角色」里选用。\n从广场导入的卡（hub）仅限站内使用：不能导出，也不能再次分享到广场，防止内容外溢。' },
-    { cat: '角色卡广场', q: '我能上传自己的角色卡吗？', a: '可以。广场右上「⬆ 上传」，支持 .json / .png（PNG 需内含 chara 角色数据），单个文件 ≤10MB。\n普通用户单次最多 10 个文件、账户总量上限 200 张；上传后默认私有，需在详情里开启「分享到广场」才公开。' },
-    { cat: '角色卡广场', q: '「＋ 创建」和「⬆ 上传」有什么区别？', a: '「＋ 创建」跳到聊天页的角色表单在线填写人设；「⬆ 上传」导入现成的角色卡文件（可多选、可拖拽）。\n两者都需要 AI 聊天权限，上传成功的卡会出现在「我的」标签下。' },
-    { cat: '角色卡广场', q: '管理员批量上传有什么不同？', a: '拥有角色卡管理权限（aichat.manage）或超管：单次最多 50 个文件，上传后直接成为官方卡，对全站可见。\n同名卡自动跳过，结果弹窗会逐个列出成功、跳过与失败原因。' },
-    { cat: '角色卡广场', q: '上传失败常见原因有哪些？', a: '仅支持 .json / .png；PNG 必须含 chara 字段；JSON 需能解析出名称与设定/开场白。\nJSON 可以是单张卡、卡片数组，或 { roles: [...] } / { characters: [...] } 包装；同名卡会跳过而不是覆盖。' },
-    { cat: '角色卡广场', q: '分享后怎么下架？', a: '在卡片详情关闭「分享到广场」即可，分享链接立即失效。\n已经被别人导入的副本不受影响（那是他们自己的私有卡）。' },
-    { cat: '角色卡广场', q: '屏蔽、下架、删除有什么区别？', a: '屏蔽：广场仅上传者本人可见（官方卡无归属则对所有人隐藏），分享链接同时失效，聊天页角色选择器也不再出现；\n下架：只取消公开分享或官方标记，作者仍可重新分享；删除：彻底移除并解除会话引用，不可恢复。\n三者管理员都可批量执行，且全部写入审计日志。' },
-    { cat: '角色卡广场', q: '我的卡被屏蔽了怎么办？', a: '卡片会带「⛔ 已屏蔽」标记，只有你自己看得到，别人无法访问或导入。\n可修改内容后联系管理员解除屏蔽；解除后原分享链接已失效，需要重新开启分享。' },
-    { cat: '角色卡广场', q: '为什么广场里的卡不能导出？', a: '防内容外溢：广场视图永远不下发导出能力，从广场导入的卡（hub）在服务层就被禁止导出与二次分享。\n自建（self）、自行上传（external）与官方（official）卡则可在聊天页凭「AI聊天导出」权限导出。' },
-    { cat: '记忆与上下文', q: 'AI 会记住之前的剧情吗？', a: '开启记忆后，系统会逐轮总结（摘要记忆）；增强模式还会做向量召回，让长对话也能回忆早期内容。' },
-    { cat: '记忆与上下文', q: '自动压缩是什么？', a: '对话过长时按设定保留最近 N 条、把更早内容压缩成摘要，避免超出模型上下文。\n可在设置面板调「自动压缩」与保留条数，也可手动「立即压缩」。' },
-    { cat: '记忆与上下文', q: '如何查看实际发给模型的内容？', a: '设置面板「上下文」→「🔍 预览上下文」，逐条显示来源（系统提示 / 世界书 / 记忆 / 角色卡 / 历史…）与 token 估算，所见即所送；\n顶部还能输入一句话「试算」世界书触发，并展开「世界书命中诊断」看每条为什么注入/没注入。' },
-    { cat: '记忆与上下文', q: '作者注释（Author\'s Note）有什么用？', a: '在指定深度插入一段临时指令（如文风、节奏要求），不改变角色卡，适合临时调控。' },
-    { cat: '高级功能', q: '正则后处理脚本能做什么？', a: '设置面板「🧩 管理正则脚本」。发送侧（prompt）在发给模型前替换上下文；渲染侧（display）在显示前美化正文（如去除思考标签、统一格式）。\n支持标志、深度范围与实时测试。' },
-    { cat: '高级功能', q: '提示词模板与预设有什么区别？', a: '模板（管理模板）定义角色卡的组装方式，支持 {{char}} / {{user}} 等占位符；\n预设保存一套生成参数（温度、top_p 等）便于快速切换。' },
-    { cat: '高级功能', q: '生成参数怎么调？', a: '设置面板可设温度、top_p、top_k、频率 / 存在惩罚、最大 tokens，并可保存为预设。' },
-    { cat: '高级功能', q: '群聊怎么玩？', a: '新建群聊添加 2–16 个角色，选「轮流发言」（每轮所有成员依次回复）或「手动指定」（点成员头像触发回复）。' },
-    { cat: '高级功能', q: '推理过程（思考链）是什么？', a: '推理模型（如 DeepSeek-R1）会先输出思考过程，显示在可折叠的推理盒里，正文到达后自动折叠。' },
-    { cat: '高级功能', q: '预测回复（建议芯片）是什么？', a: '开启后，AI 会预测你接下来可能说的几条话，点芯片即可快速发送。' },
-    { cat: '高级功能', q: '朗读（TTS）怎么开？', a: '设置面板可开启语音朗读，并选择音色、语速、音调。' },
-    { cat: '高级功能', q: '如何导入 / 导出与分享？', a: '设置面板「操作」可导出 / 导入会话与角色；顶部「🔗 分享」生成免登录查看链接（可停用）。\n导出权限由管理员控制。' },
-    { cat: '界面与帮助', q: '夜间模式 / 全屏怎么用？', a: '顶部「🌙 夜间」切换深浅色，「⛶ 全屏」进入沉浸聊天，偏好会被记住。' }
-  ];
-
-  var helpActiveCat = '';
-  var helpSearchTerm = '';
   var helpAutoShown = false;
-
-  function helpCategories() {
-    var seen = {};
-    var cats = [];
-    HELP_QA.forEach(function (item) {
-      if (!seen[item.cat]) { seen[item.cat] = true; cats.push(item.cat); }
-    });
-    return cats;
-  }
-
-  function renderHelpCats() {
-    if (!els.acHelpCats) return;
-    els.acHelpCats.innerHTML = '';
-    var cats = [''].concat(helpCategories());
-    cats.forEach(function (cat) {
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'ac-help-cat' + (helpActiveCat === cat ? ' active' : '');
-      btn.textContent = cat || '全部';
-      btn.addEventListener('click', function () {
-        helpActiveCat = cat;
-        renderHelpCats();
-        renderHelpList();
-      });
-      els.acHelpCats.appendChild(btn);
-    });
-  }
-
-  function renderHelpList() {
-    if (!els.acHelpList) return;
-    var term = helpSearchTerm.toLowerCase();
-    var items = HELP_QA.filter(function (item) {
-      if (helpActiveCat && item.cat !== helpActiveCat) return false;
-      if (term && (item.q + ' ' + item.a + ' ' + item.cat).toLowerCase().indexOf(term) === -1) return false;
-      return true;
-    });
-    if (els.acHelpCount) {
-      els.acHelpCount.textContent = term || helpActiveCat ? ('匹配 ' + items.length + ' 条') : ('共 ' + items.length + ' 条常见问题');
-    }
-    els.acHelpList.innerHTML = '';
-    if (!items.length) {
-      els.acHelpList.innerHTML = '<div class="ac-help-empty">没有匹配的问题，换个关键词试试。</div>';
-      return;
-    }
-    items.forEach(function (item) {
-      var wrap = document.createElement('div');
-      wrap.className = 'ac-help-item';
-      var q = document.createElement('button');
-      q.type = 'button';
-      q.className = 'ac-help-q';
-      q.innerHTML = '<span class="ac-help-q-cat">' + escapeHtml(item.cat) + '</span>' +
-        '<span class="ac-help-q-text">' + escapeHtml(item.q) + '</span>' +
-        '<span class="ac-help-q-arrow">▶</span>';
-      var a = document.createElement('div');
-      a.className = 'ac-help-a';
-      a.textContent = item.a;
-      q.addEventListener('click', function () { wrap.classList.toggle('open'); });
-      wrap.appendChild(q);
-      wrap.appendChild(a);
-      els.acHelpList.appendChild(wrap);
-    });
-  }
 
   // 标记账户已看过指南（幂等；乐观更新避免重复请求，失败则回退以便下次仍可弹出）
   function markHelpSeen() {
@@ -4976,24 +5034,20 @@
     api('/ai-chat/api/help-seen', {}).catch(function () { state.helpSeen = false; });
   }
 
-  function openHelp() {
-    renderHelpCats();
-    renderHelpList();
+  function openHelp(catOrAlias) {
+    if (window.AiChatHelp && typeof AiChatHelp.open === 'function') {
+      AiChatHelp.open(catOrAlias);
+      return;
+    }
     showModal('acHelpModal');
     markHelpSeen();
   }
 
-  if (els.acHelpBtn) {
-    els.acHelpBtn.addEventListener('click', function () { openHelp(); });
-  }
-  if (els.acHelpOk) {
-    els.acHelpOk.addEventListener('click', function () { hideModal('acHelpModal'); });
-  }
-  if (els.acHelpSearch) {
-    els.acHelpSearch.addEventListener('input', function () {
-      helpSearchTerm = (els.acHelpSearch.value || '').trim();
-      renderHelpList();
-    });
+  if (window.AiChatHelp && typeof AiChatHelp.init === 'function') {
+    AiChatHelp.init({ els: els, onOpen: markHelpSeen });
+  } else {
+    if (els.acHelpBtn) els.acHelpBtn.addEventListener('click', function () { openHelp(); });
+    if (els.acHelpOk) els.acHelpOk.addEventListener('click', function () { hideModal('acHelpModal'); });
   }
 
   // ============ 上下文预览 ============
@@ -5041,14 +5095,16 @@
     if (!state.currentConv) { showToast('请先创建会话', 'error'); return; }
     els.acContextInfo.textContent = '加载中…';
     els.acContextMessages.innerHTML = '';
-    var url = '/ai-chat/api/conversations/' + state.currentConv.id + '/context-preview';
-    if (msg) url += '?msg=' + encodeURIComponent(msg);
+    var url = '/ai-chat/api/conversations/' + state.currentConv.id + '/context-preview?mode=' + encodeURIComponent(state.tokenMode || 'balanced');
+    if (msg) url += '&msg=' + encodeURIComponent(msg);
     fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
       .then(function (r) { return r.json(); })
       .then(function (json) {
         if (!json.success) throw new Error(json.error || '加载失败');
         var d = json.data;
-        els.acContextInfo.textContent = '共 ' + (d.messages || []).length + ' 条消息 · 估算 ' + (d.totalTokens || 0) + ' tokens' +
+        els.acContextInfo.textContent = '共 ' + (d.messages || []).length + ' 条消息 · 估算 ' + (d.totalTokens || 0) +
+          (d.budgetSize ? ' / ' + d.budgetSize : '') + ' tokens' +
+          (d.tokenMode ? '（' + ({ economy: '省流', balanced: '均衡', full: '完整' }[d.tokenMode] || d.tokenMode) + '）' : '') +
           (d.previewMsg && d.previewMsg !== '（预览）' ? ' · 试算输入：' + d.previewMsg : '');
         renderWorldDiagnostics(d.worldBook);
         els.acContextMessages.innerHTML = '';
@@ -5097,7 +5153,7 @@
       }
       if (!lastAssistant) { showToast('没有可继续的 AI 消息', 'error'); return; }
       var placeholder = { id: lastAssistant.id, role: 'assistant', content: lastAssistant.content || '', status: 'streaming', branch_id: lastAssistant.branch_id || 0 };
-      startStream('/ai-chat/api/messages/continue', { conversation_id: state.currentConv.id }, placeholder);
+      startStream('/ai-chat/api/messages/continue', { conversation_id: state.currentConv.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
     });
   }
   if (els.acImpersonateBtn) {
@@ -5107,7 +5163,7 @@
       state.messages.push(placeholder);
       appendMessageEl(placeholder, true);
       scrollToBottom(true);
-      startStream('/ai-chat/api/messages/impersonate', { conversation_id: state.currentConv.id }, placeholder);
+      startStream('/ai-chat/api/messages/impersonate', { conversation_id: state.currentConv.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
     });
   }
 
@@ -5170,9 +5226,8 @@
         openRoleModal();
         showModal('acRoleCreateModal');
       }
-      if (wantHelp === '1' || wantHelp === 'plaza') {
-        if (wantHelp === 'plaza') helpActiveCat = '角色卡广场';
-        openHelp();
+      if (wantHelp) {
+        openHelp(wantHelp === '1' ? '' : wantHelp);
       }
       if ((wantRole || wantHelp) && window.history && history.replaceState) {
         history.replaceState(null, '', location.pathname);

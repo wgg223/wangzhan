@@ -7,9 +7,9 @@ const path = require('path');
 const appRoot = require('../../config/app-root');
 const { queryOne, queryAll, saveDatabase } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
-const { resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
+const { resolveModel, resolveUtilityModel, resolveEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
 const { checkQuota, acquireQuotaSlot, consumeQuota } = require('./quota');
-const { buildContext, getGroupMembers } = require('./context');
+const { buildContext, getGroupMembers, stripThinkBlocks, getTokenModeConfig } = require('./context');
 const { summarizeRound, embedRound, getRounds, markReplyStart, markReplyEnd } = require('./memory');
 const { estimateTokens, normalizeError } = require('./utils');
 const characterCards = require('./characters');
@@ -118,9 +118,9 @@ async function autoGenerateTitle(db, user, conv, force = false) {
   const firstAsst = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'assistant' AND status = 'done' ORDER BY id ASC LIMIT 1", [conv.id, branchId]);
   let title = fallbackTitleFromText(firstUser.content);
   try {
-    const modelInfo = resolveModel(db, user.id, conv.model);
-    const snippet = '用户：' + String(firstUser.content).slice(0, 300) +
-      (firstAsst && firstAsst.content ? '\n助手：' + String(firstAsst.content).slice(0, 300) : '');
+    const modelInfo = resolveUtilityModel(db, user.id, conv.model);
+    const snippet = '用户：' + String(firstUser.content).slice(0, 260) +
+      (firstAsst && firstAsst.content ? '\n助手：' + stripThinkBlocks(firstAsst.content).slice(0, 220) : '');
     const res = await callChatCompletion(modelInfo, [
       { role: 'system', content: '你是一个标题概括助手。请根据对话内容生成一个简短的中文标题（6到14个字），不要加引号、书名号、句号或任何多余解释，只输出标题本身。' },
       { role: 'user', content: snippet }
@@ -263,14 +263,21 @@ function extractGenParams(conv) {
  * 抗截断：finish_reason=length 时自动追加 assistant 前缀续写（RP-Hub 式，最多 N 次）
  */
 async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaCheck) {
-  const { stream = true, signal, onDelta, onReasoning, onContinue } = opts;
-  const genParams = extractGenParams(conv);
+  const { stream = true, signal, onDelta, onReasoning, onContinue, tokenMode } = opts;
   const settings = getSettings(db);
-  const autoContinue = String(settings.ai_auto_continue ?? '1') !== '0';
+  const modeCfg = getTokenModeConfig(tokenMode, settings);
+  const genParams = Object.assign({}, extractGenParams(conv) || {});
+  if (modeCfg.maxOutputTokens != null) {
+    const curMax = genParams.max_tokens != null ? genParams.max_tokens : (modelInfo.max_tokens || 4096);
+    genParams.max_tokens = Math.min(curMax, modeCfg.maxOutputTokens);
+  }
+  const hasGenParams = Object.keys(genParams).length ? genParams : undefined;
+  const autoContinue = modeCfg.allowAutoContinue && String(settings.ai_auto_continue ?? '1') !== '0';
   const maxContinue = Math.min(Math.max(parseInt(settings.ai_auto_continue_max, 10) || 3, 0), 5);
   let full = '';
   let reasoning = '';
-  let usage = null; // 存储 API 返回的实际 token 消耗
+  // 跨自动续写 pass 累加真实 usage（修复此前仅保留最后一次 pass 的统计漏洞）
+  const usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, hasUsage: false };
   let finishReason = 'stop';
   let continuePasses = 0;
   const startMs = Date.now();
@@ -285,13 +292,20 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
         signal,
         onDelta: stream ? (delta) => { markFirstToken(); if (onDelta) onDelta(delta); } : undefined,
         onReasoning: stream && onReasoning ? (delta) => { markFirstToken(); onReasoning(delta); } : undefined,
-        genParams
+        genParams: hasGenParams
       });
       full += result.content || '';
       if (result.reasoning) reasoning += result.reasoning;
-      if (result.usage) usage = result.usage;
+      if (result.usage) {
+        usageAcc.hasUsage = true;
+        usageAcc.prompt_tokens += Number(result.usage.prompt_tokens) || 0;
+        usageAcc.completion_tokens += Number(result.usage.completion_tokens) || 0;
+        usageAcc.total_tokens += Number(result.usage.total_tokens) || ((Number(result.usage.prompt_tokens) || 0) + (Number(result.usage.completion_tokens) || 0));
+        usageAcc.cached_tokens += Number(result.usage.cached_tokens) || 0;
+        usageAcc.reasoning_tokens += Number(result.usage.reasoning_tokens) || 0;
+      }
       finishReason = result.finishReason || 'stop';
-      // 抗截断自动续写：把已生成内容作为 assistant 前缀，请求模型接着写
+      // 抗截断自动续写：把已生成内容作为 assistant 前缀，请求模型接着写（省流模式下关闭）
       if (autoContinue && finishReason === 'length' && continuePasses < maxContinue &&
           !(signal && signal.aborted) && full) {
         continuePasses++;
@@ -308,15 +322,19 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
       const endMs = Date.now();
       const durationMs = Math.max(1, endMs - startMs);
       const ttftMs = firstTokenMs ? Math.max(1, firstTokenMs - startMs) : durationMs;
-      const inputTokens = usage ? usage.prompt_tokens : estimateTokens(flattenMessagesText(messages));
-      const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
+      const inputTokens = usageAcc.hasUsage ? usageAcc.prompt_tokens : estimateTokens(flattenMessagesText(messages));
+      const outputTokens = usageAcc.hasUsage ? usageAcc.completion_tokens : (estimateTokens(full) + estimateTokens(reasoning));
+      const cachedTokens = usageAcc.cached_tokens || 0;
+      const reasoningTokens = usageAcc.reasoning_tokens || 0;
       const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
-      const genInfo = buildGenInfo(modelInfo, genParams, finishReason, continuePasses, { duration_ms: durationMs, ttft_ms: ttftMs, tps });
+      const genInfo = buildGenInfo(modelInfo, hasGenParams, finishReason, continuePasses, {
+        duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens, token_mode: modeCfg.mode
+      });
       const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'stopped', '', opts.speakerRoleId, inputTokens, outputTokens,
         { reasoning, countDelta: opts.countDelta, genInfo });
       return {
         messageId: msgId, content: full, tokens: inputTokens + outputTokens,
-        inputTokens, outputTokens, aborted: true, reasoning, genInfo,
+        inputTokens, outputTokens, cachedTokens, reasoningTokens, aborted: true, reasoning, genInfo,
         model: modelInfo.model_key, quota: quotaCheck.quota
       };
     }
@@ -326,23 +344,27 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
     throw Object.assign(new Error(reason), { status: 502, messageId: msgId });
   }
 
-  // 优先使用 API 返回的实际 token 数，否则估算
+  // 优先使用 API 累加的真实 token 数，否则估算（含 reasoning 输出）
   const endMs = Date.now();
   const durationMs = Math.max(1, endMs - startMs);
   const ttftMs = firstTokenMs ? Math.max(1, firstTokenMs - startMs) : durationMs;
-  const inputTokens = usage ? usage.prompt_tokens : estimateTokens(flattenMessagesText(messages));
-  const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
+  const inputTokens = usageAcc.hasUsage ? usageAcc.prompt_tokens : estimateTokens(flattenMessagesText(messages));
+  const outputTokens = usageAcc.hasUsage ? usageAcc.completion_tokens : (estimateTokens(full) + estimateTokens(reasoning));
+  const cachedTokens = usageAcc.cached_tokens || 0;
+  const reasoningTokens = usageAcc.reasoning_tokens || 0;
   const totalTokens = inputTokens + outputTokens;
   const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
-  const genInfo = buildGenInfo(modelInfo, genParams, finishReason, continuePasses, { duration_ms: durationMs, ttft_ms: ttftMs, tps });
+  const genInfo = buildGenInfo(modelInfo, hasGenParams, finishReason, continuePasses, {
+    duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens, token_mode: modeCfg.mode
+  });
 
   const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'done', '', opts.speakerRoleId, inputTokens, outputTokens,
     { reasoning, countDelta: opts.countDelta, genInfo });
-  consumeQuota(db, user, { tokens: totalTokens, count: true, ownApi: modelInfo.is_own });
+  consumeQuota(db, user, { tokens: totalTokens, cachedTokens, count: true, ownApi: modelInfo.is_own });
   if (quotaCheck && typeof quotaCheck.release === 'function') quotaCheck.release();
   return {
     messageId: msgId, content: full, tokens: totalTokens,
-    inputTokens, outputTokens, aborted: false, reasoning, finishReason, continuePasses, genInfo,
+    inputTokens, outputTokens, cachedTokens, reasoningTokens, aborted: false, reasoning, finishReason, continuePasses, genInfo,
     model: modelInfo.model_key, quota: checkQuota(db, user).quota
   };
 }
@@ -472,7 +494,7 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
         return { noReply: true, aborted: false };
       }
       return await sendGroupRound(db, user, conv, content, opts, {
-        excludeMsgId: userMsg.id, embCfg, queryEmbedding
+        excludeMsgId: userMsg.id, embCfg, queryEmbedding, tokenMode: opts.tokenMode
       });
     }
 
@@ -482,21 +504,23 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
       queryEmbedding,
       quotedMessage,
       imageDataUris,
-      textFiles
+      textFiles,
+      tokenMode: opts.tokenMode
     });
 
     const result = await runCompletion(db, user, conv, modelInfo, messages, opts, quotaSlot);
     quotaSlot.release();
 
-    // 异步记忆后处理（不阻塞响应）：为最新一轮生成逐轮总结 +（增强模式）逐轮向量
+    // 异步记忆后处理（不阻塞响应）：优先使用轻量辅助模型生成逐轮总结 +（增强模式）逐轮向量
     const memoryEnabled = conv.memory_enabled !== 0 && String(settings.ai_memory_enabled ?? '1') !== '0';
     if (!result.aborted && memoryEnabled) {
+      const utilModel = resolveUtilityModel(db, user.id, conv.model);
       Promise.resolve()
         .then(async () => {
           const rounds = getRounds(db, conv.id, conv.current_branch_id || 0);
           const last = rounds[rounds.length - 1];
           if (!last) return;
-          const summary = await summarizeRound(db, conv, modelInfo, last);
+          const summary = await summarizeRound(db, conv, utilModel, last);
           if ((conv.memory_mode === 'vector' || conv.memory_mode === 'both') && embCfg && summary) {
             await embedRound(db, conv, embCfg, last, summary);
           }
@@ -572,7 +596,7 @@ async function groupReplyInner(db, user, conv, roleId, opts = {}) {
   try {
     const lastUser = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
       [conv.id, conv.current_branch_id || 0]);
-    const messages = buildContext(db, conv, lastUser ? lastUser.content : '', { speakerRoleId: sp.id, noUserMsg: true });
+    const messages = buildContext(db, conv, lastUser ? lastUser.content : '', { speakerRoleId: sp.id, noUserMsg: true, tokenMode: opts.tokenMode });
     if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
     // 手动顶帖不新增用户消息，仅落一条 AI 回复 → +1
     const result = await runCompletion(db, user, conv, modelInfo, messages,
@@ -596,7 +620,8 @@ function saveAssistantMessage(db, conv, content, modelInfo, status, error, speak
   // 按本次请求实际插入条数计数：默认 +2（用户+AI 各一条，兼容单聊发送路径）；
   // 重生成/群聊顶帖/群聊非首位说话人等不新增用户消息的路径由调用方传 countDelta=1
   const countDelta = typeof ex.countDelta === 'number' ? ex.countDelta : 2;
-  db.run('UPDATE ai_conversations SET message_count = message_count + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [countDelta, conv.id]);
+  db.run('UPDATE ai_conversations SET message_count = message_count + ?, token_count = COALESCE(token_count, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    [countDelta, totalTokens, conv.id]);
   saveDatabase();
   return msg.id;
 }
@@ -638,7 +663,8 @@ async function regenerateMessageInner(db, user, conv, targetMsgId, opts = {}) {
       excludeMsgId: prevUser.id,
       embCfg,
       queryEmbedding,
-      speakerRoleId: target.speaker_role_id || undefined
+      speakerRoleId: target.speaker_role_id || undefined,
+      tokenMode: opts.tokenMode
     });
 
     // 重生成不新增用户消息，仅追加一条 AI 回复 → +1
@@ -663,15 +689,15 @@ async function predictReplies(db, user, conv, opts = {}) {
   if (String(settings.ai_predict_enabled ?? '1') === '0') {
     throw Object.assign(new Error('预测功能已被管理员关闭'), { status: 403 });
   }
-  const modelInfo = resolveModel(db, user.id, conv.model);
+  const modelInfo = resolveUtilityModel(db, user.id, conv.model);
   const quotaCheck = checkQuota(db, user, { ownApi: modelInfo.is_own });
   if (!quotaCheck.ok) throw Object.assign(new Error(quotaCheck.reason), { status: 429 });
 
   const count = Math.min(Math.max(parseInt(settings.ai_predict_count, 10) || 3, 1), 5);
   const branchId = conv.current_branch_id || 0;
   const history = queryAll(db, `SELECT role, content, speaker_role_id FROM ai_messages
-    WHERE conversation_id = ? AND branch_id = ? AND status = 'done' ORDER BY id DESC LIMIT 16`,
-    [conv.id, branchId]).reverse();
+    WHERE conversation_id = ? AND branch_id = ? AND status = 'done' ORDER BY id DESC LIMIT 6`,
+  [conv.id, branchId]).reverse();
   if (!history.length) return { suggestions: [] };
 
   // 角色简介（群聊取会话标题即可，单聊附带角色名/性格，帮助预测贴合语境）
@@ -681,8 +707,8 @@ async function predictReplies(db, user, conv, opts = {}) {
     const role = queryOne(db, 'SELECT name, personality, scenario FROM ai_roles WHERE id = ?', [conv.role_id]);
     if (role) {
       roleBrief = '正在对话的角色：' + (role.name || '') +
-        (role.personality ? '。性格：' + String(role.personality).slice(0, 200) : '') +
-        (role.scenario ? '。场景：' + String(role.scenario).slice(0, 200) : '');
+        (role.personality ? '。性格：' + String(role.personality).slice(0, 140) : '') +
+        (role.scenario ? '。场景：' + String(role.scenario).slice(0, 140) : '');
     }
   } else if (conv.is_group) {
     // 群聊：一次性解析说话人角色名，用于对话记录标注
@@ -691,15 +717,16 @@ async function predictReplies(db, user, conv, opts = {}) {
 
   const transcript = history.map(m => {
     const who = m.role === 'user' ? '用户' : (speakerNames[m.speaker_role_id] || 'AI');
-    return who + '：' + String(m.content || '').slice(0, 500);
+    const clean = m.role === 'user' ? String(m.content || '') : stripThinkBlocks(m.content);
+    return who + '：' + clean.slice(0, 240);
   }).join('\n');
 
   // 本轮重点：明确最近一条 AI 回复与用户上一句，避免建议脱离当前楼层
   const lastAi = history.filter(m => m.role !== 'user').pop();
   const lastUser = history.filter(m => m.role === 'user').pop();
   const focusLines = [];
-  if (lastUser) focusLines.push('用户上一句：' + String(lastUser.content || '').slice(0, 300));
-  if (lastAi) focusLines.push('AI 最新回复：' + String(lastAi.content || '').slice(0, 500));
+  if (lastUser) focusLines.push('用户上一句：' + String(lastUser.content || '').slice(0, 200));
+  if (lastAi) focusLines.push('AI 最新回复：' + stripThinkBlocks(lastAi.content).slice(0, 320));
 
   const askCount = Math.min(count + 2, 6); // 多要两条候选，过滤掉与用户已说过的话重复后仍有足够可用条目
   const sys = '你是 RP 对话预测助手。站在【用户】的立场，预测用户看到 AI 最新回复后接下来最可能发送的消息。' +
@@ -724,7 +751,7 @@ async function predictReplies(db, user, conv, opts = {}) {
       stream: false,
       signal: opts.signal,
       timeout: 30000,
-      genParams: { temperature: 0.75, max_tokens: 480 }
+      genParams: { temperature: 0.7, max_tokens: 200 }
     });
     full = result.content || '';
     usage = result.usage || null;
@@ -739,7 +766,8 @@ async function predictReplies(db, user, conv, opts = {}) {
   });
   const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
   const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
-  consumeQuota(db, user, { tokens: inputTokens + outputTokens, count: false, ownApi: modelInfo.is_own });
+  const cachedTokens = usage ? (usage.cached_tokens || 0) : 0;
+  consumeQuota(db, user, { tokens: inputTokens + outputTokens, cachedTokens, count: false, ownApi: modelInfo.is_own });
   return { suggestions };
 }
 

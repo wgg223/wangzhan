@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220b';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220d';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -111,7 +111,7 @@
 
       <div class="ac-topbar-center">
         <div class="ac-conv-title" id="acConvTitle" title="双击或点击修改">新对话</div>
-        <span class="ac-conv-tokens" id="acConvTokens"></span>
+        <button type="button" class="ac-conv-tokens ac-token-pill" id="acConvTokens" title="查看 Token 用量与省流模式"></button>
       </div>
 
       <div class="ac-toolbar">
@@ -245,6 +245,7 @@
 
           <div class="ac-input-tools-right">
             <span class="ac-input-tokens" id="acInputTokens"></span>
+            <button type="button" class="ac-token-mode-btn" id="acTokenModeBtn" title="切换 Token 省流模式（点击循环：省流 / 均衡 / 完整）">均衡</button>
             <button type="button" class="ac-send-circle" id="acSend" title="发送 (Enter)" aria-label="发送">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
             </button>
@@ -449,6 +450,61 @@
   </div>
 </div>
 
+<!-- 弹窗：Token 用量与省流模式 -->
+<div class="ac-modal-overlay" id="acTokenModal" hidden>
+  <div class="ac-modal">
+    <div class="ac-modal-head">
+      <h2>Token 用量与省流设置</h2>
+      <button class="ac-modal-close" data-ac-close="acTokenModal">×</button>
+    </div>
+    <div class="ac-modal-body">
+      <div class="ac-tm-section">
+        <div class="ac-tm-head-row">
+          <span>上下文预算占用</span>
+          <strong id="acTmCtxText">—</strong>
+        </div>
+        <div class="ac-tm-bar-track">
+          <div class="ac-tm-bar-fill" id="acTmCtxBar" style="width:0%;"></div>
+        </div>
+        <div class="ac-tm-hint">历史消息自动剥离旧思考块（&lt;think&gt;）以减少重复计费；超过 75% 建议压缩历史。</div>
+      </div>
+
+      <div class="ac-tm-grid">
+        <div class="ac-tm-card"><span>本会话输入</span><strong id="acTmConvIn">0</strong></div>
+        <div class="ac-tm-card"><span>本会话输出</span><strong id="acTmConvOut">0</strong></div>
+        <div class="ac-tm-card is-cache"><span>缓存命中</span><strong id="acTmConvCached">0</strong></div>
+        <div class="ac-tm-card"><span>本会话总计</span><strong id="acTmConvTotal">0</strong></div>
+      </div>
+
+      <div class="ac-tm-section">
+        <div class="ac-tm-label">对话省流模式（仅影响本次及后续请求）</div>
+        <div class="ac-tm-modes" id="acTmModes">
+          <button type="button" class="ac-tm-mode" data-token-mode="economy">
+            <strong>省流</strong>
+            <span>精简历史与世界书、限输出 1024、关闭自动续写与预测</span>
+          </button>
+          <button type="button" class="ac-tm-mode active" data-token-mode="balanced">
+            <strong>均衡</strong>
+            <span>默认预算、智能截断旧消息与剥离历史思考块</span>
+          </button>
+          <button type="button" class="ac-tm-mode" data-token-mode="full">
+            <strong>完整</strong>
+            <span>1.5× 历史窗口与更高单条上限，适合长剧情/复杂代码</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ac-tm-quota" id="acTmQuotaSummary">加载中…</div>
+    </div>
+    <div class="ac-modal-foot">
+      <button type="button" class="ac-btn ac-btn-sm" id="acTmCompressBtn">压缩对话历史</button>
+      <button type="button" class="ac-btn ac-btn-sm" id="acTmPreviewBtn">上下文明细</button>
+      <span style="flex:1"></span>
+      <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" data-ac-close="acTokenModal">完成</button>
+    </div>
+  </div>
+</div>
+
 <!-- 弹窗：Ctrl+K 全局命令面板 -->
 <div class="ac-modal-overlay ac-cmd-overlay" id="acCmdPalette" hidden>
   <div class="ac-cmd-modal">
@@ -512,7 +568,7 @@
 
 <div class="ac-modal-overlay" id="acContextModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>上下文预览</h2><button class="ac-modal-close" data-ac-close="acContextModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;"><input type="text" id="acContextTestInput" class="ac-model-input" placeholder="输入一句话试算世界书触发（留空用「（预览）」）" style="flex:1;"><button type="button" class="ac-btn ac-btn-sm" id="acContextTestBtn">试算</button></div><div id="acContextInfo" style="font-size:12px;color:var(--text-muted);margin-bottom:10px;"></div><details id="acContextWorldWrap" style="margin-bottom:12px;" hidden><summary style="cursor:pointer;font-size:13px;color:var(--text-muted);">世界书命中诊断</summary><div id="acContextWorld" style="margin-top:8px;"></div></details><div id="acContextMessages"></div></div></div></div>
 
-<div class="ac-modal-overlay" id="acHelpModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>AI 聊天使用指南</h2><button class="ac-modal-close" data-ac-close="acHelpModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:68vh;"><input type="text" class="ac-model-input" id="acHelpSearch" placeholder="搜索问题或关键词…"><div class="ac-help-cats" id="acHelpCats"></div><div class="ac-help-count" id="acHelpCount"></div><div class="ac-help-list" id="acHelpList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">首次进入自动弹出，之后可从左下角「指南」随时打开</span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acHelpOk">我知道了</button></div></div></div>
+<div class="ac-modal-overlay" id="acHelpModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>AI 聊天使用指南与故障排查</h2><button class="ac-modal-close" data-ac-close="acHelpModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:70vh;"><div class="ac-help-toolbar"><input type="text" class="ac-model-input" id="acHelpSearch" placeholder="搜索问题、报错代码（如 400 / 429 / 省流 / 附件）…"><button type="button" class="ac-btn ac-btn-sm" id="acHelpSearchClear" hidden>清空</button><button type="button" class="ac-btn ac-btn-sm" id="acHelpExpandAll">展开全部</button></div><div class="ac-help-cats" id="acHelpCats"></div><div class="ac-help-count" id="acHelpCount"></div><div class="ac-help-list" id="acHelpList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">首次进入自动弹出 · 支持关键词高亮与多词搜索 · 可从左下角「指南」随时打开</span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acHelpOk">我知道了</button></div></div></div>
 
 <div class="ac-modal-overlay" id="acMemoryBackfillModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>记忆补录</h2><button class="ac-modal-close" data-ac-close="acMemoryBackfillModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div id="acBackfillStatus" style="font-size:13px;line-height:1.8;color:var(--text-muted);">加载中…</div><div id="acBackfillEmbWarn" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(255,180,0,.14);color:#e0a800;font-size:12px;line-height:1.6;"></div><div id="acBackfillProgress" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div id="acBackfillPhase" style="font-size:13px;font-weight:600;margin-bottom:6px;"></div><div style="height:8px;background:var(--border-color);border-radius:4px;overflow:hidden;"><div id="acBackfillBar" style="height:100%;width:0;background:var(--primary);transition:width .3s;"></div></div><div id="acBackfillMeta" style="font-size:12px;color:var(--text-muted);margin-top:6px;"></div></div><p class="ac-modal-hint" style="margin-top:12px;">后台补录会等待当前回复结束后再继续。增强（向量）补录需先在后台配置向量模型。</p></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acBackfillCancel" style="display:none;">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" id="acBackfillSummaries">逐轮总结</button><button class="ac-btn ac-btn-sm" id="acBackfillVectors">向量坐标</button><button class="ac-btn ac-btn-sm" id="acBackfillGroups">二次压缩</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acBackfillAll">全部补录</button></div></div></div>
 
@@ -532,6 +588,7 @@
 <script src="<%= acBust('/js/ai-appearance.js') %>"></script>
 <script src="<%= acBust('/js/ai-chat-artifacts.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-enhance.js') %>" defer></script>
+<script src="<%= acBust('/js/ai-chat-help.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat.js') %>" defer></script>
 </body>
 </html>
