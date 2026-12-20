@@ -306,15 +306,28 @@ function matchWorldBook(entries, userMsg, recentMsgs, positions) {
  * 全局 token 预算裁剪（SillyTavern ChatCompletion 语义）：
  * 超出预算时从最早的历史消息开始删除，始终保留首条 system、世界书块与最新的用户消息。
  */
+// 单条消息 token 估算（兼容 OpenAI Vision 多模态 content 数组）
+function estimateMessageTokens(content) {
+  if (Array.isArray(content)) {
+    return content.reduce((sum, part) => {
+      if (!part) return sum;
+      if (part.type === 'text') return sum + estimateTokens(part.text || '');
+      if (part.type === 'image_url') return sum + 256;
+      return sum;
+    }, 0);
+  }
+  return estimateTokens(content);
+}
+
 function trimMessagesToBudget(messages, budgetTokens) {
   if (!budgetTokens || budgetTokens <= 0) return messages;
-  let total = messages.reduce((s, m) => s + estimateTokens(m.content), 0);
+  let total = messages.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
   if (total <= budgetTokens) return messages;
   const out = messages.slice();
   // 从索引 1 开始删（保留 out[0] 主 system），保护最后一条消息
   let i = 1;
   while (total > budgetTokens && i < out.length - 1) {
-    total -= estimateTokens(out[i].content);
+    total -= estimateMessageTokens(out[i].content);
     out.splice(i, 1);
   }
   return out;
@@ -325,10 +338,10 @@ function trimMessagesToBudget(messages, budgetTokens) {
  * @param {Object} db
  * @param {Object} conv
  * @param {string} userMsg - 当前用户消息
- * @param {Object} opts - { excludeMsgId, modelInfo, embCfg, queryEmbedding, speakerRoleId, noUserMsg }
+ * @param {Object} opts - { excludeMsgId, modelInfo, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles }
  */
 function buildContext(db, conv, userMsg, opts = {}) {
-  const { excludeMsgId, embCfg, queryEmbedding, speakerRoleId, noUserMsg } = opts;
+  const { excludeMsgId, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles } = opts;
   const settings = getSettings(db);
   const isGroup = !!conv.is_group;
   const members = isGroup ? getGroupMembers(db, conv) : [];
@@ -563,12 +576,30 @@ function buildContext(db, conv, userMsg, opts = {}) {
     if (!insertedDepths.has(d)) msgs.forEach(msg => messages.splice(1, 0, msg));
   });
 
-  // ---- 用户消息（user_top 世界书条目附加到消息尾部；noUserMsg 用于群聊手动顶帖） ----
+  // ---- 用户消息（引用上下文 + 文本附件 + user_top 世界书条目 + 多模态图片数组） ----
   if (!noUserMsg) {
     const userTopBlock = joinEntries('user_top');
     let finalUserMsg = String(userMsg || '');
+    if (quotedMessage && quotedMessage.content) {
+      const qRole = quotedMessage.role === 'assistant' ? 'AI' : '用户';
+      const qText = String(quotedMessage.content).slice(0, 1000);
+      finalUserMsg = `[引用${qRole}消息]\n${qText}\n---\n${finalUserMsg}`;
+    }
+    if (Array.isArray(textFiles) && textFiles.length) {
+      const fileBlocks = textFiles.map(f => `[附件文件: ${f.name}]\n\`\`\`\n${String(f.content || '')}\n\`\`\``);
+      finalUserMsg += '\n\n' + fileBlocks.join('\n\n');
+    }
     if (userTopBlock) finalUserMsg += '\n\n（附加设定）\n' + userTopBlock;
-    messages.push({ role: 'user', content: finalUserMsg });
+
+    if (Array.isArray(imageDataUris) && imageDataUris.length) {
+      const parts = [{ type: 'text', text: finalUserMsg }];
+      imageDataUris.forEach(img => {
+        if (img && img.dataUri) parts.push({ type: 'image_url', image_url: { url: img.dataUri } });
+      });
+      messages.push({ role: 'user', content: parts });
+    } else {
+      messages.push({ role: 'user', content: finalUserMsg });
+    }
     // 增强模式：按最新输入召回逐轮记忆，按原时间序附在最新用户消息后（仅本次请求）
     const vecMode = conv.memory_mode === 'vector' || conv.memory_mode === 'both';
     if (memoryOn && vecMode && embCfg && queryEmbedding) {
@@ -602,5 +633,5 @@ function getTemplateContent(db, conv) {
 module.exports = {
   buildContext, getRole, getGroupMembers, getWorldBook, matchWorldBook, scanWorldBook,
   prepareWorldBook, worldBookConfig, inspectWorldBook,
-  trimMessagesToBudget, WORLD_POSITIONS, HISTORY_TOKEN_WINDOW
+  trimMessagesToBudget, estimateMessageTokens, WORLD_POSITIONS, HISTORY_TOKEN_WINDOW
 };

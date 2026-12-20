@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>AI 聊天 - <%= settings.site_name || '我的网站' %></title>
+  <title>AI 对话工作台 - <%= settings.site_name || '我的网站' %></title>
   <meta name="csrf-token" content="<%= csrfToken %>">
-  <meta name="theme-color" content="#ec4899">
+  <meta name="theme-color" content="#5a6ff0">
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261120a';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220b';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -17,117 +17,255 @@
   <link rel="stylesheet" href="<%= acBust('/css/security-challenge.css') %>">
   <script src="<%= acBust('/js/captcha-widget.js') %>" defer></script>
   <script src="<%= acBust('/js/security-challenge.js') %>" defer></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 </head>
-<body>
+<body class="ac-page-chat">
 <div class="ac-app" id="acApp">
+  <!-- 移动端侧边栏遮罩 -->
+  <div class="ac-sidebar-backdrop" id="acSidebarBackdrop" hidden></div>
+
+  <!-- 左侧可折叠会话栏 -->
   <aside class="ac-sidebar" id="acSidebar">
-    <div class="ac-brand">
-      <img class="ac-user-avatar" src="<%= user.avatar %>" alt="">
-      <h1 class="ac-user-name"><%= user.nickname || user.username %></h1>
+    <div class="ac-sidebar-head">
+      <div class="ac-brand-mark">
+        <span class="ac-brand-logo" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1z"/></svg>
+        </span>
+        <span class="ac-brand-text"><%= settings.site_name || 'AI 对话' %></span>
+      </div>
+      <button type="button" class="ac-icon-btn" id="acSidebarCollapse" title="折叠侧边栏 (Ctrl+B)" aria-label="折叠侧边栏">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+      </button>
     </div>
-    <button class="ac-btn ac-btn-primary ac-new-chat" id="acNewChat">＋ 新对话</button>
-    <button class="ac-btn ac-new-chat ac-new-group" id="acNewGroup">👥 新群聊</button>
-    <div class="ac-conv-search"><input type="search" id="acConvSearch" placeholder="搜索会话…" autocomplete="off" spellcheck="false"></div>
+
+    <div class="ac-sidebar-actions">
+      <button type="button" class="ac-btn ac-btn-primary ac-new-chat" id="acNewChat">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>新对话</span>
+      </button>
+      <button type="button" class="ac-btn ac-new-group-btn" id="acNewGroup" title="新建群聊" aria-label="新建群聊">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      </button>
+    </div>
+
+    <div class="ac-conv-search">
+      <svg class="ac-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="search" id="acConvSearch" placeholder="搜索会话…" autocomplete="off" spellcheck="false">
+      <button type="button" class="ac-kbd-hint" id="acCmdOpenBtn" title="打开命令面板 (Ctrl+K)">⌘K</button>
+    </div>
+
     <div class="ac-conv-list" id="acConvList"></div>
+
     <div class="ac-sidebar-foot">
-      <span class="ac-quota-badge" id="acQuotaBadge"></span>
-      <p>会话数据仅自己可见</p>
+      <div class="ac-sidebar-user">
+        <img class="ac-user-avatar" src="<%= user.avatar %>" alt="">
+        <div class="ac-user-meta">
+          <div class="ac-user-name"><%= user.nickname || user.username %></div>
+          <span class="ac-quota-badge" id="acQuotaBadge"></span>
+        </div>
+      </div>
+      <div class="ac-sidebar-foot-tools">
+        <button type="button" class="ac-foot-btn" id="acModelsToggle" title="我的 API 模型配置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <span>模型</span>
+        </button>
+        <button type="button" class="ac-foot-btn" id="acAppearanceBtn" title="外观自定义">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+          <span>外观</span>
+        </button>
+        <button type="button" class="ac-foot-btn" id="acHelpBtn" title="使用指南">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>指南</span>
+        </button>
+        <a class="ac-foot-btn" href="<%= (typeof mainSiteUrl !== 'undefined' && mainSiteUrl) ? mainSiteUrl : '/' %>" title="返回主站">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>主站</span>
+        </a>
+      </div>
     </div>
   </aside>
 
+  <!-- 中间主对话工作区 -->
   <main class="ac-main">
     <header class="ac-topbar">
-      <button class="ac-menu-btn" id="acMenuBtn" aria-label="菜单">☰</button>
-      <div class="ac-conv-title" id="acConvTitle">新对话</div>
-      <span class="ac-conv-tokens" id="acConvTokens"></span>
+      <button type="button" class="ac-icon-btn ac-menu-btn" id="acMenuBtn" aria-label="展开侧边栏">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <button type="button" class="ac-icon-btn ac-sidebar-expand" id="acSidebarExpand" title="展开侧边栏 (Ctrl+B)" aria-label="展开侧边栏">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+      </button>
+
+      <!-- 大厂式左上模型与角色胶囊 -->
+      <button type="button" class="ac-pill-btn ac-model-pill" id="acModelBtn" title="切换模型">
+        <span class="ac-model-dot"></span>
+        <span id="acModelLabel">自动</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <button type="button" class="ac-pill-btn ac-role-pill" id="acRoleBtn" title="选择角色">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+        <span id="acRoleLabel">默认助手</span>
+      </button>
+
+      <div class="ac-topbar-center">
+        <div class="ac-conv-title" id="acConvTitle" title="双击或点击修改">新对话</div>
+        <span class="ac-conv-tokens" id="acConvTokens"></span>
+      </div>
+
       <div class="ac-toolbar">
-        <a class="ac-tool ac-home-link" href="<%= (typeof mainSiteUrl !== 'undefined' && mainSiteUrl) ? mainSiteUrl : '/' %>" title="返回主站">🏠 <span>主站</span></a>
-        <button class="ac-tool" id="acHelpBtn" title="使用指南">❓ <span>指南</span></button>
-        <button class="ac-tool" id="acThemeBtn" title="切换深色/浅色">🌙 <span>夜间</span></button>
-        <button class="ac-tool" id="acFullscreenBtn" title="全屏聊天">⛶ <span>全屏</span></button>
-        <button class="ac-tool" id="acShareBtn" title="分享" style="display:none;">🔗 <span>分享</span></button>
-        <button class="ac-tool" id="acModelBtn" title="切换模型">⚙️ <span id="acModelLabel">自动</span></button>
-        <button class="ac-tool" id="acRoleBtn" title="角色预设">🎭 <span id="acRoleLabel">角色</span></button>
-        <button class="ac-tool" id="acPlazaBtn" title="角色卡广场：浏览 / 导入 / 分享角色卡" onclick="location.href='/characters'">🏛️ <span>广场</span></button>
-        <button class="ac-tool" id="acPanelToggle" title="设置面板">🎛️ <span>设置</span></button>
+        <button type="button" class="ac-tool" id="acPlazaBtn" title="角色卡广场" onclick="location.href='/characters'">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg>
+          <span>广场</span>
+        </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acInChatSearchBtn" title="会话内搜索 (Ctrl+F)" aria-label="搜索消息">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acPinnedBtn" title="收藏消息" aria-label="收藏消息">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acShareBtn" title="分享对话" style="display:none;" aria-label="分享">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+        </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acThemeBtn" title="切换深色/浅色" aria-label="切换主题">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acFullscreenBtn" title="全屏模式" aria-label="全屏">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acPanelToggle" title="高级设置面板" aria-label="高级设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
       </div>
     </header>
 
+    <!-- 会话内搜索浮动条 -->
+    <div class="ac-inchat-search" id="acInChatSearch" hidden>
+      <input type="search" id="acInChatSearchInput" placeholder="在当前对话中查找…" autocomplete="off">
+      <span class="ac-inchat-search-count" id="acInChatSearchCount">0 / 0</span>
+      <button type="button" class="ac-icon-btn" id="acInChatSearchPrev" title="上一条">↑</button>
+      <button type="button" class="ac-icon-btn" id="acInChatSearchNext" title="下一条">↓</button>
+      <button type="button" class="ac-icon-btn" id="acInChatSearchClose" title="关闭">×</button>
+    </div>
+
+    <!-- 群聊成员栏 -->
     <div class="ac-group-bar" id="acGroupBar" hidden>
       <div class="ac-group-members" id="acGroupMembers"></div>
-      <button type="button" class="ac-btn ac-btn-sm" id="acGroupEdit">👥 成员</button>
+      <button type="button" class="ac-btn ac-btn-sm" id="acGroupEdit">成员管理</button>
     </div>
 
-    <div class="ac-models-card" id="acModelsCard">
-      <div class="ac-models-head">
-        <span class="ac-models-title">🔑 我的 API 模型</span>
-        <span class="ac-models-hint">自填优先 · Key 加密存储</span>
-        <button type="button" class="ac-models-toggle" id="acModelsToggle">展开 ▾</button>
+    <!-- 消息滚动区 -->
+    <div class="ac-messages-wrap">
+      <div class="ac-messages" id="acMessages">
+        <div class="ac-empty" id="acEmpty">
+          <div class="ac-empty-badge">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8h6.1l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1z"/></svg>
+          </div>
+          <h2 id="acEmptyGreeting">有什么可以帮你？</h2>
+          <p>支持多模态图片/代码附件、HTML/SVG/Mermaid 实时预览、深度思考与角色卡扮演</p>
+          <div class="ac-starter-grid" id="acStarterGrid">
+            <button type="button" class="ac-starter-card" data-prompt="帮我用 HTML + CSS + JS 写一个精致的番茄钟倒计时单页应用，带暂停与重置功能。">
+              <strong>构建交互网页</strong>
+              <span>生成单页应用并右侧实时沙盒预览</span>
+            </button>
+            <button type="button" class="ac-starter-card" data-prompt="请用 Mermaid 时序图画出 OAuth 2.0 授权码登录的完整交互流程，并解释每一步的安全要点。">
+              <strong>绘制架构流程图</strong>
+              <span>Mermaid 图表与技术要点解析</span>
+            </button>
+            <button type="button" class="ac-starter-card" data-prompt="帮我推导并讲解一下 Transformer 中的 Scaled Dot-Product Attention 数学公式，给出直观解释。">
+              <strong>推导与公式讲解</strong>
+              <span>支持 KaTeX 数学排版与深度思考</span>
+            </button>
+            <button type="button" class="ac-starter-card" data-prompt="请扮演一名资深全栈工程师，先问我 3 个澄清问题，帮我梳理新项目的架构设计方案。">
+              <strong>深度讨论与规划</strong>
+              <span>多轮推理、引用追问与分支探索</span>
+            </button>
+          </div>
+          <div class="ac-empty-hint" id="acEmptyHint"></div>
+        </div>
       </div>
-      <div class="ac-models-body collapsed" id="acModelsBody">
-        <div id="acMyModels"></div>
-        <div class="ac-model-add-row" id="acModelAddRow" hidden>
-          <span class="ac-model-add-name">提供商</span>
-          <select class="ac-model-input" id="acmProvider"><option value="">自定义</option></select>
-          <input type="text" class="ac-model-input" id="acmKey" placeholder="模型标识" maxlength="100" autocomplete="off">
-          <button type="button" class="ac-btn ac-btn-sm" id="acmFetch">⟳ 获取模型</button>
-          <input type="text" class="ac-model-input ac-model-input-wide" id="acmEndpoint" placeholder="API 端点" maxlength="300" autocomplete="off">
-          <input type="password" class="ac-model-input ac-model-input-wide" id="acmApiKey" placeholder="API Key" maxlength="300" autocomplete="new-password">
-          <label class="ac-model-default"><input type="checkbox" id="acmDefault"> 默认</label>
-          <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acmSave">保存</button>
-          <button type="button" class="ac-btn ac-btn-sm" id="acmCancel">取消</button>
-          <div class="ac-model-add-get" id="acmGetWrap" hidden>🔗 <a id="acmGetLink" href="#" target="_blank" rel="noopener">获取 Key</a></div>
-          <div class="ac-model-fetch-wrap" id="acmFetchWrap" hidden>
-            <select class="ac-model-input" id="acmFetchList"></select>
-            <button type="button" class="ac-btn ac-btn-sm" id="acmFetchUse">选用</button>
-            <span class="ac-model-fetch-tip" id="acmFetchTip"></span>
+
+      <!-- 回到底部悬浮按钮 -->
+      <button type="button" class="ac-scroll-bottom" id="acScrollBottom" hidden title="回到底部" aria-label="回到底部">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+
+    <!-- 底部居中悬浮胶囊输入栏 -->
+    <div class="ac-composer-wrap">
+      <footer class="ac-input-bar">
+        <div class="ac-slash-menu" id="acSlashMenu" hidden></div>
+        <div class="ac-quote-bar" id="acQuoteBar" hidden>
+          <span class="ac-quote-text" id="acQuoteText"></span>
+          <button type="button" class="ac-quote-close" id="acQuoteClose" title="取消引用">×</button>
+        </div>
+        <div class="ac-attach-bar" id="acAttachBar" hidden></div>
+        <div class="ac-suggestions" id="acSuggestions" hidden></div>
+
+        <textarea id="acInput" rows="2" placeholder="发消息、粘贴截图或输入 / 快捷指令…" maxlength="8000"></textarea>
+
+        <div class="ac-input-foot">
+          <div class="ac-input-tools-left">
+            <input type="file" id="acAttachInput" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.markdown,.json,.csv,.js,.ts,.py,.html,.css,.sql,.xml,.yaml,.yml,.log" multiple hidden>
+            <button type="button" class="ac-comp-btn" id="acAttachBtn" title="上传图片或代码/文本文件（支持粘贴/拖拽）">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <span>附件</span>
+            </button>
+            <button type="button" class="ac-comp-btn" id="acPredictBtn" title="智能预测：推荐你可能想发的下一条消息">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+              <span>预测</span>
+            </button>
+            <% if (canGenerateImage) { %>
+            <button type="button" class="ac-comp-btn" id="acImageGenBtn" title="生成场景图片">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>生图</span>
+            </button>
+            <% } %>
+            <button type="button" class="ac-comp-btn" id="acPickPrompt" style="display:none;" title="从提示词库选择">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <span>提示词</span>
+            </button>
+            <button type="button" class="ac-comp-btn ac-voice-btn" id="acVoiceBtn" hidden title="语音输入">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+
+            <div class="ac-more-wrap">
+              <button type="button" class="ac-comp-btn" id="acMoreToolsBtn" title="更多操作">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+              </button>
+              <div class="ac-more-popover" id="acMorePopover" hidden>
+                <button type="button" class="ac-more-item" id="acContinueBtn">▶ 继续生成</button>
+                <button type="button" class="ac-more-item" id="acImpersonateBtn">👤 模仿用户</button>
+                <button type="button" class="ac-more-item" id="acCompressBtn">📦 压缩对话历史</button>
+                <button type="button" class="ac-more-item" id="acTtsToggle">🔊 启用朗读按钮</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ac-input-tools-right">
+            <span class="ac-input-tokens" id="acInputTokens"></span>
+            <button type="button" class="ac-send-circle" id="acSend" title="发送 (Enter)" aria-label="发送">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </button>
+            <button type="button" class="ac-stop-circle" id="acStop" style="display:none;" title="停止生成 (Esc)" aria-label="停止生成">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
           </div>
         </div>
-        <button type="button" class="ac-btn ac-btn-sm" id="acModelAddBtn">＋ 添加模型</button>
-        <div class="ac-global-models" id="acGlobalModels"></div>
-      </div>
+      </footer>
+      <div class="ac-composer-disclaimer">内容由 AI 生成，请核实关键信息 · Enter 发送 · Shift+Enter 换行 · / 快捷指令</div>
     </div>
-
-    <div class="ac-messages" id="acMessages">
-      <div class="ac-empty" id="acEmpty">
-        <div class="ac-empty-icon">🤖</div>
-        <h2>开始一段新对话</h2>
-        <p>选择角色预设，或直接输入消息。</p>
-        <div class="ac-empty-hint" id="acEmptyHint"></div>
-      </div>
-    </div>
-
-    <footer class="ac-input-bar">
-      <div class="ac-suggestions" id="acSuggestions" hidden></div>
-      <textarea id="acInput" rows="3" placeholder="输入消息，Enter 发送，Shift+Enter 换行" maxlength="8000"></textarea>
-      <div class="ac-input-foot">
-        <span class="ac-input-tip">Enter 发送 · Shift+Enter 换行</span>
-        <span class="ac-input-tokens" id="acInputTokens"></span>
-        <button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acContinueBtn" title="继续生成">▶ 继续</button>
-        <button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acImpersonateBtn" title="模仿用户">👤 模仿</button>
-        <button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acCompressBtn" title="压缩对话历史">📦</button>
-        <button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acTtsToggle" title="朗读">🔊</button>
-        <button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acPredictBtn" title="智能预测：推荐你可能想发的下一条消息">💡 <span>预测</span></button>
-        <% if (canGenerateImage) { %><button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acImageGenBtn" title="生成场景图片">🎨</button><% } %>
-        <button type="button" class="ac-btn ac-btn-ghost ac-btn-sm" id="acPickPrompt" style="display:none;">📚</button>
-        <button type="button" class="ac-btn ac-btn-primary" id="acSend">发送</button>
-        <button type="button" class="ac-btn ac-btn-danger" id="acStop" style="display:none;">停止</button>
-      </div>
-    </footer>
   </main>
 
-  <!-- 右侧设置面板 -->
-  <aside class="ac-panel" id="acPanel">
+  <!-- 右侧高级设置面板（默认收起，保持极简画布） -->
+  <aside class="ac-panel collapsed" id="acPanel">
     <div class="ac-panel-tabs">
-      <button class="ac-panel-tab active" data-panel="character">🎭 角色</button>
-      <button class="ac-panel-tab" data-panel="generation">⚡ 生成</button>
-      <button class="ac-panel-tab" data-panel="worldbook">📖 世界书</button>
-      <button class="ac-panel-tab" data-panel="memory">🧠 记忆</button>
-      <button class="ac-panel-tab" data-panel="advanced">🔧 高级</button>
+      <button class="ac-panel-tab active" data-panel="character">角色</button>
+      <button class="ac-panel-tab" data-panel="generation">生成</button>
+      <button class="ac-panel-tab" data-panel="worldbook">世界书</button>
+      <button class="ac-panel-tab" data-panel="memory">记忆</button>
+      <button class="ac-panel-tab" data-panel="advanced">高级</button>
     </div>
     <div class="ac-panel-content">
       <div class="ac-panel-page active" id="panel-character">
@@ -172,7 +310,7 @@
             <input type="text" id="acWorldSearch" class="ac-model-input" placeholder="搜索条目…" style="flex:1;">
             <span id="acWorldCount" class="ac-world-count">0 条</span>
           </div>
-          <div class="ac-world-hint">触发词命中即注入。带「自动常驻 / 自动二级键」徽标的条目由系统自动识别补全（不会改写你填写的内容）；在「🔍 预览上下文」里可输入一句话试算触发。</div>
+          <div class="ac-world-hint">触发词命中即注入。带「自动常驻 / 自动二级键」徽标的条目由系统自动识别补全；在「预览上下文」里可输入一句话试算触发。</div>
           <div id="acWorldList" class="ac-world-list ac-panel-world-list"></div>
           <div class="ac-world-batch">
             <button type="button" class="ac-btn ac-btn-sm" id="acWorldEnableAll">全启用</button>
@@ -180,8 +318,8 @@
             <button type="button" class="ac-btn ac-btn-danger ac-btn-sm" id="acWorldDeleteAll">清空</button>
           </div>
           <div style="display:flex;gap:6px;margin-top:8px;">
-            <button type="button" class="ac-btn ac-btn-sm" id="acWorldImport">⤵ 模板</button>
-            <button type="button" class="ac-btn ac-btn-sm" id="acWorldFileImport">📥 导入</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acWorldImport">模板</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acWorldFileImport">导入</button>
             <input type="file" id="acWorldFileInput" accept=".json,.md,.markdown" hidden>
             <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acWorldAdd" style="flex:1;">＋ 添加</button>
           </div>
@@ -224,56 +362,147 @@
         </div>
         <div class="ac-panel-section">
           <h4>正则后处理</h4>
-          <button class="ac-btn ac-btn-sm" id="acRegexBtn" style="width:100%;">🧩 管理正则脚本</button>
+          <button class="ac-btn ac-btn-sm" id="acRegexBtn" style="width:100%;">管理正则脚本</button>
         </div>
         <div class="ac-panel-section">
-          <h4>上下文</h4>
-          <button class="ac-btn ac-btn-sm" id="acContextPreview" style="width:100%;">🔍 预览上下文</button>
+          <h4>上下文诊断</h4>
+          <button class="ac-btn ac-btn-sm" id="acContextPreview" style="width:100%;">预览上下文</button>
         </div>
         <div class="ac-panel-section">
-          <h4>操作</h4>
+          <h4>导入与导出</h4>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            <button class="ac-btn ac-btn-sm" id="acChatExport" <%= canExport ? '' : 'style="display:none"' %>>📥 导出</button>
-            <button class="ac-btn ac-btn-sm" id="acChatImport">📤 导入</button>
+            <button class="ac-btn ac-btn-sm" id="acChatExport" <%= canExport ? '' : 'style="display:none"' %>>导出对话</button>
+            <button class="ac-btn ac-btn-sm" id="acChatImport">导入对话</button>
             <input type="file" id="acChatFileInput" accept=".json,.jsonl" hidden>
-            <button class="ac-btn ac-btn-sm" id="acRoleImport">⤵ 导入角色</button>
-            <button class="ac-btn ac-btn-sm" id="acRoleExport" <%= canExport ? '' : 'style="display:none"' %>>⤴ 导出角色</button>
-            <button class="ac-btn ac-btn-sm" id="acRoleImportUrl">🌐 抓取</button>
+            <button class="ac-btn ac-btn-sm" id="acRoleImport">导入角色</button>
+            <button class="ac-btn ac-btn-sm" id="acRoleExport" <%= canExport ? '' : 'style="display:none"' %>>导出角色</button>
+            <button class="ac-btn ac-btn-sm" id="acRoleImportUrl">URL 抓取</button>
           </div>
         </div>
       </div>
     </div>
   </aside>
+
+  <!-- 右侧 Artifact 实时预览抽屉（HTML / SVG 隔离沙盒 / Mermaid 图表） -->
+  <aside class="ac-artifact-drawer" id="acArtifactDrawer" hidden>
+    <div class="ac-art-head">
+      <div class="ac-art-title-wrap">
+        <span class="ac-art-title" id="acArtTitle">预览</span>
+        <span class="ac-art-badge" id="acArtBadge">HTML</span>
+      </div>
+      <div class="ac-art-tabs">
+        <button type="button" class="ac-art-tab active" id="acArtTabPreview">预览</button>
+        <button type="button" class="ac-art-tab" id="acArtTabCode">源码</button>
+      </div>
+      <div class="ac-art-actions">
+        <button type="button" class="ac-code-btn" id="acArtCopy" title="复制源码">复制</button>
+        <button type="button" class="ac-code-btn" id="acArtDownload" title="下载文件">下载</button>
+        <button type="button" class="ac-icon-btn" id="acArtFullscreen" title="切换宽屏">⤢</button>
+        <button type="button" class="ac-icon-btn" id="acArtClose" title="关闭">×</button>
+      </div>
+    </div>
+    <div class="ac-art-body">
+      <div class="ac-art-preview-pane" id="acArtPreviewPane"></div>
+      <div class="ac-art-code-pane" id="acArtCodePane" hidden><pre id="acArtCodePre"></pre></div>
+    </div>
+  </aside>
+
+  <!-- 拖拽上传提示遮罩 -->
+  <div class="ac-drop-overlay" id="acDropOverlay" hidden>
+    <div class="ac-drop-card">
+      <strong>释放以上传附件</strong>
+      <span>支持 PNG / JPG / WebP / GIF 图片（≤5MB）及文本/代码文件</span>
+    </div>
+  </div>
 </div>
 
-<!-- 弹窗 -->
-<div class="ac-modal-overlay" id="acModelModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>选择模型</h2><button class="ac-modal-close" data-ac-close="acModelModal">×</button></div><div class="ac-modal-body" id="acModelList"></div><div class="ac-modal-foot"><span class="ac-modal-hint">每个会话独立记录所选模型</span></div></div></div>
+<!-- 弹窗：我的 API 模型管理（从原常驻横幅升级为独立弹窗） -->
+<div class="ac-modal-overlay" id="acMyModelsModal" hidden>
+  <div class="ac-modal ac-modal-lg">
+    <div class="ac-modal-head">
+      <h2>我的 API 模型配置</h2>
+      <button class="ac-modal-close" data-ac-close="acMyModelsModal">×</button>
+    </div>
+    <div class="ac-modal-body" id="acModelsBody">
+      <p class="ac-modal-hint" style="margin-bottom:10px;">填写自有 API Key 后优先使用且不受站内配额限制，密钥全程 AES-256-GCM 加密存储。</p>
+      <div id="acMyModels"></div>
+      <div class="ac-model-add-row" id="acModelAddRow" hidden>
+        <span class="ac-model-add-name">提供商</span>
+        <select class="ac-model-input" id="acmProvider"><option value="">自定义</option></select>
+        <input type="text" class="ac-model-input" id="acmKey" placeholder="模型标识" maxlength="100" autocomplete="off">
+        <button type="button" class="ac-btn ac-btn-sm" id="acmFetch">⟳ 获取模型</button>
+        <input type="text" class="ac-model-input ac-model-input-wide" id="acmEndpoint" placeholder="API 端点" maxlength="300" autocomplete="off">
+        <input type="password" class="ac-model-input ac-model-input-wide" id="acmApiKey" placeholder="API Key" maxlength="300" autocomplete="new-password">
+        <label class="ac-model-default"><input type="checkbox" id="acmDefault"> 默认</label>
+        <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acmSave">保存</button>
+        <button type="button" class="ac-btn ac-btn-sm" id="acmCancel">取消</button>
+        <div class="ac-model-add-get" id="acmGetWrap" hidden>🔗 <a id="acmGetLink" href="#" target="_blank" rel="noopener">获取 Key</a></div>
+        <div class="ac-model-fetch-wrap" id="acmFetchWrap" hidden>
+          <select class="ac-model-input" id="acmFetchList"></select>
+          <button type="button" class="ac-btn ac-btn-sm" id="acmFetchUse">选用</button>
+          <span class="ac-model-fetch-tip" id="acmFetchTip"></span>
+        </div>
+      </div>
+      <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acModelAddBtn" style="margin-top:10px;">＋ 添加自有模型</button>
+      <div class="ac-global-models" id="acGlobalModels"></div>
+    </div>
+  </div>
+</div>
 
-<div class="ac-modal-overlay" id="acRoleModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>选择角色</h2><button class="ac-modal-close" data-ac-close="acRoleModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:65vh;"><div class="ac-role-filter" id="acRoleFilter"><input type="text" class="ac-role-filter-search" id="acRoleSearch" placeholder="搜索角色…"><button class="ac-role-filter-tag active" data-cat="">全部</button><button class="ac-role-filter-tag" data-cat="default">通用</button><button class="ac-role-filter-tag" data-cat="rp">RP</button><button class="ac-role-filter-tag" data-cat="honkai_sr">星铁</button><button class="ac-role-filter-tag" data-cat="writing">写作</button><button class="ac-role-filter-tag" data-cat="my">我的</button><button class="ac-role-filter-tag" data-cat="fav">⭐ 收藏</button><button class="ac-role-filter-tag" data-cat="hub">广场导入</button><button class="ac-role-filter-tag" data-cat="shared">已分享</button><a class="ac-role-filter-tag" href="/characters" target="_blank" rel="noopener" style="text-decoration:none;">🌐 角色卡广场</a></div><div class="ac-role-grid" id="acRoleList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">官方角色由管理员维护；广场导入的卡仅站内可用</span><button class="ac-btn ac-btn-sm" id="acRoleCreate">＋ 创建角色</button></div></div></div>
+<!-- 弹窗：Ctrl+K 全局命令面板 -->
+<div class="ac-modal-overlay ac-cmd-overlay" id="acCmdPalette" hidden>
+  <div class="ac-cmd-modal">
+    <div class="ac-cmd-search-wrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="text" id="acCmdInput" placeholder="搜索会话、角色或快捷操作…" autocomplete="off">
+      <span class="ac-cmd-esc">ESC</span>
+    </div>
+    <div class="ac-cmd-list" id="acCmdList"></div>
+  </div>
+</div>
+
+<!-- 弹窗：收藏消息定位 -->
+<div class="ac-modal-overlay" id="acPinnedModal" hidden>
+  <div class="ac-modal">
+    <div class="ac-modal-head">
+      <h2>收藏消息</h2>
+      <button class="ac-modal-close" data-ac-close="acPinnedModal">×</button>
+    </div>
+    <div class="ac-modal-body" id="acPinnedList"></div>
+  </div>
+</div>
+
+<!-- 图片灯箱预览 -->
+<div class="ac-lightbox" id="acImgLightbox" hidden>
+  <img id="acLightboxImg" src="" alt="">
+  <div class="ac-lightbox-cap" id="acLightboxCap"></div>
+</div>
+
+<!-- 既有业务弹窗（完整保留全部 ID 与能力） -->
+<div class="ac-modal-overlay" id="acModelModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>选择模型</h2><button class="ac-modal-close" data-ac-close="acModelModal">×</button></div><div class="ac-modal-body" id="acModelList"></div><div class="ac-modal-foot"><span class="ac-modal-hint">每个会话独立记录所选模型</span><span style="flex:1"></span><button type="button" class="ac-btn ac-btn-sm" id="acOpenMyModelsFromPicker">配置自有 API</button></div></div></div>
+
+<div class="ac-modal-overlay" id="acRoleModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>选择角色</h2><button class="ac-modal-close" data-ac-close="acRoleModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:65vh;"><div class="ac-role-filter" id="acRoleFilter"><input type="text" class="ac-role-filter-search" id="acRoleSearch" placeholder="搜索角色…"><button class="ac-role-filter-tag active" data-cat="">全部</button><button class="ac-role-filter-tag" data-cat="default">通用</button><button class="ac-role-filter-tag" data-cat="rp">RP</button><button class="ac-role-filter-tag" data-cat="honkai_sr">星铁</button><button class="ac-role-filter-tag" data-cat="writing">写作</button><button class="ac-role-filter-tag" data-cat="my">我的</button><button class="ac-role-filter-tag" data-cat="fav">⭐ 收藏</button><button class="ac-role-filter-tag" data-cat="hub">广场导入</button><button class="ac-role-filter-tag" data-cat="shared">已分享</button><a class="ac-role-filter-tag" href="/characters" target="_blank" rel="noopener" style="text-decoration:none;">角色卡广场</a></div><div class="ac-role-grid" id="acRoleList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">官方角色由管理员维护；广场导入的卡仅站内可用</span><button class="ac-btn ac-btn-sm" id="acRoleCreate">＋ 创建角色</button></div></div></div>
 <input type="file" id="acRoleFileInput" accept=".json,.png" style="display:none;">
 
-<div class="ac-modal-overlay" id="acRoleUrlModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>🌐 抓取角色卡</h2><button class="ac-modal-close" data-ac-close="acRoleUrlModal">×</button></div><div class="ac-modal-body"><label class="ac-field">URL<input id="acRoleUrlInput" type="url" placeholder="https://example.com/characters/xxx" maxlength="500"></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleUrlModal">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleUrlFetch">抓取并导入</button></div></div></div>
+<div class="ac-modal-overlay" id="acRoleUrlModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>抓取角色卡</h2><button class="ac-modal-close" data-ac-close="acRoleUrlModal">×</button></div><div class="ac-modal-body"><label class="ac-field">URL<input id="acRoleUrlInput" type="url" placeholder="https://example.com/characters/xxx" maxlength="500"></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleUrlModal">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleUrlFetch">抓取并导入</button></div></div></div>
 
-<div class="ac-modal-overlay" id="acRoleCreateModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>创建角色</h2><button class="ac-modal-close" data-ac-close="acRoleCreateModal">×</button></div><div class="ac-modal-body"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;"><div class="ac-role-card-avatar" id="acNewRoleAvatarPreview" style="width:56px;height:56px;font-size:24px;cursor:pointer;">🎭</div><div style="flex:1;"><label class="ac-field" style="margin-bottom:4px;">头像<input type="text" id="acNewRoleAvatar" placeholder="URL（可选）" maxlength="500" class="ac-model-input" style="margin-top:4px;"></label><input type="file" id="acNewRoleAvatarFile" accept="image/*" style="display:none;"><button type="button" class="ac-btn ac-btn-sm" id="acNewRoleAvatarBtn" style="font-size:11px;">📁 上传</button></div></div><label class="ac-field">名称<input id="acNewRoleName" maxlength="50"></label><label class="ac-field">设定<textarea id="acNewRolePrompt" rows="5" maxlength="32000"></textarea></label><label class="ac-field">开场白<textarea id="acNewRoleGreeting" rows="2" maxlength="2000"></textarea></label><label class="ac-field">简介<textarea id="acNewRoleDesc" rows="2" maxlength="500"></textarea></label><label class="ac-field">标签<small>逗号分隔，最多 10 个</small><input id="acNewRoleTags" maxlength="300" placeholder="如：助手,写作,中文"></label><details class="ac-field ac-role-advanced"><summary>高级（兼容 SillyTavern / RP-Hub 角色卡字段）</summary><label class="ac-field">性格<textarea id="acNewRolePersonality" rows="2" maxlength="4000"></textarea></label><label class="ac-field">场景<textarea id="acNewRoleScenario" rows="2" maxlength="4000"></textarea></label><label class="ac-field">示例对话<textarea id="acNewRoleExamples" rows="3" maxlength="8000"></textarea></label><label class="ac-field">结尾指令（post_history_instructions）<textarea id="acNewRolePostHistory" rows="2" maxlength="8000" placeholder="拼接在历史记录之后的指令"></textarea></label><label class="ac-field">备选开场白<small>每行一条，最多 5 条；建会话时可挑选</small><textarea id="acNewRoleAltGreetings" rows="3" maxlength="10000"></textarea></label><label class="ac-field">作者署名<input id="acNewRoleCreator" maxlength="100"></label><label class="ac-field">创作者备注<textarea id="acNewRoleCreatorNotes" rows="2" maxlength="1000"></textarea></label><label class="ac-field">世界书（character_book JSON，可留空）<textarea id="acNewRoleWorldBook" rows="4" maxlength="200000" placeholder='{"name":"…","entries":[{"key":["关键词"],"content":"内容","position":"before_char"}]}'></textarea></label></details></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleCreateModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleSave">保存</button></div></div></div>
+<div class="ac-modal-overlay" id="acRoleCreateModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>创建角色</h2><button class="ac-modal-close" data-ac-close="acRoleCreateModal">×</button></div><div class="ac-modal-body"><div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;"><div class="ac-role-card-avatar" id="acNewRoleAvatarPreview" style="width:56px;height:56px;font-size:24px;cursor:pointer;">🎭</div><div style="flex:1;"><label class="ac-field" style="margin-bottom:4px;">头像<input type="text" id="acNewRoleAvatar" placeholder="URL（可选）" maxlength="500" class="ac-model-input" style="margin-top:4px;"></label><input type="file" id="acNewRoleAvatarFile" accept="image/*" style="display:none;"><button type="button" class="ac-btn ac-btn-sm" id="acNewRoleAvatarBtn" style="font-size:11px;">上传</button></div></div><label class="ac-field">名称<input id="acNewRoleName" maxlength="50"></label><label class="ac-field">设定<textarea id="acNewRolePrompt" rows="5" maxlength="32000"></textarea></label><label class="ac-field">开场白<textarea id="acNewRoleGreeting" rows="2" maxlength="2000"></textarea></label><label class="ac-field">简介<textarea id="acNewRoleDesc" rows="2" maxlength="500"></textarea></label><label class="ac-field">标签<small>逗号分隔，最多 10 个</small><input id="acNewRoleTags" maxlength="300" placeholder="如：助手,写作,中文"></label><details class="ac-field ac-role-advanced"><summary>高级（兼容 SillyTavern / RP-Hub 角色卡字段）</summary><label class="ac-field">性格<textarea id="acNewRolePersonality" rows="2" maxlength="4000"></textarea></label><label class="ac-field">场景<textarea id="acNewRoleScenario" rows="2" maxlength="4000"></textarea></label><label class="ac-field">示例对话<textarea id="acNewRoleExamples" rows="3" maxlength="8000"></textarea></label><label class="ac-field">结尾指令（post_history_instructions）<textarea id="acNewRolePostHistory" rows="2" maxlength="8000" placeholder="拼接在历史记录之后的指令"></textarea></label><label class="ac-field">备选开场白<small>每行一条，最多 5 条；建会话时可挑选</small><textarea id="acNewRoleAltGreetings" rows="3" maxlength="10000"></textarea></label><label class="ac-field">作者署名<input id="acNewRoleCreator" maxlength="100"></label><label class="ac-field">创作者备注<textarea id="acNewRoleCreatorNotes" rows="2" maxlength="1000"></textarea></label><label class="ac-field">世界书（character_book JSON，可留空）<textarea id="acNewRoleWorldBook" rows="4" maxlength="200000" placeholder='{"name":"…","entries":[{"key":["关键词"],"content":"内容","position":"before_char"}]}'></textarea></label></details></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleCreateModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleSave">保存</button></div></div></div>
 
-<!-- 角色卡内嵌世界书：建会话/切角色时弹窗预览，默认全选，可取消勾选后注入 -->
-<div class="ac-modal-overlay" id="acBookModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2 id="acBookTitle">📖 角色世界书</h2><button class="ac-modal-close" data-ac-close="acBookModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow:auto;"><p class="ac-modal-hint" id="acBookDesc" style="margin:0 0 10px;"></p><div class="ac-field-row" style="margin-bottom:10px;"><button type="button" class="ac-btn ac-btn-sm" id="acBookAll">全选</button><button type="button" class="ac-btn ac-btn-sm" id="acBookNone">全不选</button><span class="ac-modal-hint" id="acBookCount"></span></div><div id="acBookList" class="ac-book-list"></div></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" id="acBookSkip">暂不注入</button><span style="flex:1"></span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acBookApply">注入所选条目</button></div></div></div>
+<div class="ac-modal-overlay" id="acBookModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2 id="acBookTitle">角色世界书</h2><button class="ac-modal-close" data-ac-close="acBookModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow:auto;"><p class="ac-modal-hint" id="acBookDesc" style="margin:0 0 10px;"></p><div class="ac-field-row" style="margin-bottom:10px;"><button type="button" class="ac-btn ac-btn-sm" id="acBookAll">全选</button><button type="button" class="ac-btn ac-btn-sm" id="acBookNone">全不选</button><span class="ac-modal-hint" id="acBookCount"></span></div><div id="acBookList" class="ac-book-list"></div></div><div class="ac-modal-foot"><button type="button" class="ac-btn ac-btn-sm" id="acBookSkip">暂不注入</button><span style="flex:1"></span><button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acBookApply">注入所选条目</button></div></div></div>
 
-<!-- 分享角色卡到广场 -->
-<div class="ac-modal-overlay" id="acRoleShareModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>📤 分享角色卡</h2><button class="ac-modal-close" data-ac-close="acRoleShareModal">×</button></div><div class="ac-modal-body"><p class="ac-modal-hint" style="margin-top:0;">分享后其他用户可在<a href="/characters" target="_blank" rel="noopener">角色卡广场</a>看到并导入使用。导入方仅能在站内使用，无法导出，也无法二次分享。</p><label class="ac-field ac-check"><input type="checkbox" id="acRoleShareToggle"> 分享到角色卡广场</label><label class="ac-field">许可声明<input id="acRoleShareLicense" maxlength="100" placeholder="如 CC0-1.0 / 保留所有权利"></label><label class="ac-field">创作者备注<textarea id="acRoleShareNotes" rows="3" maxlength="1000" placeholder="给使用者的说明"></textarea></label><label class="ac-field">分享链接<input id="acRoleShareUrl" readonly style="cursor:pointer;"></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" id="acRoleShareCopy">复制链接</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" data-ac-close="acRoleShareModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleShareSave">保存</button></div></div></div>
+<div class="ac-modal-overlay" id="acRoleShareModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>分享角色卡</h2><button class="ac-modal-close" data-ac-close="acRoleShareModal">×</button></div><div class="ac-modal-body"><p class="ac-modal-hint" style="margin-top:0;">分享后其他用户可在<a href="/characters" target="_blank" rel="noopener">角色卡广场</a>看到并导入使用。导入方仅能在站内使用，无法导出，也无法二次分享。</p><label class="ac-field ac-check"><input type="checkbox" id="acRoleShareToggle"> 分享到角色卡广场</label><label class="ac-field">许可声明<input id="acRoleShareLicense" maxlength="100" placeholder="如 CC0-1.0 / 保留所有权利"></label><label class="ac-field">创作者备注<textarea id="acRoleShareNotes" rows="3" maxlength="1000" placeholder="给使用者的说明"></textarea></label><label class="ac-field">分享链接<input id="acRoleShareUrl" readonly style="cursor:pointer;"></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" id="acRoleShareCopy">复制链接</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" data-ac-close="acRoleShareModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleShareSave">保存</button></div></div></div>
 
-<!-- 开场白选择（角色带备选开场白时） -->
-<div class="ac-modal-overlay" id="acGreetingModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>💬 选择开场白</h2><button class="ac-modal-close" data-ac-close="acGreetingModal">×</button></div><div class="ac-modal-body" id="acGreetingList" style="max-height:60vh;overflow:auto;"></div><div class="ac-modal-foot"><span class="ac-modal-hint">开场白会作为第一条 AI 消息注入新会话</span></div></div></div>
+<div class="ac-modal-overlay" id="acGreetingModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>选择开场白</h2><button class="ac-modal-close" data-ac-close="acGreetingModal">×</button></div><div class="ac-modal-body" id="acGreetingList" style="max-height:60vh;overflow:auto;"></div><div class="ac-modal-foot"><span class="ac-modal-hint">开场白会作为第一条 AI 消息注入新会话</span></div></div></div>
 
 <div class="ac-modal-overlay" id="acGroupModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2 id="acGroupModalTitle">新建群聊</h2><button class="ac-modal-close" data-ac-close="acGroupModal">×</button></div><div class="ac-modal-body"><label class="ac-field">群聊名称<input id="acGroupName" maxlength="100" placeholder="如：主角小队"></label><label class="ac-field">回复模式<select id="acGroupMode"><option value="round">轮流发言（每轮所有成员依次回复）</option><option value="manual">手动指定（点击成员头像触发回复）</option></select></label><label class="ac-field">群成员（2–16 个）</label><div class="ac-group-member-list" id="acGroupMemberList"></div></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acGroupModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acGroupSave">创建</button></div></div></div>
 
-<div class="ac-modal-overlay" id="acWorldEditModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2 id="acWorldEditTitle">世界书条目</h2><button class="ac-modal-close" data-ac-close="acWorldEditModal">×</button></div><div class="ac-modal-body"><div class="ac-field-row"><label class="ac-field">触发词<input id="acWorldKey" maxlength="200" placeholder="逗号分隔，留空=常驻"></label><label class="ac-field">位置<select id="acWorldPos"><option value="system_top">系统前</option><option value="before_char">角色前</option><option value="after_char">角色后</option><option value="user_top">用户消息</option><option value="assistant_top">AI前</option><option value="in_chat">按深度插入</option></select></label></div><div class="ac-field-row"><label class="ac-field" id="acWorldDepthWrap" style="display:none;">插入深度<small>倒数第 N 条消息前</small><input id="acWorldDepth" type="number" min="0" max="200" value="4"></label><label class="ac-field">触发概率 %<input id="acWorldProbability" type="number" min="0" max="100" value="100"></label></div><div class="ac-field-row"><label class="ac-field ac-check"><input type="checkbox" id="acWorldConstant"> 常驻</label><label class="ac-field ac-check" id="acWorldSelectiveWrap"><input type="checkbox" id="acWorldSelective"> 选择性（需二级键命中）</label></div><label class="ac-field">二级触发词<small>未勾选选择性＝补充触发词（主键或二级键任一命中即注入）；勾选后＝需同时命中</small><input id="acWorldSecondary" maxlength="300" placeholder="逗号分隔，留空则由自动识别补充"></label><div class="ac-world-auto-hint" id="acWorldAutoHint" hidden></div><label class="ac-field">内容<textarea id="acWorldContent" rows="8" maxlength="20000"></textarea></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acWorldDelete" style="display:none;">删除</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" data-ac-close="acWorldEditModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acWorldSave">保存</button></div></div></div>
+<div class="ac-modal-overlay" id="acWorldEditModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2 id="acWorldEditTitle">世界书条目</h2><button class="ac-modal-close" data-ac-close="acWorldEditModal">×</button></div><div class="ac-modal-body"><div class="ac-field-row"><label class="ac-field">触发词<input id="acWorldKey" maxlength="200" placeholder="逗号分隔，留空=常驻"></label><label class="ac-field">位置<select id="acWorldPos"><option value="system_top">系统前</option><option value="before_char">角色前</option><option value="after_char">角色后</option><option value="user_top">用户消息</option><option value="assistant_top">AI前</option><option value="in_chat">按深度插入</option></select></label></div><div class="ac-field-row"><label class="ac-field" id="acWorldDepthWrap" style="display:none;">插入深度<small>倒数第 N 条消息前</small><input id="acWorldDepth" type="number" min="0" max="200" value="4"></label><label class="ac-field">触发概率 %<input id="acWorldProbability" type="number" min="0" max="100" value="100"></label></div><div class="ac-field-row"><label class="ac-field ac-check"><input type="checkbox" id="acWorldConstant"> 常驻</label><label class="ac-field ac-check" id="acWorldSelectiveWrap"><input type="checkbox" id="acWorldSelective"> 选择性（需二级键命中）</label></div><label class="ac-field">二级触发词<small>未勾选选择性＝补充触发词；勾选后＝需同时命中</small><input id="acWorldSecondary" maxlength="300" placeholder="逗号分隔，留空则由自动识别补充"></label><div class="ac-world-auto-hint" id="acWorldAutoHint" hidden></div><label class="ac-field">内容<textarea id="acWorldContent" rows="8" maxlength="20000"></textarea></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acWorldDelete" style="display:none;">删除</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" data-ac-close="acWorldEditModal">取消</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acWorldSave">保存</button></div></div></div>
 
 <div class="ac-modal-overlay" id="acBranchModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>剧情分支</h2><button class="ac-modal-close" data-ac-close="acBranchModal">×</button></div><div class="ac-modal-body" id="acBranchList"></div><div class="ac-modal-foot"><span class="ac-modal-hint">在 AI 消息上点「分叉」创建分支</span></div></div></div>
 
-<div class="ac-modal-overlay" id="acShareModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>🔗 分享</h2><button class="ac-modal-close" data-ac-close="acShareModal">×</button></div><div class="ac-modal-body"><p class="ac-modal-hint">免登录查看，可停用。</p><div style="display:flex;gap:8px;margin-top:10px;"><input type="text" id="acShareUrl" class="ac-model-input" readonly style="flex:1;"><button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acShareCopy">复制</button></div></div><div class="ac-modal-foot"><button type="button" class="ac-btn ac-btn-danger ac-btn-sm" id="acShareToggle" style="display:none;">停用</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" data-ac-close="acShareModal">关闭</button></div></div></div>
+<div class="ac-modal-overlay" id="acShareModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>分享对话</h2><button class="ac-modal-close" data-ac-close="acShareModal">×</button></div><div class="ac-modal-body"><p class="ac-modal-hint">免登录只读查看，随时可停用。</p><div style="display:flex;gap:8px;margin-top:10px;"><input type="text" id="acShareUrl" class="ac-model-input" readonly style="flex:1;"><button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acShareCopy">复制</button></div></div><div class="ac-modal-foot"><button type="button" class="ac-btn ac-btn-danger ac-btn-sm" id="acShareToggle" style="display:none;">停用</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" data-ac-close="acShareModal">关闭</button></div></div></div>
 
-<div class="ac-modal-overlay" id="acPromptModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>提示词库</h2><button class="ac-modal-close" data-ac-close="acPromptModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:60vh;"><input type="text" class="ac-model-input" id="acPromptSearch" placeholder="搜索…"><div style="padding:6px 0;font-size:12px;color:var(--text-muted);" id="acPromptCount"></div><div id="acPromptList" style="overflow-y:auto;flex:1;"></div><button type="button" class="ac-btn ac-btn-sm" id="acPromptMore" style="display:none;margin-top:8px;">⬇ 更多</button></div></div></div>
+<div class="ac-modal-overlay" id="acPromptModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>提示词库</h2><button class="ac-modal-close" data-ac-close="acPromptModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:60vh;"><input type="text" class="ac-model-input" id="acPromptSearch" placeholder="搜索…"><div style="padding:6px 0;font-size:12px;color:var(--text-muted);" id="acPromptCount"></div><div id="acPromptList" style="overflow-y:auto;flex:1;"></div><button type="button" class="ac-btn ac-btn-sm" id="acPromptMore" style="display:none;margin-top:8px;">更多</button></div></div></div>
 
 <div class="ac-modal-overlay" id="acTemplateModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>提示词模板</h2><button class="ac-modal-close" data-ac-close="acTemplateModal">×</button></div><div class="ac-modal-body" style="max-height:60vh;overflow-y:auto;"><div id="acTemplateList"></div><div style="margin-top:12px;border-top:1px solid var(--border-color);padding-top:12px;"><h4 style="margin-bottom:8px;">新建</h4><label class="ac-field">名称<input id="acTemplateName" maxlength="100"></label><label class="ac-field">内容<textarea id="acTemplateContent" rows="5" maxlength="8000" placeholder="{{char}} {{user}} {{scenario}} {{personality}}"></textarea></label><button class="ac-btn ac-btn-primary ac-btn-sm" id="acTemplateSave">保存</button></div></div></div></div>
 
@@ -283,9 +512,9 @@
 
 <div class="ac-modal-overlay" id="acContextModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>上下文预览</h2><button class="ac-modal-close" data-ac-close="acContextModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;"><input type="text" id="acContextTestInput" class="ac-model-input" placeholder="输入一句话试算世界书触发（留空用「（预览）」）" style="flex:1;"><button type="button" class="ac-btn ac-btn-sm" id="acContextTestBtn">试算</button></div><div id="acContextInfo" style="font-size:12px;color:var(--text-muted);margin-bottom:10px;"></div><details id="acContextWorldWrap" style="margin-bottom:12px;" hidden><summary style="cursor:pointer;font-size:13px;color:var(--text-muted);">世界书命中诊断</summary><div id="acContextWorld" style="margin-top:8px;"></div></details><div id="acContextMessages"></div></div></div></div>
 
-<div class="ac-modal-overlay" id="acHelpModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>❓ AI 聊天使用指南</h2><button class="ac-modal-close" data-ac-close="acHelpModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:68vh;"><input type="text" class="ac-model-input" id="acHelpSearch" placeholder="搜索问题或关键词…"><div class="ac-help-cats" id="acHelpCats"></div><div class="ac-help-count" id="acHelpCount"></div><div class="ac-help-list" id="acHelpList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">首次进入自动弹出，之后可从顶部「❓ 指南」随时打开</span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acHelpOk">我知道了</button></div></div></div>
+<div class="ac-modal-overlay" id="acHelpModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>AI 聊天使用指南</h2><button class="ac-modal-close" data-ac-close="acHelpModal">×</button></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:68vh;"><input type="text" class="ac-model-input" id="acHelpSearch" placeholder="搜索问题或关键词…"><div class="ac-help-cats" id="acHelpCats"></div><div class="ac-help-count" id="acHelpCount"></div><div class="ac-help-list" id="acHelpList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">首次进入自动弹出，之后可从左下角「指南」随时打开</span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acHelpOk">我知道了</button></div></div></div>
 
-<div class="ac-modal-overlay" id="acMemoryBackfillModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>🧠 记忆补录</h2><button class="ac-modal-close" data-ac-close="acMemoryBackfillModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div id="acBackfillStatus" style="font-size:13px;line-height:1.8;color:var(--text-muted);">加载中…</div><div id="acBackfillEmbWarn" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(255,180,0,.14);color:#e0a800;font-size:12px;line-height:1.6;"></div><div id="acBackfillProgress" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div id="acBackfillPhase" style="font-size:13px;font-weight:600;margin-bottom:6px;"></div><div style="height:8px;background:var(--border-color);border-radius:4px;overflow:hidden;"><div id="acBackfillBar" style="height:100%;width:0;background:#6c5ce7;transition:width .3s;"></div></div><div id="acBackfillMeta" style="font-size:12px;color:var(--text-muted);margin-top:6px;"></div></div><p class="ac-modal-hint" style="margin-top:12px;">后台补录会等待当前回复结束后再继续。增强（向量）补录需先在后台配置向量模型。</p></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acBackfillCancel" style="display:none;">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" id="acBackfillSummaries">逐轮总结</button><button class="ac-btn ac-btn-sm" id="acBackfillVectors">向量坐标</button><button class="ac-btn ac-btn-sm" id="acBackfillGroups">二次压缩</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acBackfillAll">全部补录</button></div></div></div>
+<div class="ac-modal-overlay" id="acMemoryBackfillModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>记忆补录</h2><button class="ac-modal-close" data-ac-close="acMemoryBackfillModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div id="acBackfillStatus" style="font-size:13px;line-height:1.8;color:var(--text-muted);">加载中…</div><div id="acBackfillEmbWarn" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(255,180,0,.14);color:#e0a800;font-size:12px;line-height:1.6;"></div><div id="acBackfillProgress" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div id="acBackfillPhase" style="font-size:13px;font-weight:600;margin-bottom:6px;"></div><div style="height:8px;background:var(--border-color);border-radius:4px;overflow:hidden;"><div id="acBackfillBar" style="height:100%;width:0;background:var(--primary);transition:width .3s;"></div></div><div id="acBackfillMeta" style="font-size:12px;color:var(--text-muted);margin-top:6px;"></div></div><p class="ac-modal-hint" style="margin-top:12px;">后台补录会等待当前回复结束后再继续。增强（向量）补录需先在后台配置向量模型。</p></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acBackfillCancel" style="display:none;">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" id="acBackfillSummaries">逐轮总结</button><button class="ac-btn ac-btn-sm" id="acBackfillVectors">向量坐标</button><button class="ac-btn ac-btn-sm" id="acBackfillGroups">二次压缩</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acBackfillAll">全部补录</button></div></div></div>
 
 <script type="application/json" id="ai-chat-data"><%- jsJson({
   csrfToken: csrfToken,
@@ -301,6 +530,8 @@
 }) %></script>
 <script src="<%= acBust('/js/utils.js') %>"></script>
 <script src="<%= acBust('/js/ai-appearance.js') %>"></script>
+<script src="<%= acBust('/js/ai-chat-artifacts.js') %>" defer></script>
+<script src="<%= acBust('/js/ai-chat-enhance.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat.js') %>" defer></script>
 </body>
 </html>

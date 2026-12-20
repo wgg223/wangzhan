@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.14** ｜ 许可证：[GPL v3](./LICENSE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.20** ｜ 许可证：[GPL v3](./LICENSE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -199,6 +199,17 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.20 (2026-12-20)
+
+**AI 对话工作台大厂极简风重构与多模态/交互效率全面升级**
+
+- **大厂极简（editorial）默认风格重构**：[ui-prefs.js](server/services/ai-chat/ui-prefs.js) 与 [ai-appearance.js](public/js/ai-appearance.js) 新增 `editorial` 气泡选项并设为默认（保留 `glass` / `wechat` 等旧预设兼容）；重塑 [ai-chat.ejs](views/frontend/ai-chat.ejs) 与 [ai-chat.css](public/css/ai-chat.css)，提供可折叠左侧边栏、52px 极简顶栏、默认收起的右侧高级面板、居中悬浮胶囊输入栏、欢迎页动态问候与 4 张快捷引导卡片，并将「我的 API 模型配置」收纳至独立弹窗 `#acMyModelsModal`。
+- **零 `ALTER TABLE` 数据库迁移**：复用既有 `ai_conversations.status` 与 `ai_messages.{is_pinned, quoted_message_id, reasoning, gen_info}`，完整保留 SillyTavern/RP-Hub 角色卡、世界书、群聊、分支、滑动、记忆/RAG、正则与 TTS 能力。
+- **多模态附件与安全隔离**：新增 `POST /ai-chat/api/attachments` 与 `GET /ai-chat/api/attachments/:filename`（魔数校验 PNG/JPG/GIF/WEBP、≤5MB、私有目录所有者隔离、`nosniff`），支持图片/代码文本文件上传、`Ctrl+V` 粘贴截图、全窗拖拽与灯箱预览；[context.js](server/services/ai-chat/context.js) 构建 OpenAI Vision `content[]` 数组并精确计入图片 token，[regex.js](server/services/ai-chat/regex.js) 保护多模态分片。
+- **高阶渲染与 Artifact 实时沙盒**：新增 [public/js/ai-chat-artifacts.js](public/js/ai-chat-artifacts.js)（`window.AiChatRenderer`），支持流式增量 Markdown（自动闭合未完成代码块围栏）、`<think>...</think>` 折叠计时、KaTeX 数学公式与 Mermaid 图表按需懒加载、超长代码块折叠与复制反馈，以及 HTML/SVG/Mermaid 右侧沙盒 iframe 实时预览抽屉。
+- **对话管理与效率套件**：新增 [public/js/ai-chat-enhance.js](public/js/ai-chat-enhance.js)（`window.AiChatEnhance`），上线会话时间分组（置顶 / 今天 / 昨天 / 最近 7 天 / 更早）、会话置顶（`POST /ai-chat/api/conversations/pin`）、首轮静默自动命名（`POST /ai-chat/api/conversations/auto-title`，不扣配额）、内联重命名、消息引用回复与定位高亮、消息收藏（`POST /ai-chat/api/messages/pin`）、`Ctrl+F` 会话内搜索、`Ctrl+K` 全局命令面板、`/` 斜杠快捷指令、Web Speech 语音输入与生成速度（`tok/s`）展示。
+- **关键修复**：调整 [utils.js](server/services/ai-chat/utils.js) 中 HTTP 400 多模态错误提示顺序，避免被 `/model/i` 规则误报为「模型不存在」；修复 `#acSend` 圆形发送按钮 SVG 箭头被旧 `padding` 挤压不可见、桌面端误显移动端 `#acMenuBtn` 以及 `#acMyModelsModal` 弹窗内 9 列网格挤压输入框问题。
 
 ### v2026.12.14 (2026-12-14)
 

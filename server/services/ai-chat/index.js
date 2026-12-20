@@ -2,6 +2,9 @@
  * AI 聊天服务门面：sendMessage 总编排 + 会话/消息/分支操作
  * 流式：provider 逐段回调 onDelta，流结束后一次性落库（sql.js 同步写盘，流中不写库）
  */
+const fs = require('fs');
+const path = require('path');
+const appRoot = require('../../config/app-root');
 const { queryOne, queryAll, saveDatabase } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
 const { resolveModel, resolveEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
@@ -59,6 +62,87 @@ function getOwnConversation(db, user, convId) {
   const conv = queryOne(db, 'SELECT * FROM ai_conversations WHERE id = ?', [convId]);
   if (!conv || conv.user_id !== user.id) return null;
   return conv;
+}
+
+const SAFE_ATTACH_FILE_RE = /^[a-f0-9-]+\.(png|jpg|jpeg|webp|gif)$/i;
+const MIME_BY_EXT = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif'
+};
+
+function getAttachmentDir(userId) {
+  return path.join(appRoot.dataDir, 'ai-chat-attachments', String(parseInt(userId, 10) || 0));
+}
+
+function flattenMessagesText(messages) {
+  return (messages || []).map(m => {
+    if (Array.isArray(m.content)) {
+      return m.content.filter(p => p && p.type === 'text').map(p => p.text || '').join('\n');
+    }
+    return String(m.content || '');
+  }).join('\n');
+}
+
+function pinConversation(db, conv, pinned) {
+  const status = pinned ? 'pinned' : 'active';
+  db.run('UPDATE ai_conversations SET status = ? WHERE id = ?', [status, conv.id]);
+  saveDatabase();
+  return status;
+}
+
+function pinMessage(db, conv, msg, pinned) {
+  const val = pinned ? 1 : 0;
+  db.run('UPDATE ai_messages SET is_pinned = ? WHERE id = ? AND conversation_id = ?', [val, msg.id, conv.id]);
+  saveDatabase();
+  return val;
+}
+
+function fallbackTitleFromText(text) {
+  const cleaned = String(text || '').replace(/[\r\n]+/g, ' ').replace(/[`#*_>"'“”‘’]/g, '').trim();
+  return cleaned ? cleaned.slice(0, 18) : '新对话';
+}
+
+async function autoGenerateTitle(db, user, conv, force = false) {
+  const currentTitle = String(conv.title || '').trim();
+  if (!force && currentTitle && currentTitle !== '新对话' && currentTitle !== '新群聊') {
+    return { title: currentTitle, updated: false };
+  }
+  const branchId = conv.current_branch_id || 0;
+  const firstUser = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'user' ORDER BY id ASC LIMIT 1", [conv.id, branchId]);
+  if (!firstUser || !firstUser.content) {
+    return { title: currentTitle || '新对话', updated: false };
+  }
+  const firstAsst = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'assistant' AND status = 'done' ORDER BY id ASC LIMIT 1", [conv.id, branchId]);
+  let title = fallbackTitleFromText(firstUser.content);
+  try {
+    const modelInfo = resolveModel(db, user.id, conv.model);
+    const snippet = '用户：' + String(firstUser.content).slice(0, 300) +
+      (firstAsst && firstAsst.content ? '\n助手：' + String(firstAsst.content).slice(0, 300) : '');
+    const res = await callChatCompletion(modelInfo, [
+      { role: 'system', content: '你是一个标题概括助手。请根据对话内容生成一个简短的中文标题（6到14个字），不要加引号、书名号、句号或任何多余解释，只输出标题本身。' },
+      { role: 'user', content: snippet }
+    ], {
+      stream: false,
+      timeout: 15000,
+      genParams: { temperature: 0.3, max_tokens: 40 }
+    });
+    const candidate = String(res && res.content || '')
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/^["'“”‘’《》【】\[\]\s]+|["'“”‘’《》【】\[\]。！？,.!\s]+$/g, '')
+      .trim()
+      .slice(0, 28);
+    if (candidate && candidate.length >= 2) {
+      title = candidate;
+    }
+  } catch (e) {
+    // 静默回退首句截断标题，不影响对话体验
+  }
+  renameConversation(db, conv, title);
+  return { title, updated: true };
 }
 
 function renameConversation(db, conv, title) {
@@ -189,6 +273,9 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   let usage = null; // 存储 API 返回的实际 token 消耗
   let finishReason = 'stop';
   let continuePasses = 0;
+  const startMs = Date.now();
+  let firstTokenMs = null;
+  const markFirstToken = () => { if (firstTokenMs === null) firstTokenMs = Date.now(); };
   try {
     // prompt 侧正则后处理已统一在 buildContext（context.js）中应用，此处直接使用传入 messages
     const workMsgs = messages.slice();
@@ -196,8 +283,8 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
       const result = await callChatCompletion(modelInfo, workMsgs, {
         stream,
         signal,
-        onDelta: stream ? (delta) => { if (onDelta) onDelta(delta); } : undefined,
-        onReasoning: stream && onReasoning ? onReasoning : undefined,
+        onDelta: stream ? (delta) => { markFirstToken(); if (onDelta) onDelta(delta); } : undefined,
+        onReasoning: stream && onReasoning ? (delta) => { markFirstToken(); onReasoning(delta); } : undefined,
         genParams
       });
       full += result.content || '';
@@ -218,14 +305,18 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   } catch (err) {
     // 主动停止：保留半截内容，status=stopped，不计配额
     if (signal && signal.aborted) {
-      const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
+      const endMs = Date.now();
+      const durationMs = Math.max(1, endMs - startMs);
+      const ttftMs = firstTokenMs ? Math.max(1, firstTokenMs - startMs) : durationMs;
+      const inputTokens = usage ? usage.prompt_tokens : estimateTokens(flattenMessagesText(messages));
       const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
+      const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
+      const genInfo = buildGenInfo(modelInfo, genParams, finishReason, continuePasses, { duration_ms: durationMs, ttft_ms: ttftMs, tps });
       const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'stopped', '', opts.speakerRoleId, inputTokens, outputTokens,
-        { reasoning, countDelta: opts.countDelta,
-          genInfo: buildGenInfo(modelInfo, genParams, finishReason, continuePasses) });
+        { reasoning, countDelta: opts.countDelta, genInfo });
       return {
         messageId: msgId, content: full, tokens: inputTokens + outputTokens,
-        inputTokens, outputTokens, aborted: true, reasoning,
+        inputTokens, outputTokens, aborted: true, reasoning, genInfo,
         model: modelInfo.model_key, quota: quotaCheck.quota
       };
     }
@@ -236,30 +327,34 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   }
 
   // 优先使用 API 返回的实际 token 数，否则估算
-  const inputTokens = usage ? usage.prompt_tokens : estimateTokens(messages.map(m => m.content).join('\n'));
+  const endMs = Date.now();
+  const durationMs = Math.max(1, endMs - startMs);
+  const ttftMs = firstTokenMs ? Math.max(1, firstTokenMs - startMs) : durationMs;
+  const inputTokens = usage ? usage.prompt_tokens : estimateTokens(flattenMessagesText(messages));
   const outputTokens = usage ? usage.completion_tokens : estimateTokens(full);
   const totalTokens = inputTokens + outputTokens;
+  const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
+  const genInfo = buildGenInfo(modelInfo, genParams, finishReason, continuePasses, { duration_ms: durationMs, ttft_ms: ttftMs, tps });
 
   const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'done', '', opts.speakerRoleId, inputTokens, outputTokens,
-    { reasoning, countDelta: opts.countDelta,
-      genInfo: buildGenInfo(modelInfo, genParams, finishReason, continuePasses) });
+    { reasoning, countDelta: opts.countDelta, genInfo });
   consumeQuota(db, user, { tokens: totalTokens, count: true, ownApi: modelInfo.is_own });
   if (quotaCheck && typeof quotaCheck.release === 'function') quotaCheck.release();
   return {
     messageId: msgId, content: full, tokens: totalTokens,
-    inputTokens, outputTokens, aborted: false, reasoning, finishReason, continuePasses,
+    inputTokens, outputTokens, aborted: false, reasoning, finishReason, continuePasses, genInfo,
     model: modelInfo.model_key, quota: checkQuota(db, user).quota
   };
 }
 
-// 生成参数快照（SillyTavern swipe_info 语义）：记录本条回复的模型/参数/截断续写次数
-function buildGenInfo(modelInfo, genParams, finishReason, continuePasses) {
+// 生成参数快照（SillyTavern swipe_info 语义）：记录本条回复的模型/参数/截断续写次数/耗时速率
+function buildGenInfo(modelInfo, genParams, finishReason, continuePasses, telemetry) {
   return Object.assign({
     model: modelInfo ? modelInfo.model_key : '',
     finish_reason: finishReason || 'stop',
     continued: continuePasses || 0,
     ts: Date.now()
-  }, genParams || {});
+  }, genParams || {}, telemetry || {});
 }
 
 /**
@@ -303,13 +398,65 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
 
   let releasedForGroup = false;
   try {
-    const content = String(userContent || '').trim();
+    const rawAttachments = Array.isArray(opts.attachments) ? opts.attachments : [];
+    const savedAttachmentsMeta = [];
+    const imageDataUris = [];
+    const textFiles = [];
+    let textTotal = 0;
+    const attachDir = path.resolve(getAttachmentDir(user.id));
+
+    for (const att of rawAttachments) {
+      if (!att || typeof att !== 'object') continue;
+      if (att.type === 'image') {
+        if (imageDataUris.length >= 4) continue;
+        const fname = String(att.filename || '').trim();
+        if (!SAFE_ATTACH_FILE_RE.test(fname)) continue;
+        const fullPath = path.resolve(attachDir, fname);
+        if (!fullPath.startsWith(attachDir + path.sep) || !fs.existsSync(fullPath)) continue;
+        const ext = path.extname(fname).toLowerCase();
+        const mime = MIME_BY_EXT[ext] || 'image/png';
+        const buf = fs.readFileSync(fullPath);
+        if (buf.length > 5 * 1024 * 1024) continue;
+        imageDataUris.push({ dataUri: `data:${mime};base64,${buf.toString('base64')}`, name: String(att.name || fname).slice(0, 120) });
+        savedAttachmentsMeta.push({
+          type: 'image',
+          filename: fname,
+          name: String(att.name || fname).slice(0, 120),
+          url: '/ai-chat/api/attachments/' + fname,
+          mime,
+          size: buf.length
+        });
+      } else if (att.type === 'file') {
+        if (textFiles.length >= 3) continue;
+        const text = String(att.text || '').slice(0, 60000);
+        if (!text || textTotal + text.length > 120000) continue;
+        textTotal += text.length;
+        const safeName = String(att.name || 'attachment.txt').slice(0, 120);
+        textFiles.push({ name: safeName, content: text });
+        savedAttachmentsMeta.push({
+          type: 'file',
+          name: safeName,
+          size: parseInt(att.size, 10) || Buffer.byteLength(text, 'utf8'),
+          preview: text.slice(0, 240)
+        });
+      }
+    }
+
+    const content = String(userContent || '').trim() || (savedAttachmentsMeta.length ? '[附件消息]' : '');
     if (!content) throw Object.assign(new Error('消息内容不能为空'), { status: 400 });
     if (content.length > 8000) throw Object.assign(new Error('消息过长（最多 8000 字）'), { status: 400 });
 
-    // 用户消息落库
-    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status) VALUES (?, ?, 'user', ?, 'done')`,
-      [conv.id, conv.current_branch_id || 0, content]);
+    let quotedMessage = null;
+    const quotedId = parseInt(opts.quotedMessageId, 10) || null;
+    if (quotedId) {
+      const q = queryOne(db, 'SELECT id, role, content FROM ai_messages WHERE id = ? AND conversation_id = ?', [quotedId, conv.id]);
+      if (q) quotedMessage = q;
+    }
+    const userGenInfoStr = savedAttachmentsMeta.length ? JSON.stringify({ attachments: savedAttachmentsMeta }) : '';
+
+    // 用户消息落库（复用 quoted_message_id 与 gen_info，零表结构变更）
+    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status, quoted_message_id, gen_info) VALUES (?, ?, 'user', ?, 'done', ?, ?)`,
+      [conv.id, conv.current_branch_id || 0, content, quotedMessage ? quotedMessage.id : null, userGenInfoStr]);
     const userMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
 
     // 向量记忆 / RAG 用：对用户消息做嵌入（配置缺失自动跳过）
@@ -332,7 +479,10 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
     const messages = buildContext(db, conv, content, {
       excludeMsgId: userMsg.id,
       embCfg,
-      queryEmbedding
+      queryEmbedding,
+      quotedMessage,
+      imageDataUris,
+      textFiles
     });
 
     const result = await runCompletion(db, user, conv, modelInfo, messages, opts, quotaSlot);
@@ -676,6 +826,7 @@ function isOwnModel(db, userId, convModel) {
 
 module.exports = {
   createConversation, getOwnConversation, renameConversation, deleteConversation,
+  pinConversation, pinMessage, autoGenerateTitle, getAttachmentDir,
   updateGroup, getOwnMessage, deleteMessage, editMessage,
   forkConversation, switchBranch, deleteBranch,
   sendMessage, regenerateMessage, groupReply, extractGenParams, predictReplies, isOwnModel

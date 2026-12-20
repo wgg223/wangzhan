@@ -17,7 +17,7 @@
     fontUi: ['sans', 'rounded', 'serif', 'system'],
     fontBody: ['system', 'sans', 'serif', 'rounded', 'mono'],
     fontSize: [85, 130],
-    bubble: ['glass', 'soft', 'flat', 'sharp', 'wechat'],
+    bubble: ['editorial', 'glass', 'soft', 'flat', 'sharp', 'wechat'],
     avatar: ['circle', 'rounded', 'square'],
     density: ['compact', 'cozy', 'roomy'],
     background: ['aurora', 'none', 'grid', 'dots', 'gradient'],
@@ -27,7 +27,7 @@
   var DEFAULTS = {
     theme: 'auto', primary: 'iris', primaryCustom: '', accent: 'auto', accentCustom: '',
     fontUi: 'sans', fontBody: 'system', fontSize: 100, lineHeight: 165,
-    bubble: 'glass', avatar: 'circle', density: 'cozy', background: 'aurora',
+    bubble: 'editorial', avatar: 'circle', density: 'cozy', background: 'none',
     reduceMotion: false, wideChat: false
   };
 
@@ -46,7 +46,7 @@
   var THEME_LABELS = { auto: '跟随系统', light: '浅色', dark: '深色' };
   var FONT_UI_LABELS = { sans: '无衬线', rounded: '圆体', serif: '衬线', system: '系统' };
   var FONT_BODY_LABELS = { system: '系统', sans: '无衬线', serif: '衬线', rounded: '圆体', mono: '等宽' };
-  var BUBBLE_LABELS = { glass: '玻璃', soft: '柔和', flat: '扁平', sharp: '硬朗', wechat: '微信' };
+  var BUBBLE_LABELS = { editorial: '大厂极简', glass: '玻璃', soft: '柔和', flat: '扁平', sharp: '硬朗', wechat: '微信' };
   var AVATAR_LABELS = { circle: '圆形', rounded: '圆角', square: '方形' };
   var DENSITY_LABELS = { compact: '紧凑', cozy: '适中', roomy: '宽松' };
   var BG_LABELS = { aurora: '极光', none: '纯色', grid: '网格', dots: '点阵', gradient: '渐变' };
@@ -384,6 +384,14 @@
     get: function () { return Object.assign({}, current); },
     set: function (patch) { update(patch); },
     openPanel: function () { togglePanel(true); },
+    closePanel: function () { togglePanel(false); },
+    togglePanel: function () { togglePanel(); },
     sanitize: sanitize
+  };
+  window.AiAppearance = {
+    open: function () { togglePanel(true); },
+    close: function () { togglePanel(false); },
+    toggle: function () { togglePanel(); },
+    get: function () { return Object.assign({}, current); }
   };
 })();

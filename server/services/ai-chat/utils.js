@@ -88,6 +88,9 @@ function normalizeError(err) {
   if (status === 402 || status === 429 || /insufficient|quota|balance/i.test(String(dataMsg))) {
     return '余额不足或请求过于频繁，请稍后再试';
   }
+  if (status === 400 && /image_url|vision|multimodal|content must be a string|does not support image/i.test(String(dataMsg))) {
+    return '当前模型不支持图片输入，请切换支持视觉的模型（如 GPT-4o / Claude / Gemini / Qwen-VL）';
+  }
   if (status === 404 || /not.?found|invalid.?endpoint|model/i.test(String(dataMsg))) {
     return '模型不存在或未开通，请更换模型';
   }

@@ -1,3 +1,4 @@
+/* global AiChatRenderer, AiChatEnhance, AiAppearance */
 /**
  * AI 聊天前端逻辑：会话管理、SSE 流式对话、消息操作、世界书/记忆/分支/角色/模型
  * 依赖 views/frontend/layout 的 utils.js（csrfFetch/showToast/escapeHtml/copyToClipboard）
@@ -91,7 +92,11 @@
     'acBookApply', 'acBookSkip',
     'acRoleShareModal', 'acRoleShareToggle', 'acRoleShareLicense', 'acRoleShareNotes', 'acRoleShareUrl',
     'acRoleShareCopy', 'acRoleShareSave',
-    'acGreetingModal', 'acGreetingList']
+    'acGreetingModal', 'acGreetingList',
+    'acSidebarCollapse', 'acSidebarExpand', 'acSidebarBackdrop',
+    'acMyModelsModal', 'acOpenMyModelsFromPicker', 'acAppearanceBtn',
+    'acCmdOpenBtn', 'acInChatSearchBtn', 'acPinnedBtn', 'acScrollBottom',
+    'acMoreToolsBtn', 'acMorePopover', 'acEmptyGreeting', 'acStarterGrid']
     .forEach(function (id) { els[id] = document.getElementById(id); });
 
   // ============ 通用请求 ============
@@ -576,15 +581,90 @@
 
   // ============ 渲染：会话栏 ============
 
-  function renameConversation(c) {
-    var title = window.prompt('重命名会话', c.title || '');
-    if (title && title.trim() && title.trim() !== c.title) {
-      api('/ai-chat/api/conversations/rename', { id: c.id, title: title.trim() }).then(function () {
-        c.title = title.trim();
-        if (state.currentConv && state.currentConv.id === c.id) els.acConvTitle.textContent = c.title;
-        renderConversations();
-      }).catch(function (err) { showToast(err.message, 'error'); });
+  function sortConversations() {
+    state.conversations.sort(function (a, b) {
+      var pa = a.status === 'pinned' ? 1 : 0;
+      var pb = b.status === 'pinned' ? 1 : 0;
+      if (pa !== pb) return pb - pa;
+      var ta = String(a.updated_at || '');
+      var tb = String(b.updated_at || '');
+      if (ta !== tb) return tb.localeCompare(ta);
+      return (b.id || 0) - (a.id || 0);
+    });
+  }
+
+  function pinConversation(c, pinned) {
+    api('/ai-chat/api/conversations/pin', { id: c.id, pinned: !!pinned }).then(function (json) {
+      c.status = (json.data && json.data.status) || (pinned ? 'pinned' : 'active');
+      if (state.currentConv && state.currentConv.id === c.id) state.currentConv.status = c.status;
+      sortConversations();
+      renderConversations();
+      showToast(pinned ? '已置顶会话' : '已取消置顶');
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function renameConversationTo(c, newTitle) {
+    var title = String(newTitle || '').trim();
+    if (!title || title === c.title) return;
+    api('/ai-chat/api/conversations/rename', { id: c.id, title: title }).then(function () {
+      c.title = title;
+      if (state.currentConv && state.currentConv.id === c.id && els.acConvTitle) {
+        els.acConvTitle.textContent = c.title;
+      }
+      renderConversations();
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function deleteConversationItem(c) {
+    // 流式中删除当前会话会清空 state.messages/DOM，导致进行中的回复渲染错位
+    if (state.streaming && state.currentConv && state.currentConv.id === c.id) {
+      showToast('正在生成中，请稍候再删除当前会话', 'error');
+      return;
     }
+    if (!window.confirm('确定删除该会话？所有消息将一并删除')) return;
+    api('/ai-chat/api/conversations/delete', { id: c.id }).then(function () {
+      state.conversations = state.conversations.filter(function (x) { return x.id !== c.id; });
+      if (state.currentConv && state.currentConv.id === c.id) {
+        state.currentConv = null;
+        state.messages = [];
+        renderMessages();
+        els.acConvTitle.textContent = '新对话';
+        updateModelLabel();
+      }
+      renderConversations();
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function startTopbarTitleRename() {
+    if (!state.currentConv || !els.acConvTitle) return;
+    if (els.acConvTitle.dataset.renaming === '1') return;
+    var conv = state.currentConv;
+    var oldTitle = conv.title || '新对话';
+    els.acConvTitle.dataset.renaming = '1';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'ac-topbar-rename-input';
+    input.value = oldTitle;
+    input.maxLength = 100;
+    els.acConvTitle.textContent = '';
+    els.acConvTitle.appendChild(input);
+    input.focus();
+    input.select();
+    var done = false;
+    function finish(save) {
+      if (done) return;
+      done = true;
+      var val = input.value.trim();
+      els.acConvTitle.dataset.renaming = '';
+      els.acConvTitle.textContent = (save && val) ? val : oldTitle;
+      if (save && val && val !== oldTitle) renameConversationTo(conv, val);
+    }
+    input.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function () { finish(true); });
   }
 
   function renderConversations() {
@@ -592,6 +672,18 @@
     var list = state.conversations.filter(function (c) {
       return !kw || String(c.title || '').toLowerCase().indexOf(kw) !== -1;
     });
+    if (window.AiChatEnhance && typeof AiChatEnhance.renderGroupedConversations === 'function') {
+      AiChatEnhance.renderGroupedConversations(els.acConvList, list, state.currentConv ? state.currentConv.id : null, {
+        onSelect: function (id) {
+          selectConversation(id);
+          if (window.innerWidth <= 820) closeMobileSidebar();
+        },
+        onPin: pinConversation,
+        onRename: renameConversationTo,
+        onDelete: deleteConversationItem
+      });
+      return;
+    }
     els.acConvList.innerHTML = '';
     if (!list.length) {
       els.acConvList.innerHTML = '<div style="padding:14px;font-size:12px;color:var(--ac-muted);text-align:center;">暂无会话</div>';
@@ -600,37 +692,8 @@
     list.forEach(function (c) {
       var item = document.createElement('div');
       item.className = 'ac-conv-item' + (state.currentConv && state.currentConv.id === c.id ? ' active' : '');
-      item.innerHTML = '<span class="ac-conv-title-sm"></span><button type="button" class="ac-conv-rename" title="重命名">✎</button><button type="button" class="ac-conv-del" title="删除会话">✕</button>';
-      item.querySelector('.ac-conv-title-sm').textContent = (c.is_group ? '👥 ' : '') + (c.title || '新对话');
-      item.addEventListener('click', function (e) {
-        if (e.target.classList.contains('ac-conv-del') || e.target.classList.contains('ac-conv-rename')) return;
-        selectConversation(c.id);
-      });
-      item.querySelector('.ac-conv-rename').addEventListener('click', function (e) {
-        e.stopPropagation();
-        renameConversation(c);
-      });
-      item.addEventListener('dblclick', function () { renameConversation(c); });
-      item.querySelector('.ac-conv-del').addEventListener('click', function (e) {
-        e.stopPropagation();
-        // 流式中删除当前会话会清空 state.messages/DOM，导致进行中的回复渲染错位
-        if (state.streaming && state.currentConv && state.currentConv.id === c.id) {
-          showToast('正在生成中，请稍候再删除当前会话', 'error');
-          return;
-        }
-        if (!window.confirm('确定删除该会话？所有消息将一并删除')) return;
-        api('/ai-chat/api/conversations/delete', { id: c.id }).then(function () {
-          state.conversations = state.conversations.filter(function (x) { return x.id !== c.id; });
-          if (state.currentConv && state.currentConv.id === c.id) {
-            state.currentConv = null;
-            state.messages = [];
-            renderMessages();
-            els.acConvTitle.textContent = '新对话';
-            updateModelLabel();
-          }
-          renderConversations();
-        }).catch(function (err) { showToast(err.message, 'error'); });
-      });
+      item.textContent = (c.is_group ? '👥 ' : '') + (c.title || '新对话');
+      item.addEventListener('click', function () { selectConversation(c.id); });
       els.acConvList.appendChild(item);
     });
   }
@@ -824,6 +887,13 @@
   }
 
   function renderEmptyHint() {
+    if (els.acEmptyGreeting) {
+      var hr = new Date().getHours();
+      var salut = hr < 6 ? '夜深了' : hr < 12 ? '早上好' : hr < 18 ? '下午好' : '晚上好';
+      var nameEl = document.querySelector('.ac-user-name');
+      var uname = (nameEl && nameEl.textContent.trim()) || (page.user && page.user.username) || '';
+      els.acEmptyGreeting.textContent = uname ? (salut + '，' + uname + '，有什么可以帮你？') : (salut + '，有什么可以帮你？');
+    }
     var hint = els.acEmpty.querySelector('.ac-empty-hint');
     if (!hint) return;
     var official = state.roles.filter(function (r) { return r.is_official; }).slice(0, 4);
@@ -838,25 +908,67 @@
     });
   }
 
+  function createReasoningBox(text, opts) {
+    var o = opts || {};
+    var rbox = document.createElement('div');
+    rbox.className = 'ac-msg-reasoning' + (o.streaming ? ' streaming' : '') + ' collapsed';
+    var rhead = document.createElement('div');
+    rhead.className = 'ac-reasoning-head';
+    if (o.streaming) {
+      var dot = document.createElement('span');
+      dot.className = 'ac-reasoning-dot';
+      rhead.appendChild(dot);
+    }
+    var rlabel = document.createElement('span');
+    rlabel.className = 'ac-reasoning-label';
+    if (o.streaming) {
+      rlabel.textContent = o.elapsedSec != null ? ('思考中 ' + o.elapsedSec.toFixed(1) + 's') : '思考中…';
+    } else if (o.durationMs && o.durationMs > 0) {
+      rlabel.textContent = '已深度思考 · ' + (o.durationMs / 1000).toFixed(1) + 's';
+    } else {
+      rlabel.textContent = '已深度思考';
+    }
+    var rtgl = document.createElement('button');
+    rtgl.type = 'button';
+    rtgl.className = 'ac-reasoning-toggle';
+    rtgl.textContent = '展开';
+    rtgl.addEventListener('click', function (e) {
+      e.stopPropagation();
+      rbox.classList.toggle('collapsed');
+      rbox.dataset.userToggled = '1';
+      rtgl.textContent = rbox.classList.contains('collapsed') ? '展开' : '收起';
+    });
+    rhead.appendChild(rlabel);
+    rhead.appendChild(rtgl);
+    var rbody = document.createElement('div');
+    rbody.className = 'ac-reasoning-body';
+    rbody.textContent = text || '';
+    rbox.appendChild(rhead);
+    rbox.appendChild(rbody);
+    return rbox;
+  }
+
   function appendMessageEl(m, streaming) {
+    var isPinned = Number(m.is_pinned) === 1;
     var el = document.createElement('div');
-    el.className = 'ac-msg ' + (m.role === 'user' ? 'user' : 'assistant');
+    el.className = 'ac-msg ' + (m.role === 'user' ? 'user' : 'assistant') + (isPinned ? ' is-pinned-msg' : '');
     el.dataset.id = m.id;
 
+    var gi = m.genInfo || (m.gen_info ? tryParseJson(m.gen_info) : null);
     var speaker = m.speaker_role_id ? state.roles.filter(function (r) { return r.id === m.speaker_role_id; })[0] : null;
     var avatarSrc = speaker ? speaker.avatar : (m.speaker_avatar || '');
     var avatar = document.createElement('div');
     avatar.className = 'ac-msg-avatar';
     if (m.role === 'user') {
-      avatar.textContent = '🧑';
+      avatar.textContent = '我';
     } else if (avatarSrc) {
       var avImg = document.createElement('img');
       avImg.src = avatarSrc;
       avImg.alt = '';
-      avImg.onerror = function () { avatar.textContent = '🎭'; };
+      avImg.onerror = function () { avatar.textContent = 'AI'; };
       avatar.appendChild(avImg);
     } else {
-      avatar.textContent = (speaker || m.speaker_name) ? '🎭' : '🤖';
+      avatar.textContent = (speaker || m.speaker_name) ? (speaker ? speaker.name : m.speaker_name).slice(0, 1) : 'AI';
     }
 
     var body = document.createElement('div');
@@ -877,7 +989,6 @@
       var mtag = document.createElement('span');
       mtag.className = 'ac-msg-model-tag';
       mtag.textContent = m.model;
-      var gi = m.genInfo || (m.gen_info ? tryParseJson(m.gen_info) : null);
       if (gi) {
         var parts = [];
         if (gi.finish_reason) parts.push('结束：' + gi.finish_reason);
@@ -899,48 +1010,87 @@
       }
       meta.appendChild(ttag);
     }
-    var actions = document.createElement('span');
-    actions.className = 'ac-msg-actions';
-    buildMsgActions(actions, m);
-    meta.appendChild(actions);
     body.appendChild(meta);
+
+    // 引用回复来源条（可点击定位并闪烁原消息）
+    if (m.quoted_message_id) {
+      var qTarget = state.messages.filter(function (x) { return String(x.id) === String(m.quoted_message_id); })[0];
+      if (qTarget) {
+        var qRef = document.createElement('button');
+        qRef.type = 'button';
+        qRef.className = 'ac-msg-quote-ref';
+        var qExcerpt = String(qTarget.content || '').replace(/\s+/g, ' ').trim().slice(0, 80) || '[图片/附件]';
+        qRef.textContent = '回复 ' + (qTarget.role === 'assistant' ? 'AI' : '我') + '：' + qExcerpt;
+        qRef.addEventListener('click', function () {
+          if (window.AiChatEnhance) AiChatEnhance.scrollToMessage(qTarget.id);
+        });
+        body.appendChild(qRef);
+      }
+    }
+
+    // 统一拆分原生 reasoning 与正文内嵌 <think>...</think>
+    var displayBodyText = m.content || '';
+    var combinedReasoning = String(m.reasoning || '').trim();
+    if (m.role === 'assistant' && !m.isImage && window.AiChatRenderer && typeof AiChatRenderer.splitThinkTags === 'function') {
+      var parsedThink = AiChatRenderer.splitThinkTags(displayBodyText);
+      if (parsedThink.thinking) {
+        combinedReasoning = combinedReasoning ? (combinedReasoning + '\n\n' + parsedThink.thinking) : parsedThink.thinking;
+      }
+      displayBodyText = parsedThink.body;
+    }
+
+    if (m.role === 'assistant' && combinedReasoning && !streaming) {
+      body.appendChild(createReasoningBox(combinedReasoning, {
+        streaming: false,
+        durationMs: gi && gi.duration_ms ? gi.duration_ms : null
+      }));
+    }
+
+    // 用户附件展示（图片缩略图灯箱 + 文本文件标签）
+    if (m.role === 'user' && gi && Array.isArray(gi.attachments) && gi.attachments.length) {
+      var imgAtts = gi.attachments.filter(function (a) { return a && a.type === 'image' && a.url; });
+      var fileAtts = gi.attachments.filter(function (a) { return a && a.type !== 'image' && a.name; });
+      if (imgAtts.length) {
+        var grid = document.createElement('div');
+        grid.className = 'ac-msg-attach-grid';
+        imgAtts.forEach(function (att) {
+          var th = document.createElement('img');
+          th.src = att.url;
+          th.alt = att.name || '图片附件';
+          th.loading = 'lazy';
+          th.addEventListener('click', function () {
+            if (window.AiChatEnhance) AiChatEnhance.openImageLightbox(att.url, att.name || '');
+            else window.open(att.url, '_blank');
+          });
+          grid.appendChild(th);
+        });
+        body.appendChild(grid);
+      }
+      if (fileAtts.length) {
+        var fWrap = document.createElement('div');
+        fWrap.className = 'ac-msg-attach-files';
+        fileAtts.forEach(function (att) {
+          var chip = document.createElement('span');
+          chip.className = 'ac-msg-attach-file';
+          var sz = (window.AiChatEnhance && att.size) ? (' · ' + AiChatEnhance.formatSize(att.size)) : '';
+          chip.textContent = '📄 ' + att.name + sz;
+          fWrap.appendChild(chip);
+        });
+        body.appendChild(fWrap);
+      }
+    }
 
     var content = document.createElement('div');
     content.className = 'ac-msg-content';
-    // 持久化的思维链：折叠展示（默认收起）
-    if (m.role === 'assistant' && m.reasoning && !streaming) {
-      var rbox = document.createElement('div');
-      rbox.className = 'ac-msg-reasoning collapsed';
-      var rhead = document.createElement('div');
-      rhead.className = 'ac-reasoning-head';
-      var rlabel = document.createElement('span');
-      rlabel.className = 'ac-reasoning-label';
-      rlabel.textContent = '已深度思考';
-      var rtgl = document.createElement('button');
-      rtgl.type = 'button';
-      rtgl.className = 'ac-reasoning-toggle';
-      rtgl.textContent = '展开';
-      rtgl.addEventListener('click', function (e) {
-        e.stopPropagation();
-        rbox.classList.toggle('collapsed');
-        rtgl.textContent = rbox.classList.contains('collapsed') ? '展开' : '收起';
-      });
-      rhead.appendChild(rlabel);
-      rhead.appendChild(rtgl);
-      var rbody = document.createElement('div');
-      rbody.className = 'ac-reasoning-body';
-      rbody.textContent = m.reasoning;
-      rbox.appendChild(rhead);
-      rbox.appendChild(rbody);
-      body.appendChild(rbox);
-    }
     if (m.isImage && m.imageUrl) {
-      // 图片消息：显示图片
       var img = document.createElement('img');
       img.src = m.imageUrl;
       img.alt = m.imagePrompt || '生成的图片';
-      img.style.cssText = 'max-width:100%;border-radius:8px;cursor:pointer;';
-      img.onclick = function () { window.open(m.imageUrl, '_blank'); };
+      img.style.cssText = 'max-width:100%;border-radius:10px;cursor:pointer;';
+      img.onclick = function () {
+        if (window.AiChatEnhance) AiChatEnhance.openImageLightbox(m.imageUrl, m.imagePrompt || '');
+        else window.open(m.imageUrl, '_blank');
+      };
       content.appendChild(img);
       if (m.imagePrompt) {
         var caption = document.createElement('div');
@@ -949,21 +1099,48 @@
         content.appendChild(caption);
       }
     } else if (m.isImage && m.status === 'generating') {
-      // 生成中占位
       content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);"><div class="ac-loading"></div>正在生成场景图片…</div>';
+    } else if (m.role === 'assistant' && m.status !== 'error' && m.status !== 'stopped' && displayBodyText) {
+      if (window.AiChatRenderer && typeof AiChatRenderer.renderMarkdownContent === 'function') {
+        AiChatRenderer.renderMarkdownContent(content, displayBodyText, {
+          streaming: !!streaming,
+          applyRegex: streaming ? null : applyDisplayRegex
+        });
+      } else {
+        content.textContent = displayBodyText;
+      }
     } else {
-      content.textContent = m.content || '';
+      content.textContent = displayBodyText;
     }
     if (m.status === 'error') content.classList.add('error');
     if (m.status === 'stopped') content.classList.add('stopped');
     body.appendChild(content);
 
+    // 底部独立操作条（仅非流式态渲染，保持版面干净利落）
+    if (!streaming && !m.isImage) {
+      var actionsBar = document.createElement('div');
+      actionsBar.className = 'ac-msg-actions-bar';
+      var actions = document.createElement('div');
+      actions.className = 'ac-msg-actions';
+      buildMsgActions(actions, m, el);
+      actionsBar.appendChild(actions);
+      if (m.role === 'assistant' && gi && (gi.tps || gi.duration_ms)) {
+        var stag = document.createElement('span');
+        stag.className = 'ac-msg-speed-tag';
+        var spParts = [];
+        if (gi.tps) spParts.push(gi.tps + ' tok/s');
+        if (gi.duration_ms) spParts.push((gi.duration_ms / 1000).toFixed(1) + 's');
+        stag.textContent = spParts.join(' · ');
+        actionsBar.appendChild(stag);
+      }
+      body.appendChild(actionsBar);
+    }
+
     el.appendChild(avatar);
     el.appendChild(body);
     els.acMessages.appendChild(el);
 
-    // 流式结束前保持纯文本；结束后渲染 markdown
-    if (!streaming && m.role === 'assistant' && m.status !== 'error' && m.status !== 'stopped' && m.content) {
+    if (!streaming && m.role === 'assistant' && m.status !== 'error' && m.status !== 'stopped' && displayBodyText && !window.AiChatRenderer) {
       renderMarkdown(content);
     }
     return el;
@@ -1041,10 +1218,32 @@
     return role ? role.name : '';
   }
 
-  function buildMsgActions(container, m) {
+  function toggleMessagePin(m, btn, msgEl) {
+    if (!m || !m.id || typeof m.id !== 'number') {
+      showToast('该消息尚未落库，请稍候再收藏', 'warning');
+      return;
+    }
+    var nextPinned = Number(m.is_pinned) !== 1;
+    api('/ai-chat/api/messages/pin', { message_id: m.id, pinned: nextPinned }).then(function (json) {
+      m.is_pinned = (json.data && json.data.is_pinned) ? 1 : 0;
+      if (btn) {
+        btn.textContent = m.is_pinned ? '已收藏' : '收藏';
+        btn.classList.toggle('is-active', !!m.is_pinned);
+      }
+      if (msgEl) msgEl.classList.toggle('is-pinned-msg', !!m.is_pinned);
+      showToast(m.is_pinned ? '已收藏消息' : '已取消收藏');
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function buildMsgActions(container, m, msgEl) {
     if (m.role === 'user') {
+      addAction(container, '引用', function (e) { e.stopPropagation(); if (window.AiChatEnhance) AiChatEnhance.setQuote(m); });
       addAction(container, '编辑', function (e) { e.stopPropagation(); editMessageInline(m); });
-      addAction(container, '复制', function (e) { e.stopPropagation(); copyToClipboard(m.content || '', '已复制'); });
+      var uCopy = addAction(container, '复制', function (e) {
+        e.stopPropagation();
+        if (window.AiChatRenderer) AiChatRenderer.copyWithFeedback(m.content || '', uCopy, '复制');
+        else copyToClipboard(m.content || '', '已复制');
+      });
       addAction(container, '删除', function (e) { e.stopPropagation(); deleteMessage(m); });
     } else {
       // TTS 朗读按钮
@@ -1061,10 +1260,20 @@
         });
         container.appendChild(ttsBtn);
       }
+      addAction(container, '引用', function (e) { e.stopPropagation(); if (window.AiChatEnhance) AiChatEnhance.setQuote(m); });
+      var pinBtn = addAction(container, Number(m.is_pinned) === 1 ? '已收藏' : '收藏', function (e) {
+        e.stopPropagation();
+        toggleMessagePin(m, pinBtn, msgEl);
+      });
+      if (Number(m.is_pinned) === 1) pinBtn.classList.add('is-active');
       addAction(container, '重生成', function (e) { e.stopPropagation(); regenerateMessage(m); });
       addAction(container, '滑动', function (e) { e.stopPropagation(); showSwipeUI(m, container); });
       addAction(container, '分叉', function (e) { e.stopPropagation(); forkAt(m); });
-      addAction(container, '复制', function (e) { e.stopPropagation(); copyToClipboard(m.content || '', '已复制'); });
+      var aCopy = addAction(container, '复制', function (e) {
+        e.stopPropagation();
+        if (window.AiChatRenderer) AiChatRenderer.copyWithFeedback(m.content || '', aCopy, '复制');
+        else copyToClipboard(m.content || '', '已复制');
+      });
       addAction(container, '删除', function (e) { e.stopPropagation(); deleteMessage(m); });
     }
   }
@@ -1076,6 +1285,7 @@
     btn.textContent = label;
     btn.addEventListener('click', onClick);
     container.appendChild(btn);
+    return btn;
   }
 
   function scrollToBottom(force) {
@@ -1101,8 +1311,15 @@
 
   function send() {
     if (state.streaming) return;
+    var attachState = window.AiChatEnhance ? AiChatEnhance.getPendingAttachments() : { uploading: false, items: [] };
+    if (attachState.uploading) {
+      showToast('附件仍在上传中，请稍候', 'warning');
+      return;
+    }
+    var pendingItems = attachState.items || [];
     var content = els.acInput.value.trim();
-    if (!content) return;
+    if (!content && !pendingItems.length) return;
+    if (!content && pendingItems.length) content = '请分析我上传的附件';
     if (!state.settings.aiEnabled) {
       showToast('AI 聊天功能暂未开放', 'error');
       return;
@@ -1112,6 +1329,8 @@
       showToast('今日对话次数已用完', 'error');
       return;
     }
+    var quoteObj = window.AiChatEnhance ? AiChatEnhance.getQuote() : null;
+    var quotedId = quoteObj && quoteObj.id ? quoteObj.id : null;
     // 同步置位：startStream 在微任务中才执行，若此时不置位，连点 Enter/发送按钮会重复发送同一内容
     state.streaming = true;
 
@@ -1119,7 +1338,7 @@
     if (state.currentConv) {
       convPromise = Promise.resolve(state.currentConv);
     } else {
-      convPromise = api('/ai-chat/api/conversations', { title: content.slice(0, 30) || '新对话' })
+      convPromise = api('/ai-chat/api/conversations', { title: '新对话' })
         .then(function (json) {
           var conv = json.data;
           state.conversations.unshift(conv);
@@ -1136,8 +1355,24 @@
       els.acInput.style.height = 'auto';
       updateTokenEstimate();
       clearSuggestions();
+      if (window.AiChatEnhance) {
+        AiChatEnhance.clearQuote();
+        AiChatEnhance.clearPendingAttachments();
+      }
+      var attachPreview = pendingItems.map(function (a) {
+        return a.type === 'image'
+          ? { type: 'image', filename: a.filename, name: a.name, url: a.url, mime: a.mime, size: a.size }
+          : { type: 'file', name: a.name, size: a.size };
+      });
       // 用户消息立即上屏
-      var userMsg = { id: 'u' + Date.now(), role: 'user', content: content, branch_id: conv.current_branch_id || 0 };
+      var userMsg = {
+        id: 'u' + Date.now(),
+        role: 'user',
+        content: content,
+        branch_id: conv.current_branch_id || 0,
+        quoted_message_id: quotedId,
+        genInfo: attachPreview.length ? { attachments: attachPreview } : null
+      };
       state.messages.push(userMsg);
       els.acEmpty.style.display = 'none';
       appendMessageEl(userMsg, false);
@@ -1153,7 +1388,10 @@
         scrollToBottom(true);
       }
 
-      startStream('/ai-chat/api/send', { conversation_id: conv.id, content: content }, assistantMsg);
+      var sendPayload = { conversation_id: conv.id, content: content };
+      if (quotedId) sendPayload.quoted_message_id = quotedId;
+      if (pendingItems.length) sendPayload.attachments = pendingItems;
+      startStream('/ai-chat/api/send', sendPayload, assistantMsg);
     }).catch(function (err) {
       state.streaming = false;
       showToast(err.message, 'error');
@@ -1235,36 +1473,38 @@
     var lastEl = placeholderMsg ? els.acMessages.lastElementChild : null;
     var typingEl = appendTypingDots();
     var noReply = false;
+    var streamStartMs = Date.now();
 
     function updateContent(text) {
       var contentEl = lastEl && lastEl.querySelector('.ac-msg-content');
-      if (contentEl) {
+      if (!contentEl) return;
+      if (typingEl && text) { typingEl.remove(); typingEl = null; }
+      if (window.AiChatRenderer && typeof AiChatRenderer.renderMarkdownContent === 'function') {
+        AiChatRenderer.renderMarkdownContent(contentEl, text, { streaming: true });
+      } else {
         contentEl.textContent = text;
-        contentEl.classList.add('streaming');
-        scrollToBottom();
       }
+      contentEl.classList.add('streaming');
+      scrollToBottom();
     }
 
-    // 思维链（reasoning_content）流式渲染：折叠盒展示，默认收起（点「展开」才看原文）
+    // 思维链（reasoning_content 或 <think> 标签）流式渲染：折叠盒展示 + 实时计时
     function updateReasoning(text) {
       if (!lastEl) return;
       var body = lastEl.querySelector('.ac-msg-body');
       if (!body) return;
       var box = body.querySelector('.ac-msg-reasoning');
       if (!box) {
-        box = document.createElement('div');
-        box.className = 'ac-msg-reasoning streaming collapsed';
-        box.innerHTML = '<div class="ac-reasoning-head"><span class="ac-reasoning-dot"></span><span class="ac-reasoning-label">思考中…</span><button type="button" class="ac-reasoning-toggle">展开</button></div><div class="ac-reasoning-body"></div>';
+        box = createReasoningBox(text, { streaming: true, elapsedSec: (Date.now() - streamStartMs) / 1000 });
         var contentEl = body.querySelector('.ac-msg-content');
         if (contentEl) body.insertBefore(box, contentEl); else body.appendChild(box);
-        var tgl = box.querySelector('.ac-reasoning-toggle');
-        tgl.addEventListener('click', function () {
-          box.classList.toggle('collapsed');
-          box.dataset.userToggled = '1';
-          tgl.textContent = box.classList.contains('collapsed') ? '展开' : '收起';
-        });
+      } else {
+        var rlbl = box.querySelector('.ac-reasoning-label');
+        if (rlbl && box.classList.contains('streaming')) {
+          rlbl.textContent = '思考中 ' + ((Date.now() - streamStartMs) / 1000).toFixed(1) + 's';
+        }
+        box.querySelector('.ac-reasoning-body').textContent = text;
       }
-      box.querySelector('.ac-reasoning-body').textContent = text;
       scrollToBottom();
     }
 
@@ -1275,20 +1515,31 @@
       box.classList.remove('streaming');
       if (box.dataset.userToggled !== '1') box.classList.add('collapsed');
       var label = box.querySelector('.ac-reasoning-label');
-      if (label) label.textContent = '已深度思考';
+      if (label) {
+        var dur = (currentMsg && currentMsg.genInfo && currentMsg.genInfo.duration_ms) || (Date.now() - streamStartMs);
+        label.textContent = '已深度思考 · ' + (dur / 1000).toFixed(1) + 's';
+      }
       var tgl = box.querySelector('.ac-reasoning-toggle');
       if (tgl) tgl.textContent = box.classList.contains('collapsed') ? '展开' : '收起';
     }
 
-    // 平滑节流渲染（RP-Hub api-utils.js:365 / SillyTavern sse-stream 式）：
-    // 累积增量，~60ms 批量刷新一次，避免快流逐字渲染抖动；结束时立即 flush。
+    // 平滑节流渲染：累积增量 ~80ms 批量增量刷新 Markdown，避免快流抖动；结束时立即 flush
     var renderTimer = null;
     var renderDirty = false;
     function flushRender() {
       renderDirty = false;
       if (!currentMsg || !lastEl) return;
-      if (currentMsg.content) updateContent(currentMsg.content);
-      if (currentMsg.reasoning) updateReasoning(currentMsg.reasoning);
+      var bodyText = currentMsg.content || '';
+      var thinkText = String(currentMsg.reasoning || '').trim();
+      if (bodyText && window.AiChatRenderer && typeof AiChatRenderer.splitThinkTags === 'function') {
+        var parsed = AiChatRenderer.splitThinkTags(bodyText);
+        if (parsed.thinking) {
+          thinkText = thinkText ? (thinkText + '\n\n' + parsed.thinking) : parsed.thinking;
+        }
+        bodyText = parsed.body;
+      }
+      if (thinkText) updateReasoning(thinkText);
+      if (bodyText) updateContent(bodyText);
     }
     function scheduleRender() {
       renderDirty = true;
@@ -1296,7 +1547,7 @@
       renderTimer = setTimeout(function () {
         renderTimer = null;
         if (renderDirty) flushRender();
-      }, 60);
+      }, 80);
     }
     function stopRenderTimer() {
       if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
@@ -1446,6 +1697,23 @@
     return dots;
   }
 
+  function requestAutoTitle(conv) {
+    if (!conv || !conv.id) return;
+    if (conv.title !== '新对话' && conv.title !== '新群聊') return;
+    if (state.messages.length < 2) return;
+    api('/ai-chat/api/conversations/auto-title', { id: conv.id }, 15000).then(function (json) {
+      var d = json && json.data;
+      if (!d || !d.updated || !d.title) return;
+      var target = state.conversations.filter(function (c) { return c.id === conv.id; })[0];
+      if (target) target.title = d.title;
+      if (state.currentConv && state.currentConv.id === conv.id) {
+        state.currentConv.title = d.title;
+        if (els.acConvTitle) els.acConvTitle.textContent = d.title;
+      }
+      renderConversations();
+    }).catch(function () { /* 静默失败不打扰对话 */ });
+  }
+
   function finalizeMessage(m, placeholderEl) {
     // 移除流式占位气泡（m.id 已被服务端 id 覆盖，DOM 上的临时 id 对不上，需用元素引用判断）
     if (placeholderEl && placeholderEl.parentNode) placeholderEl.remove();
@@ -1453,6 +1721,11 @@
     updateConvTokens();
     // 刷新会话列表（标题/计数可能变化）与配额，保持当前会话选中
     var convId = state.currentConv ? state.currentConv.id : null;
+    var doneConv = state.currentConv;
+    // 首轮回复完成后静默生成精简标题（不扣配额）
+    if (doneConv && m.role === 'assistant' && m.status === 'done') {
+      requestAutoTitle(doneConv);
+    }
     // 预测与 bootstrap 解耦：即使会话列表刷新失败，每轮回复后也必须重新拉一次建议
     fetchPredictions();
     loadBootstrap({ autoSelect: false })
@@ -3352,7 +3625,8 @@
 
   function closeAllModals() {
     ['acRoleModal', 'acRoleCreateModal', 'acRoleUrlModal', 'acWorldEditModal', 'acBranchModal',
-      'acShareModal', 'acPromptModal', 'acModelModal', 'acTemplateModal', 'acPresetSaveModal', 'acContextModal', 'acRegexModal', 'acHelpModal']
+      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal',
+      'acTemplateModal', 'acPresetSaveModal', 'acContextModal', 'acRegexModal', 'acHelpModal']
       .forEach(hideModal);
   }
 
@@ -3406,6 +3680,7 @@
   els.acSend.addEventListener('click', send);
   els.acStop.addEventListener('click', stopStream);
   els.acInput.addEventListener('keydown', function (e) {
+    if (window.AiChatEnhance && AiChatEnhance.handleSlashKeydown(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
@@ -3415,7 +3690,7 @@
   // 输入框自适应高度 + token 估算
   function autoResizeInput() {
     els.acInput.style.height = 'auto';
-    els.acInput.style.height = Math.min(els.acInput.scrollHeight, 180) + 'px';
+    els.acInput.style.height = Math.min(els.acInput.scrollHeight, 190) + 'px';
     updateTokenEstimate();
   }
   function updateTokenEstimate() {
@@ -3519,22 +3794,116 @@
     }
   });
 
-  // 移动端侧栏
-  els.acMenuBtn.addEventListener('click', function () {
-    els.acSidebar.classList.toggle('open');
-  });
+  // 侧边栏折叠（桌面）与抽屉（移动端）
+  function closeMobileSidebar() {
+    if (els.acSidebar) els.acSidebar.classList.remove('open');
+    if (els.acSidebarBackdrop) els.acSidebarBackdrop.hidden = true;
+  }
+  function setSidebarCollapsed(collapsed) {
+    if (!els.acApp) return;
+    els.acApp.classList.toggle('sidebar-collapsed', !!collapsed);
+    try { localStorage.setItem('ac_sidebar_collapsed', collapsed ? '1' : '0'); } catch (e) { /* ignore */ }
+  }
+  function toggleSidebar() {
+    if (window.innerWidth <= 820) {
+      var open = els.acSidebar.classList.toggle('open');
+      if (els.acSidebarBackdrop) els.acSidebarBackdrop.hidden = !open;
+    } else {
+      setSidebarCollapsed(!els.acApp.classList.contains('sidebar-collapsed'));
+    }
+  }
+  try {
+    if (window.innerWidth > 820 && localStorage.getItem('ac_sidebar_collapsed') === '1') {
+      els.acApp.classList.add('sidebar-collapsed');
+    }
+  } catch (e) { /* ignore */ }
+
+  if (els.acMenuBtn) els.acMenuBtn.addEventListener('click', toggleSidebar);
+  if (els.acSidebarCollapse) els.acSidebarCollapse.addEventListener('click', toggleSidebar);
+  if (els.acSidebarExpand) els.acSidebarExpand.addEventListener('click', function () { setSidebarCollapsed(false); });
+  if (els.acSidebarBackdrop) els.acSidebarBackdrop.addEventListener('click', closeMobileSidebar);
+  if (els.acConvTitle) els.acConvTitle.addEventListener('click', startTopbarTitleRename);
+
   document.addEventListener('click', function (e) {
     if (window.innerWidth <= 820 && els.acSidebar.classList.contains('open') &&
-        !els.acSidebar.contains(e.target) && e.target !== els.acMenuBtn) {
-      els.acSidebar.classList.remove('open');
+        !els.acSidebar.contains(e.target) && e.target !== els.acMenuBtn && !(els.acMenuBtn && els.acMenuBtn.contains(e.target))) {
+      closeMobileSidebar();
     }
   });
 
-  // ============ 我的 API 模型卡片 ============
-  els.acModelsToggle.addEventListener('click', function () {
-    var collapsed = els.acModelsBody.classList.toggle('collapsed');
-    els.acModelsToggle.textContent = collapsed ? '展开 ▾' : '收起 ▴';
-  });
+  // ============ 我的 API 模型配置弹窗 ============
+  if (els.acModelsToggle) {
+    els.acModelsToggle.addEventListener('click', function () {
+      showModal('acMyModelsModal');
+    });
+  }
+  if (els.acOpenMyModelsFromPicker) {
+    els.acOpenMyModelsFromPicker.addEventListener('click', function () {
+      hideModal('acModelModal');
+      showModal('acMyModelsModal');
+    });
+  }
+  if (els.acAppearanceBtn) {
+    els.acAppearanceBtn.addEventListener('click', function () {
+      if (window.AiAppearance && typeof AiAppearance.open === 'function') AiAppearance.open();
+      else if (window.ACAppearance && typeof window.ACAppearance.openPanel === 'function') window.ACAppearance.openPanel();
+    });
+  }
+  if (els.acCmdOpenBtn) {
+    els.acCmdOpenBtn.addEventListener('click', function () {
+      if (window.AiChatEnhance) AiChatEnhance.openCmdPalette();
+    });
+  }
+  if (els.acInChatSearchBtn) {
+    els.acInChatSearchBtn.addEventListener('click', function () {
+      if (window.AiChatEnhance) AiChatEnhance.toggleInChatSearch();
+    });
+  }
+  if (els.acPinnedBtn) {
+    els.acPinnedBtn.addEventListener('click', function () {
+      if (window.AiChatEnhance) AiChatEnhance.openPinnedModal(state.messages);
+    });
+  }
+
+  // 底部更多工具弹层
+  if (els.acMoreToolsBtn && els.acMorePopover) {
+    els.acMoreToolsBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      els.acMorePopover.hidden = !els.acMorePopover.hidden;
+    });
+    els.acMorePopover.addEventListener('click', function (e) {
+      if (e.target.closest('button')) els.acMorePopover.hidden = true;
+    });
+    document.addEventListener('click', function (e) {
+      if (!els.acMorePopover.hidden && !els.acMorePopover.contains(e.target) && e.target !== els.acMoreToolsBtn && !els.acMoreToolsBtn.contains(e.target)) {
+        els.acMorePopover.hidden = true;
+      }
+    });
+  }
+
+  // 回到底部悬浮按钮
+  if (els.acMessages && els.acScrollBottom) {
+    els.acMessages.addEventListener('scroll', function () {
+      var dist = els.acMessages.scrollHeight - els.acMessages.scrollTop - els.acMessages.clientHeight;
+      els.acScrollBottom.hidden = dist <= 120;
+    });
+    els.acScrollBottom.addEventListener('click', function () {
+      els.acMessages.scrollTo({ top: els.acMessages.scrollHeight, behavior: 'smooth' });
+    });
+  }
+
+  // 欢迎页快捷提示词卡片
+  if (els.acStarterGrid) {
+    els.acStarterGrid.querySelectorAll('.ac-starter-card').forEach(function (card) {
+      card.addEventListener('click', function () {
+        var prompt = card.getAttribute('data-prompt') || '';
+        if (!prompt || !els.acInput) return;
+        els.acInput.value = prompt;
+        autoResizeInput();
+        send();
+      });
+    });
+  }
 
   els.acModelAddBtn.addEventListener('click', function () {
     els.acModelAddRow.hidden = false;
@@ -3681,7 +4050,9 @@
   function syncThemeBtn() {
     if (!els.acThemeBtn) return;
     var dark = document.documentElement.getAttribute('data-theme') === 'dark';
-    els.acThemeBtn.innerHTML = dark ? '☀️ <span>日间</span>' : '🌙 <span>夜间</span>';
+    els.acThemeBtn.innerHTML = dark
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
     els.acThemeBtn.title = dark ? '切换到浅色' : '切换到深色';
   }
   function applyTheme(theme) {
@@ -4014,10 +4385,12 @@
   function showPanel() {
     if (els.acPanel) els.acPanel.classList.remove('collapsed');
     if (els.acPanelToggle) els.acPanelToggle.classList.add('active');
+    try { localStorage.setItem('ac_panel_open', '1'); } catch (e) { /* ignore */ }
   }
   function hidePanel() {
     if (els.acPanel) els.acPanel.classList.add('collapsed');
     if (els.acPanelToggle) els.acPanelToggle.classList.remove('active');
+    try { localStorage.setItem('ac_panel_open', '0'); } catch (e) { /* ignore */ }
   }
   function switchPanelTab(name) {
     document.querySelectorAll('.ac-panel-tab').forEach(function (t) {
@@ -4039,8 +4412,11 @@
     tab.addEventListener('click', function () { switchPanelTab(tab.getAttribute('data-panel')); });
   });
 
-  // 面板默认折叠（移动端）
-  if (window.innerWidth <= 820) hidePanel();
+  // 右侧高级面板默认折叠（记忆用户上次展开状态）
+  try {
+    if (window.innerWidth > 1100 && localStorage.getItem('ac_panel_open') === '1') showPanel();
+    else hidePanel();
+  } catch (e) { hidePanel(); }
 
   function populatePanel() {
     var conv = state.currentConv;
@@ -4746,8 +5122,39 @@
     els.acImageGenBtn.addEventListener('click', generateSceneImage);
   }
 
-  // 初始化 TTS
+  // 初始化 TTS 与交互增强套件
   initTts();
+  if (window.AiChatEnhance && typeof AiChatEnhance.init === 'function') {
+    AiChatEnhance.init({
+      getCsrfToken: function () { return csrfToken; },
+      getState: function () { return state; },
+      onAction: function (action, payload) {
+        if (action === 'newChat') { if (els.acNewChat) els.acNewChat.click(); }
+        else if (action === 'newGroup') { if (els.acNewGroup) els.acNewGroup.click(); }
+        else if (action === 'toggleSidebar') toggleSidebar();
+        else if (action === 'toggleTheme') { if (els.acThemeBtn) els.acThemeBtn.click(); }
+        else if (action === 'openMyModels') showModal('acMyModelsModal');
+        else if (action === 'openAppearance') {
+          if (window.AiAppearance && typeof AiAppearance.open === 'function') AiAppearance.open();
+          else if (window.ACAppearance && typeof window.ACAppearance.openPanel === 'function') window.ACAppearance.openPanel();
+        }
+        else if (action === 'contextPreview') { if (els.acContextPreview) els.acContextPreview.click(); }
+        else if (action === 'exportChat') exportChatHistory();
+        else if (action === 'selectConv' && payload) selectConversation(payload);
+        else if (action === 'startRole' && payload) startWithRole(payload);
+        else if (action === 'openModel') openModelModal();
+        else if (action === 'openRole') openRoleModal();
+        else if (action === 'genImage') generateSceneImage();
+        else if (action === 'openPrompt') { if (canPickPrompt) openPromptPicker(); else showToast('当前账户无提示词库权限', 'warning'); }
+        else if (action === 'compress') compressConversation();
+        else if (action === 'clearInput') {
+          if (els.acInput) { els.acInput.value = ''; autoResizeInput(); }
+          AiChatEnhance.clearPendingAttachments();
+          AiChatEnhance.clearQuote();
+        }
+      }
+    });
+  }
 
   // 初始化
   loadBootstrap().catch(function (err) {

@@ -11,6 +11,8 @@
  */
 const express = require('express');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../config/database');
 const { isAuthenticated, hasFrontendPermission, hasPermKey } = require('../middlewares/auth');
@@ -119,11 +121,11 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
   // 导出角色卡为独立高危权限；导入他人分享的卡永远不可导出（防内容外溢）
   const canExportCards = user.role === 'super_admin' || hasPermKey(res.locals.userPermissions || [], 'aichat.export');
   const canGenerateImage = user.role === 'super_admin' || hasPermKey(res.locals.userPermissions || [], 'imagegen.use');
-  const conversations = queryAll(db, `SELECT id, title, model, role_id, system_prompt, message_count,
+  const conversations = queryAll(db, `SELECT id, title, model, role_id, system_prompt, status, message_count,
       memory_enabled, memory_mode, rag_enabled, current_branch_id, updated_at,
       gen_temperature, gen_top_p, gen_top_k, gen_frequency_penalty, gen_presence_penalty, gen_max_tokens,
       author_note, author_note_depth, prompt_template_id, is_group, group_members, group_mode, book_imported
-    FROM ai_conversations WHERE user_id = ? ORDER BY updated_at DESC, id DESC`, [user.id]);
+    FROM ai_conversations WHERE user_id = ? ORDER BY (status = 'pinned') DESC, updated_at DESC, id DESC`, [user.id]);
   const roleRows = queryAll(db, `SELECT * FROM ai_roles WHERE ${ROLE_VISIBLE_WHERE}
     ORDER BY is_official DESC, sort_order ASC, id ASC`, [user.id, user.id]);
   // 角色卡走 lean 视图：不下发设定/世界书全文（上百张官方卡会撑爆首屏），需要时按 id 拉详情
@@ -238,6 +240,93 @@ router.post('/ai-chat/api/conversations/rename', isAuthenticated, hasFrontendPer
   if (!conv) return res.status(404).json({ error: '会话不存在' });
   aiChatService.renameConversation(req.db, conv, req.body.title);
   res.json({ success: true });
+});
+
+// 置顶 / 取消置顶会话（复用 status = 'pinned' / 'active'）
+router.post('/ai-chat/api/conversations/pin', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.body.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const pinned = req.body.pinned === true || req.body.pinned === 1 || req.body.pinned === '1';
+  const status = aiChatService.pinConversation(req.db, conv, pinned);
+  res.json({ success: true, data: { id: conv.id, status } });
+});
+
+// 首轮对话智能自动命名（不计站内配额，失败静默降级首句截断）
+router.post('/ai-chat/api/conversations/auto-title', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.body.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  try {
+    const out = await aiChatService.autoGenerateTitle(req.db, req.session.user, conv, Boolean(req.body.force));
+    res.json({ success: true, data: { id: conv.id, title: out.title, updated: out.updated } });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '自动命名失败' });
+  }
+});
+
+// 多模态图片附件上传（私有目录 + 魔数校验 + ≤5MB）
+const ATTACH_MAX_BYTES = 5 * 1024 * 1024;
+const ATTACH_ALLOWED_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+const ATTACH_SAFE_RE = /^[a-f0-9-]+\.(png|jpg|jpeg|webp|gif)$/i;
+
+function verifyImageMagic(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: 'png', mime: 'image/png' };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return { ext: 'gif', mime: 'image/gif' };
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
+
+router.post('/ai-chat/api/attachments', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  const rawDataUrl = String((req.body && req.body.dataUrl) || '').trim();
+  const match = rawDataUrl.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return res.status(400).json({ error: '仅支持 PNG / JPG / WebP / GIF 图片附件' });
+  let buf;
+  try {
+    buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  } catch (e) {
+    return res.status(400).json({ error: '图片数据格式无效' });
+  }
+  if (!buf.length || buf.length > ATTACH_MAX_BYTES) {
+    return res.status(400).json({ error: '单张图片大小须在 5MB 以内' });
+  }
+  const detected = verifyImageMagic(buf);
+  if (!detected || !ATTACH_ALLOWED_EXT.has(detected.ext)) {
+    return res.status(400).json({ error: '图片内容校验失败（非有效图片文件）' });
+  }
+  const dir = path.resolve(aiChatService.getAttachmentDir(req.session.user.id));
+  await fs.promises.mkdir(dir, { recursive: true });
+  const filename = `${crypto.randomUUID()}.${detected.ext}`;
+  const fullPath = path.resolve(dir, filename);
+  if (!fullPath.startsWith(dir + path.sep)) {
+    return res.status(400).json({ error: '非法文件名' });
+  }
+  await fs.promises.writeFile(fullPath, buf);
+  const safeName = String((req.body && req.body.name) || filename).replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+  res.json({
+    success: true,
+    data: {
+      filename,
+      name: safeName,
+      mime: detected.mime,
+      size: buf.length,
+      url: '/ai-chat/api/attachments/' + filename
+    }
+  });
+});
+
+// 多模态图片附件私有鉴权读取（仅本人可访问）
+router.get('/ai-chat/api/attachments/:filename', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  if (!ATTACH_SAFE_RE.test(filename)) return res.status(404).end();
+  const dir = path.resolve(aiChatService.getAttachmentDir(req.session.user.id));
+  const fullPath = path.resolve(dir, filename);
+  if (!fullPath.startsWith(dir + path.sep) || !fs.existsSync(fullPath)) {
+    return res.status(404).end();
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.sendFile(fullPath);
 });
 
 // 切换会话角色（空会话切换角色时自动注入该角色的开场白）
@@ -399,7 +488,7 @@ router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFronte
   const conv = aiChatService.getOwnConversation(db, user, parseInt(req.params.id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
   const branchId = conv.current_branch_id || 0;
-  const messages = queryAll(db, 'SELECT id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, is_pinned, created_at, alternate_of, is_active, speaker_role_id, is_image, image_url, reasoning, gen_info FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id ASC', [conv.id, branchId]);
+  const messages = queryAll(db, 'SELECT id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, is_pinned, quoted_message_id, created_at, alternate_of, is_active, speaker_role_id, is_image, image_url, reasoning, gen_info FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id ASC', [conv.id, branchId]);
   const branches = queryAll(db, 'SELECT id, name, parent_message_id, created_at FROM ai_branches WHERE conversation_id = ? ORDER BY id ASC', [conv.id]);
   const worldBook = queryAll(db, 'SELECT id, key, content, position, enabled, constant, sort_order, secondary_keys, selective, probability, depth FROM ai_world_book WHERE conversation_id = ? ORDER BY sort_order ASC, id ASC', [conv.id]);
   const summaries = queryAll(db, "SELECT id, content, created_at FROM ai_memories WHERE conversation_id = ? AND type = 'summary' ORDER BY id ASC", [conv.id]);
@@ -454,12 +543,15 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
       stream: streamEnabled,
       signal,
       speakerRoleId: parseInt(req.body.speaker_role_id, 10) || undefined,
+      quotedMessageId: parseInt(req.body.quoted_message_id, 10) || null,
+      attachments: Array.isArray(req.body.attachments) ? req.body.attachments : [],
       onDelta: streamEnabled ? delta => sendEvent('delta', { delta }) : undefined,
       onReasoning: streamEnabled && reasoningOn ? delta => sendEvent('reasoning', { delta }) : undefined,
       onContinue: streamEnabled ? info => sendEvent('continue', info) : undefined,
       onSpeaker: isGroup ? sp => sendEvent('speaker', sp) : undefined,
       onResult: isGroup ? (r, sp) => sendEvent('message', {
-        id: r.messageId, content: r.content, tokens: r.tokens, inputTokens: r.inputTokens, outputTokens: r.outputTokens, model: r.model, quota: r.quota,
+        id: r.messageId, content: r.content, tokens: r.tokens, inputTokens: r.inputTokens, outputTokens: r.outputTokens,
+        model: r.model, quota: r.quota, reasoning: r.reasoning, gen_info: r.genInfo,
         speaker_role_id: sp.id, speaker_name: sp.name
       }) : undefined
     });
@@ -468,7 +560,11 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
       return;
     }
     if (!isGroup) {
-      sendEvent('message', { id: result.messageId, content: result.content, tokens: result.tokens, inputTokens: result.inputTokens, outputTokens: result.outputTokens, model: result.model, quota: result.quota });
+      sendEvent('message', {
+        id: result.messageId, content: result.content, tokens: result.tokens,
+        inputTokens: result.inputTokens, outputTokens: result.outputTokens,
+        model: result.model, quota: result.quota, reasoning: result.reasoning, gen_info: result.genInfo
+      });
     }
     sendEvent('done', { aborted: !!result.aborted });
   });
@@ -534,6 +630,15 @@ router.post('/ai-chat/api/predict', isAuthenticated, hasFrontendPermission('aich
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message || '预测失败' });
   }
+});
+
+// 收藏 / 取消收藏消息（复用 ai_messages.is_pinned）
+router.post('/ai-chat/api/messages/pin', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const { msg, conv } = aiChatService.getOwnMessage(req.db, req.session.user, parseInt(req.body.message_id || req.body.id, 10)) || {};
+  if (!msg) return res.status(404).json({ error: '消息不存在' });
+  const pinned = req.body.pinned === true || req.body.pinned === 1 || req.body.pinned === '1';
+  const val = aiChatService.pinMessage(req.db, conv, msg, pinned);
+  res.json({ success: true, data: { id: msg.id, is_pinned: val } });
 });
 
 // 编辑消息

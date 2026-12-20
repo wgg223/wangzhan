@@ -58,13 +58,27 @@ function depthAllows(script, depthFromEnd) {
   return true;
 }
 
-// prompt 侧：逐条应用（按深度范围），返回新数组，不改原数组
+// prompt 侧：逐条应用（按深度范围），返回新数组，不改原数组；兼容多模态 content 数组
 function applyPromptRegex(messages, scripts) {
   const list = (scripts || []).filter(s => placementIncludes(s, 'prompt'));
   if (!list.length) return messages;
   const len = messages.length;
   return messages.map((m, idx) => {
     const depthFromEnd = len - 1 - idx;
+    if (Array.isArray(m.content)) {
+      let changed = false;
+      const nextParts = m.content.map(part => {
+        if (!part || part.type !== 'text') return part;
+        let text = String(part.text == null ? '' : part.text);
+        list.forEach(s => { if (depthAllows(s, depthFromEnd)) text = applyOne(text, s); });
+        if (text !== part.text) {
+          changed = true;
+          return Object.assign({}, part, { text });
+        }
+        return part;
+      });
+      return changed ? Object.assign({}, m, { content: nextParts }) : m;
+    }
     let content = String(m.content == null ? '' : m.content);
     list.forEach(s => { if (depthAllows(s, depthFromEnd)) content = applyOne(content, s); });
     return content === m.content ? m : Object.assign({}, m, { content });

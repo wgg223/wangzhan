@@ -16,7 +16,7 @@ const OPTIONS = {
   fontUi: ['sans', 'rounded', 'serif', 'system'],
   fontBody: ['system', 'sans', 'serif', 'rounded', 'mono'],
   fontSize: [85, 130],          // 百分比区间
-  bubble: ['glass', 'soft', 'flat', 'sharp', 'wechat'],
+  bubble: ['editorial', 'glass', 'soft', 'flat', 'sharp', 'wechat'],
   avatar: ['circle', 'rounded', 'square'],
   density: ['compact', 'cozy', 'roomy'],
   background: ['aurora', 'none', 'grid', 'dots', 'gradient'],
@@ -33,10 +33,10 @@ const DEFAULTS = {
   fontBody: 'system',
   fontSize: 100,
   lineHeight: 165,
-  bubble: 'glass',
+  bubble: 'editorial',
   avatar: 'circle',
   density: 'cozy',
-  background: 'aurora',
+  background: 'none',
   reduceMotion: false,
   wideChat: false
 };
