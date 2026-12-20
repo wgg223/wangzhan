@@ -10,6 +10,13 @@ const { getSettings } = require('../../utils/settings');
 const { resolveModel, resolveUtilityModel, resolveEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
 const { checkQuota, acquireQuotaSlot, consumeQuota } = require('./quota');
 const { buildContext, getGroupMembers, stripThinkBlocks, getTokenModeConfig } = require('./context');
+const { expandMacros } = require('./macros');
+const {
+  resolvePersona,
+  getConvRpConfig,
+  saveConvRpConfig,
+  pickNaturalGroupSpeakers
+} = require('./rp');
 const { summarizeRound, embedRound, getRounds, markReplyStart, markReplyEnd } = require('./memory');
 const { estimateTokens, normalizeError } = require('./utils');
 const characterCards = require('./characters');
@@ -24,6 +31,7 @@ function createConversation(db, user, data = {}) {
   if (isGroup && members.length < 2) {
     throw Object.assign(new Error('群聊至少需要 2 个角色'), { status: 400 });
   }
+  const groupMode = ['round', 'manual', 'natural'].indexOf(data.group_mode) !== -1 ? data.group_mode : 'round';
   db.run(`INSERT INTO ai_conversations (user_id, title, model, system_prompt, role_id, rag_enabled, is_group, group_members, group_mode)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   [user.id, String(data.title || (isGroup ? '新群聊' : '新对话')).trim().slice(0, 100),
@@ -31,8 +39,12 @@ function createConversation(db, user, data = {}) {
     String(data.system_prompt || '').slice(0, 4000),
     !isGroup && data.role_id ? parseInt(data.role_id, 10) : null,
     ragEnabled, isGroup, JSON.stringify(members),
-    data.group_mode === 'manual' ? 'manual' : 'round']);
+    groupMode]);
   const conv = queryOne(db, 'SELECT * FROM ai_conversations WHERE id = last_insert_rowid()');
+
+  if (data.persona_id) {
+    saveConvRpConfig(db, conv.id, { persona_id: parseInt(data.persona_id, 10) || null });
+  }
 
   // 默认世界书：新会话自动复制启用中的全局默认条目（副本，会话内可自由编辑）
   const defaultEntries = queryAll(db, `SELECT key, content, position, sort_order, enabled, constant,
@@ -44,11 +56,13 @@ function createConversation(db, user, data = {}) {
       e.secondary_keys || '', e.selective || 0, e.probability == null ? 100 : e.probability, e.depth == null ? 4 : e.depth]);
   });
 
-  // 角色开场白：新会话选择带开场白的角色时，自动注入第一条 AI 消息（支持备选开场白）
+  // 角色开场白：自动执行全局宏替换（{{char}} / {{user}} / {{persona}} / {{date}} 等）
   if (conv.role_id) {
-    const role = queryOne(db, 'SELECT greeting, alternate_greetings FROM ai_roles WHERE id = ?', [conv.role_id]);
-    const greeting = role ? characterCards.pickGreeting(role, data.greeting_index) : '';
-    if (greeting) {
+    const role = queryOne(db, 'SELECT name, greeting, alternate_greetings FROM ai_roles WHERE id = ?', [conv.role_id]);
+    const rawGreeting = role ? characterCards.pickGreeting(role, data.greeting_index) : '';
+    if (rawGreeting) {
+      const persona = resolvePersona(db, user.id, conv.id);
+      const greeting = expandMacros(rawGreeting, { char: role.name || '', user: persona.name, persona: persona.description });
       db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, model, status)
         VALUES (?, 0, 'assistant', ?, ?, '', 'done')`,
       [conv.id, greeting, estimateTokens(greeting)]);
@@ -166,7 +180,7 @@ function updateGroup(db, user, conv, data = {}) {
   if (!conv.is_group) throw Object.assign(new Error('该会话不是群聊'), { status: 400 });
   const members = validateGroupMembers(db, user, data.members);
   if (members.length < 2) throw Object.assign(new Error('群聊至少需要 2 个角色'), { status: 400 });
-  const mode = data.mode === 'manual' ? 'manual' : 'round';
+  const mode = ['round', 'manual', 'natural'].indexOf(data.mode) !== -1 ? data.mode : 'round';
   const title = data.title ? String(data.title).trim().slice(0, 100) : conv.title;
   db.run('UPDATE ai_conversations SET group_members = ?, group_mode = ?, title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
     [JSON.stringify(members), mode, title, conv.id]);
@@ -189,9 +203,17 @@ function getOwnMessage(db, user, msgId) {
   return { msg, conv };
 }
 
-function deleteMessage(db, conv, msg) {
+function deleteMessage(db, conv, msg, mode = 'rewind') {
+  if (mode === 'single') {
+    db.run('DELETE FROM ai_message_flags WHERE message_id = ?', [msg.id]);
+    db.run('DELETE FROM ai_messages WHERE id = ? AND conversation_id = ?', [msg.id, conv.id]);
+    db.run('UPDATE ai_conversations SET message_count = MAX(0, message_count - 1), updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
+    saveDatabase();
+    return;
+  }
   const branchId = msg.branch_id || 0;
-  // 删除该消息及之后同分支消息
+  // 回溯：删除该消息及之后同分支消息
+  db.run('DELETE FROM ai_message_flags WHERE message_id IN (SELECT id FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id >= ?)', [conv.id, branchId, msg.id]);
   db.run('DELETE FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id >= ?', [conv.id, branchId, msg.id]);
   // 删除以该消息为父的分支（父消息已删）
   db.run('DELETE FROM ai_branches WHERE conversation_id = ? AND parent_message_id >= ?', [conv.id, msg.id]);
@@ -202,8 +224,12 @@ function deleteMessage(db, conv, msg) {
 }
 
 function editMessage(db, conv, msg, content) {
-  db.run('UPDATE ai_messages SET content = ? WHERE id = ?', [String(content || '').slice(0, 8000), msg.id]);
+  const clean = String(content || '').slice(0, 32000);
+  const tokens = estimateTokens(clean);
+  db.run('UPDATE ai_messages SET content = ?, tokens = ? WHERE id = ?', [clean, tokens, msg.id]);
+  db.run('UPDATE ai_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
   saveDatabase();
+  return { content: clean, tokens };
 }
 
 // ============ 分支 ============
@@ -283,9 +309,13 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const startMs = Date.now();
   let firstTokenMs = null;
   const markFirstToken = () => { if (firstTokenMs === null) firstTokenMs = Date.now(); };
+  // 若末尾为 Assistant Prefill，发送给上游后将其无缝拼回最终正文
+  const lastInputMsg = messages.length ? messages[messages.length - 1] : null;
+  const prefillText = (lastInputMsg && lastInputMsg._isPrefill && typeof lastInputMsg.content === 'string') ? lastInputMsg.content : '';
+  const cleanMessages = messages.map(m => (m && m._isPrefill ? { role: m.role, content: m.content } : m));
   try {
     // prompt 侧正则后处理已统一在 buildContext（context.js）中应用，此处直接使用传入 messages
-    const workMsgs = messages.slice();
+    const workMsgs = cleanMessages.slice();
     for (;;) {
       const result = await callChatCompletion(modelInfo, workMsgs, {
         stream,
@@ -316,6 +346,9 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
       break;
     }
     if (!full) throw new Error('模型未返回内容，请重试');
+    if (prefillText && !full.startsWith(prefillText)) {
+      full = prefillText + full;
+    }
   } catch (err) {
     // 主动停止：保留半截内容，status=stopped，不计配额
     if (signal && signal.aborted) {
@@ -505,7 +538,8 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
       quotedMessage,
       imageDataUris,
       textFiles,
-      tokenMode: opts.tokenMode
+      tokenMode: opts.tokenMode,
+      recordTriggers: true
     });
 
     const result = await runCompletion(db, user, conv, modelInfo, messages, opts, quotaSlot);
@@ -540,8 +574,19 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
 async function sendGroupRound(db, user, conv, userMsg, opts, ctxOpts) {
   const members = getGroupMembers(db, conv);
   if (!members.length) throw Object.assign(new Error('群聊没有可用成员，请先添加角色'), { status: 400 });
-  const speakers = opts.speakerRoleId ? members.filter(m => m.id === opts.speakerRoleId) : members;
-  if (!speakers.length) throw Object.assign(new Error('指定的角色不在群成员中'), { status: 400 });
+  const rpConfig = getConvRpConfig(db, conv.id);
+  const mutedSet = new Set(rpConfig.group_muted || []);
+  let speakers;
+  if (opts.speakerRoleId) {
+    speakers = members.filter(m => m.id === opts.speakerRoleId);
+  } else if (conv.group_mode === 'natural') {
+    const lastAi = queryOne(db, "SELECT speaker_role_id FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+      [conv.id, conv.current_branch_id || 0]);
+    speakers = pickNaturalGroupSpeakers(members, rpConfig.group_muted, userMsg, lastAi && lastAi.speaker_role_id);
+  } else {
+    speakers = members.filter(m => !mutedSet.has(m.id));
+  }
+  if (!speakers.length) throw Object.assign(new Error('所有群成员已被静音，请先取消静音或手动点名'), { status: 400 });
   const modelInfo = resolveModel(db, user.id, conv.model);
   let last = null;
   // 首位说话人与 sendMessageInner 已落库的用户消息合计 +2，其后每位说话人只新增一条 AI 消息 +1
@@ -555,7 +600,7 @@ async function sendGroupRound(db, user, conv, userMsg, opts, ctxOpts) {
     }
     try {
       if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
-      const messages = buildContext(db, conv, userMsg, Object.assign({}, ctxOpts, { speakerRoleId: sp.id }));
+      const messages = buildContext(db, conv, userMsg, Object.assign({}, ctxOpts, { speakerRoleId: sp.id, recordTriggers: firstSpeaker }));
       last = await runCompletion(db, user, conv, modelInfo, messages,
         Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: firstSpeaker ? 2 : 1 }), quotaSlot);
     } finally {

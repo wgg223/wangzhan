@@ -22,6 +22,8 @@ const { createRateLimiter } = require('../middlewares/rate-limiter');
 const aiChatService = require('../services/ai-chat');
 const characterCards = require('../services/ai-chat/characters');
 const uiPrefs = require('../services/ai-chat/ui-prefs');
+const rpService = require('../services/ai-chat/rp');
+const { expandMacros } = require('../services/ai-chat/macros');
 const { checkQuota, acquireQuotaSlot } = require('../services/ai-chat/quota');
 const { refreshSummary, getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill } = require('../services/ai-chat/memory');
 const { resolveModel, fetchModelList, validateProviderEndpoint } = require('../services/ai-chat/provider');
@@ -174,6 +176,7 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
         interval: parseInt(settings.ai_memory_interval, 10) || 10
       },
       conversations, roles, models, globalModels, providers, presets, promptTemplates, regexScripts,
+      personas: rpService.listPersonas(db, user.id),
       quota: quota.quota, quotaOk: quota.ok, quotaUnlimited: quota.unlimited,
       // 默认模型（会话未显式指定时）是否为用户自填模型——自有 API 不受站内配额限制
       defaultModelIsOwn: aiChatService.isOwnModel(db, user.id, ''),
@@ -482,18 +485,69 @@ router.post('/ai-chat/api/conversations/import', isAuthenticated, hasFrontendPer
   res.json({ success: true, data: full });
 });
 
-// 会话消息列表（当前分支 + 分支列表 + 世界书 + 摘要记忆）
+// 会话消息列表（当前分支 + 分页可选 + 候选数/隐藏态/RP配置 + 世界书时序 + 摘要记忆）
 router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const conv = aiChatService.getOwnConversation(db, user, parseInt(req.params.id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
   const branchId = conv.current_branch_id || 0;
-  const messages = queryAll(db, 'SELECT id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, is_pinned, quoted_message_id, created_at, alternate_of, is_active, speaker_role_id, is_image, image_url, reasoning, gen_info FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id ASC', [conv.id, branchId]);
+  const totalRow = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL)', [conv.id, branchId]);
+  const totalMessages = (totalRow && Number(totalRow.c)) || 0;
+  const limitParam = parseInt(req.query.limit, 10) || 0;
+  const beforeId = parseInt(req.query.before_id, 10) || 0;
+
+  let messages;
+  let hasMore = false;
+  const cols = 'id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, is_pinned, quoted_message_id, created_at, alternate_of, is_active, speaker_role_id, is_image, image_url, reasoning, gen_info';
+  if (limitParam > 0) {
+    const safeLimit = Math.min(Math.max(limitParam, 1), 200);
+    if (beforeId > 0) {
+      const desc = queryAll(db, `SELECT ${cols} FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) AND id < ? ORDER BY id DESC LIMIT ?`, [conv.id, branchId, beforeId, safeLimit + 1]);
+      hasMore = desc.length > safeLimit;
+      messages = desc.slice(0, safeLimit).reverse();
+    } else {
+      const desc = queryAll(db, `SELECT ${cols} FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id DESC LIMIT ?`, [conv.id, branchId, safeLimit + 1]);
+      hasMore = desc.length > safeLimit;
+      messages = desc.slice(0, safeLimit).reverse();
+    }
+  } else {
+    messages = queryAll(db, `SELECT ${cols} FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id ASC`, [conv.id, branchId]);
+  }
+
+  // 合并对 AI 隐藏标记与 Swipe 候选计数（单次 SQL 批查，无 N+1）
+  const hiddenSet = rpService.getHiddenMessageSet(db, conv.id);
+  const altGroups = new Map();
+  queryAll(db, 'SELECT id, COALESCE(alternate_of, id) AS root_id FROM ai_messages WHERE conversation_id = ? AND branch_id = ? ORDER BY id ASC', [conv.id, branchId])
+    .forEach(r => {
+      if (!altGroups.has(r.root_id)) altGroups.set(r.root_id, []);
+      altGroups.get(r.root_id).push(r.id);
+    });
+  messages.forEach(m => {
+    m.hidden_from_ai = hiddenSet.has(m.id) ? 1 : 0;
+    const rootId = m.alternate_of || m.id;
+    const grp = altGroups.get(rootId) || [m.id];
+    m.alt_count = grp.length;
+    m.alt_index = Math.max(0, grp.indexOf(m.id));
+  });
+
+  // 角色开场白数量（供首条开场白原生左右滑动）
+  let greetingCount = 0;
+  if (!conv.is_group && conv.role_id) {
+    const roleRow = queryOne(db, 'SELECT greeting, alternate_greetings FROM ai_roles WHERE id = ?', [conv.role_id]);
+    if (roleRow) {
+      const alts = characterCards.strArray(roleRow.alternate_greetings, 2000, 10);
+      greetingCount = (roleRow.greeting ? 1 : 0) + alts.length;
+    }
+  }
+
   const branches = queryAll(db, 'SELECT id, name, parent_message_id, created_at FROM ai_branches WHERE conversation_id = ? ORDER BY id ASC', [conv.id]);
-  const worldBook = queryAll(db, 'SELECT id, key, content, position, enabled, constant, sort_order, secondary_keys, selective, probability, depth FROM ai_world_book WHERE conversation_id = ? ORDER BY sort_order ASC, id ASC', [conv.id]);
+  const rawWb = queryAll(db, 'SELECT id, key, content, position, enabled, constant, sort_order, secondary_keys, selective, probability, depth FROM ai_world_book WHERE conversation_id = ? ORDER BY sort_order ASC, id ASC', [conv.id]);
+  const timingMap = rpService.getWorldBookTimingMap(db, conv.id);
+  const worldBook = rawWb.map(e => Object.assign({}, e, timingMap.get(e.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 }));
   const summaries = queryAll(db, "SELECT id, content, created_at FROM ai_memories WHERE conversation_id = ? AND type = 'summary' ORDER BY id ASC", [conv.id]);
-  res.json({ success: true, data: { conversation: conv, messages, branches, worldBook, summaries } });
+  const rpConfig = rpService.getConvRpConfig(db, conv.id);
+  res.json({ success: true, data: { conversation: conv, messages, branches, worldBook, summaries, rpConfig, greetingCount, hasMore, totalMessages } });
 });
 
 // 流式响应公共封装（SSE + 心跳 + 客户端断开中止）
@@ -653,20 +707,120 @@ router.post('/ai-chat/api/messages/pin', isAuthenticated, hasFrontendPermission(
   res.json({ success: true, data: { id: msg.id, is_pinned: val } });
 });
 
-// 编辑消息
+// 编辑消息（同时支持 user 与 assistant 消息，重算 tokens 纠正 OOC）
 router.post('/ai-chat/api/messages/edit', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const { msg, conv } = aiChatService.getOwnMessage(req.db, req.session.user, parseInt(req.body.message_id, 10)) || {};
-  if (!msg || msg.role !== 'user') return res.status(404).json({ error: '消息不存在' });
-  aiChatService.editMessage(req.db, conv, msg, req.body.content);
-  res.json({ success: true });
+  if (!msg) return res.status(404).json({ error: '消息不存在' });
+  const updated = aiChatService.editMessage(req.db, conv, msg, req.body.content);
+  res.json({ success: true, data: { id: msg.id, content: updated.content, tokens: updated.tokens } });
 });
 
-// 删除消息（及后续同分支消息）
+// 切换消息「对 AI 隐藏」标记（OOC 备注不进入 prompt）
+router.post('/ai-chat/api/messages/hide', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const { msg } = aiChatService.getOwnMessage(req.db, req.session.user, parseInt(req.body.message_id || req.body.id, 10)) || {};
+  if (!msg) return res.status(404).json({ error: '消息不存在' });
+  const hidden = req.body.hidden === true || req.body.hidden === 1 || req.body.hidden === '1';
+  const val = rpService.setMessageHidden(req.db, msg.id, hidden);
+  res.json({ success: true, data: { id: msg.id, hidden_from_ai: val } });
+});
+
+// 删除消息：支持 mode = 'single'（仅删此条）或 'rewind'（回溯至此及之后同分支消息）
 router.post('/ai-chat/api/messages/delete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const { msg, conv } = aiChatService.getOwnMessage(req.db, req.session.user, parseInt(req.body.message_id, 10)) || {};
   if (!msg) return res.status(404).json({ error: '消息不存在' });
-  aiChatService.deleteMessage(req.db, conv, msg);
+  const mode = req.body.mode === 'single' ? 'single' : 'rewind';
+  aiChatService.deleteMessage(req.db, conv, msg, mode);
+  res.json({ success: true, data: { mode } });
+});
+
+// 首条开场白左右滑动（展开宏并原地更新开场白内容）
+router.post('/ai-chat/api/messages/greeting-swipe', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const conv = aiChatService.getOwnConversation(db, user, parseInt(req.body.conversation_id, 10));
+  if (!conv || !conv.role_id) return res.status(404).json({ error: '会话或角色不存在' });
+  const msg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = ? AND conversation_id = ?', [parseInt(req.body.message_id, 10), conv.id]);
+  if (!msg || msg.role !== 'assistant') return res.status(404).json({ error: '开场白消息不存在' });
+  const role = queryOne(db, 'SELECT name, greeting, alternate_greetings FROM ai_roles WHERE id = ?', [conv.role_id]);
+  if (!role) return res.status(404).json({ error: '角色不存在' });
+  const list = [];
+  if (role.greeting) list.push(role.greeting);
+  characterCards.strArray(role.alternate_greetings, 2000, 10).forEach(g => { if (g) list.push(g); });
+  if (!list.length) return res.status(400).json({ error: '该角色暂无开场白' });
+  const idx = ((parseInt(req.body.index, 10) || 0) % list.length + list.length) % list.length;
+  const persona = rpService.resolvePersona(db, user.id, conv.id);
+  const content = expandMacros(list[idx], { char: role.name || '', user: persona.name, persona: persona.description });
+  const updated = aiChatService.editMessage(db, conv, msg, content);
+  res.json({ success: true, data: { id: msg.id, content: updated.content, tokens: updated.tokens, index: idx, total: list.length } });
+});
+
+// ============ 玩家人设（User Personas）与会话 RP 扩展配置 ============
+
+router.get('/ai-chat/api/personas', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  res.json({ success: true, data: rpService.listPersonas(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/personas', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const saved = rpService.savePersona(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/personas/delete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const ok = rpService.deletePersona(req.db, req.session.user.id, req.body && req.body.id);
+  if (!ok) return res.status(404).json({ error: '人设不存在' });
   res.json({ success: true });
+});
+
+router.post('/ai-chat/api/conversations/rp-config', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.body.conversation_id || req.body.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const cfg = rpService.saveConvRpConfig(req.db, conv.id, req.body || {});
+  res.json({ success: true, data: cfg });
+});
+
+// 导出会话为 Markdown 剧本 / 纯文本 / JSON
+router.get('/ai-chat/api/conversations/:id/export', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const conv = aiChatService.getOwnConversation(db, user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const branchId = conv.current_branch_id || 0;
+  const msgs = queryAll(db, 'SELECT id, role, content, model, speaker_role_id, reasoning, created_at FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id ASC', [conv.id, branchId]);
+  const roleMap = {};
+  queryAll(db, 'SELECT id, name FROM ai_roles').forEach(r => { roleMap[r.id] = r.name; });
+  const persona = rpService.resolvePersona(db, user.id, conv.id);
+  const convRoleName = conv.role_id ? (roleMap[conv.role_id] || 'AI') : 'AI';
+  const format = String(req.query.format || 'md').toLowerCase();
+  const safeName = String(conv.title || 'chat').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 60) || 'chat';
+
+  if (format === 'json') {
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}.json"`);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.send(JSON.stringify({ chat_export: true, title: conv.title, branch_id: branchId, messages: msgs }, null, 2));
+  }
+  if (format === 'txt') {
+    const lines = [`=== ${conv.title || '对话记录'} ===`, ''];
+    msgs.forEach(m => {
+      const who = m.role === 'user' ? persona.name : (roleMap[m.speaker_role_id] || convRoleName);
+      lines.push(`[${who}]`, String(m.content || '').replace(/<status>[\s\S]*?<\/status>/gi, '').trim(), '');
+    });
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}.txt"`);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.send(lines.join('\n'));
+  }
+  const mdLines = [`# ${conv.title || '对话剧本'}`, '', `> 主角人设：${persona.name} ｜ 角色：${convRoleName}`, ''];
+  msgs.forEach(m => {
+    const who = m.role === 'user' ? persona.name : (roleMap[m.speaker_role_id] || convRoleName);
+    const body = String(m.content || '').replace(/<status>[\s\S]*?<\/status>/gi, '').trim();
+    mdLines.push(`### ${who}`, '', body, '');
+  });
+  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}.md"`);
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  return res.send(mdLines.join('\n'));
 });
 
 // 分叉（在此消息之后创建新分支）
@@ -707,9 +861,11 @@ router.get('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('ai
   const worldBookAuto = require('../services/ai-chat/world-book');
   const cfg = worldBookConfig(getSettings(db));
   const enhanced = worldBookAuto.enhanceEntries(list, { autoSecondary: cfg.autoSecondary, autoConstant: cfg.autoConstant });
+  const timingMap = rpService.getWorldBookTimingMap(db, conv.id);
   const data = list.map((row, i) => {
     const auto = enhanced.entries[i]._auto || { keys: [], constant: false, reason: '' };
-    return Object.assign({}, row, {
+    const timing = timingMap.get(row.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 };
+    return Object.assign({}, row, timing, {
       auto_constant: auto.constant,
       auto_reason: auto.reason,
       auto_secondary_keys: auto.keys
@@ -747,6 +903,7 @@ router.post('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('a
   const depth = Math.min(Math.max(parseInt(req.body.depth, 10) || 4, 0), 200);
   if (!content) return res.status(400).json({ error: '内容不能为空' });
 
+  let targetEntryId = id;
   if (id) {
     const row = queryOne(db, 'SELECT id FROM ai_world_book WHERE id = ? AND conversation_id = ?', [id, conv.id]);
     if (!row) return res.status(404).json({ error: '条目不存在' });
@@ -757,6 +914,16 @@ router.post('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('a
     db.run(`INSERT INTO ai_world_book (conversation_id, key, content, position, sort_order, enabled, constant,
         secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [conv.id, key, content, position, sortOrder, enabled, constant, secondaryKeys, selective, probability, depth]);
+    const inserted = queryOne(db, 'SELECT id FROM ai_world_book WHERE id = last_insert_rowid()');
+    targetEntryId = inserted ? inserted.id : 0;
+  }
+  if (targetEntryId) {
+    rpService.saveWorldBookTiming(db, targetEntryId, {
+      sticky: req.body.sticky,
+      cooldown: req.body.cooldown,
+      delay: req.body.delay,
+      exclude_recursion: req.body.exclude_recursion
+    });
   }
   saveDatabase();
   res.json({ success: true });

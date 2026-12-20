@@ -25,6 +25,16 @@ const { boundedSet } = require('../../utils/common');
 const { buildMemoryBlock, memorySettings, getRounds, getRoundSummaryMap, recallRounds, buildRecallBlock } = require('./memory');
 const { searchRag, buildRagBlock } = require('./rag');
 const { getRegexScripts, applyPromptRegex } = require('./regex');
+const { expandMacros } = require('./macros');
+const {
+  resolvePersona,
+  getConvRpConfig,
+  getHiddenMessageSet,
+  getWorldBookTimingMap,
+  getWorldBookStateMap,
+  recordWorldBookTriggers,
+  DEFAULT_HUD_INSTRUCTION
+} = require('./rp');
 const worldBookAuto = require('./world-book');
 
 const HISTORY_TOKEN_WINDOW = 3000;
@@ -226,10 +236,14 @@ function scanWorldBook(entries, userMsg, recentMsgs, cfg = {}) {
   const maxSteps = Math.max(1, Math.min(parseInt(cfg.recursionSteps, 10) || 4, 10));
   const budget = Math.max(0, parseInt(cfg.budgetTokens, 10) || 0);
   const wantDetails = cfg.details === true;
+  const currentTurn = typeof cfg.currentTurn === 'number' ? cfg.currentTurn : null;
+  const timingMap = cfg.timingMap instanceof Map ? cfg.timingMap : null;
+  const stateMap = cfg.stateMap instanceof Map ? cfg.stateMap : null;
 
-  const activated = new Set();   // 条目 id
-  const probRoll = new Map();    // 条目 id → 本次生成的概率掷骰结果（只掷一次）
-  const info = new Map();        // 条目 id → 诊断（命中原因 / 命中词 / 激活步数）
+  const activated = new Set();     // 条目 id（含 sticky 保持）
+  const newlyMatched = new Set();  // 本轮实际关键词命中的条目 id（用于更新 last_triggered_turn）
+  const probRoll = new Map();      // 条目 id → 本次生成的概率掷骰结果（只掷一次）
+  const info = new Map();          // 条目 id → 诊断（命中原因 / 命中词 / 激活步数）
   const byPosition = {};
   let budgetUsed = 0;
 
@@ -252,14 +266,41 @@ function scanWorldBook(entries, userMsg, recentMsgs, cfg = {}) {
 
   const tryActivate = (e, step) => {
     if (activated.has(e.id)) return false;
-    // 概率触发（单次生成内只掷一次）
-    const prob = e.probability == null ? 100 : Math.max(0, Math.min(100, parseInt(e.probability, 10) || 0));
-    if (!probRoll.has(e.id)) probRoll.set(e.id, Math.random() * 100 < prob);
-    if (!probRoll.get(e.id)) { setInfo(e, '概率未通过（' + prob + '%）', [], step); return false; }
 
-    let reason = '常驻注入';
+    const timing = timingMap ? timingMap.get(e.id) : null;
+    const lastTurn = stateMap && stateMap.has(e.id) ? stateMap.get(e.id) : -999;
+
+    // 禁止递归：仅在首轮扫描（step === 0）参与
+    if (timing && timing.exclude_recursion && step > 0) {
+      return false;
+    }
+
+    // 延迟触发：前 N 轮不激活
+    if (timing && timing.delay > 0 && currentTurn != null && currentTurn < timing.delay) {
+      setInfo(e, '延迟触发（第 ' + timing.delay + ' 轮后生效）', [], step);
+      return false;
+    }
+
+    // Sticky 持续：上次命中后接下来 N 轮强制保持激活（无视关键词与冷却）
+    const turnsSince = (currentTurn != null && lastTurn >= 0) ? (currentTurn - lastTurn) : -1;
+    const isStickyActive = Boolean(timing && timing.sticky > 0 && turnsSince > 0 && turnsSince <= timing.sticky);
+    const isCooldownActive = Boolean(!isStickyActive && timing && timing.cooldown > 0 && turnsSince > 0 && turnsSince <= timing.cooldown);
+    if (isCooldownActive) {
+      setInfo(e, '冷却中（还需 ' + (timing.cooldown - turnsSince + 1) + ' 轮）', [], step);
+      return false;
+    }
+
+    // 概率触发（单次生成内只掷一次）
+    if (!isStickyActive) {
+      const prob = e.probability == null ? 100 : Math.max(0, Math.min(100, parseInt(e.probability, 10) || 0));
+      if (!probRoll.has(e.id)) probRoll.set(e.id, Math.random() * 100 < prob);
+      if (!probRoll.get(e.id)) { setInfo(e, '概率未通过（' + prob + '%）', [], step); return false; }
+    }
+
+    let reason = isStickyActive ? 'Sticky 持续中' : '常驻注入';
     let matched = [];
-    if (!e.constant) {
+    let matchedByKeyword = false;
+    if (!isStickyActive && !e.constant) {
       const keys = splitKeys(e.key);
       const sec = splitKeys(e.secondary_keys);
       const hit = (arr) => arr.filter(k => buffer.indexOf(k) !== -1);
@@ -273,11 +314,13 @@ function scanWorldBook(entries, userMsg, recentMsgs, cfg = {}) {
           if (sec.length && !secondaryHits.length) { setInfo(e, '二级触发词未命中（选择性 AND）', primaryHits, step); return false; }
           reason = '主键 + 二级键命中（选择性）';
           matched = primaryHits.concat(secondaryHits);
+          matchedByKeyword = true;
         } else {
           // 非选择性：主键或二级键任一命中即可（自动二级键在此扩大召回，不会收窄）
           if (!primaryHits.length && !secondaryHits.length) { setInfo(e, '触发词未命中', [], step); return false; }
           reason = primaryHits.length ? '主触发词命中' : '二级触发词命中';
           matched = primaryHits.length ? primaryHits : secondaryHits;
+          matchedByKeyword = true;
         }
       }
     }
@@ -286,6 +329,7 @@ function scanWorldBook(entries, userMsg, recentMsgs, cfg = {}) {
     if (budget > 0 && budgetUsed + tokens > budget) { setInfo(e, '世界书 token 预算不足', matched, step); return false; }
     budgetUsed += tokens;
     activated.add(e.id);
+    if (matchedByKeyword) newlyMatched.add(e.id);
     const pos = WORLD_POSITIONS.indexOf(e.position) !== -1 ? e.position : 'before_char';
     if (!byPosition[pos]) byPosition[pos] = [];
     byPosition[pos].push(e);
@@ -305,7 +349,7 @@ function scanWorldBook(entries, userMsg, recentMsgs, cfg = {}) {
   Object.keys(byPosition).forEach(pos => {
     byPosition[pos].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || a.id - b.id);
   });
-  const out = { byPosition, activatedCount: activated.size, budgetUsed };
+  const out = { byPosition, activatedCount: activated.size, budgetUsed, triggeredIds: Array.from(newlyMatched) };
   if (wantDetails) {
     out.details = list.map(e => info.get(e.id) || {
       id: e.id, key: String(e.key || ''), position: e.position, constant: Boolean(e.constant),
@@ -411,37 +455,55 @@ function trimMessagesToBudget(messages, budgetTokens) {
  * @param {Object} opts - { excludeMsgId, modelInfo, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles }
  */
 function buildContext(db, conv, userMsg, opts = {}) {
-  const { excludeMsgId, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles, tokenMode } = opts;
+  const { excludeMsgId, embCfg, queryEmbedding, speakerRoleId, noUserMsg, quotedMessage, imageDataUris, textFiles, tokenMode, recordTriggers, noPrefill } = opts;
   const settings = getSettings(db);
   const modeCfg = getTokenModeConfig(tokenMode, settings);
   const isGroup = !!conv.is_group;
   const members = isGroup ? getGroupMembers(db, conv) : [];
   const speaker = isGroup ? (members.find(m => m.id === speakerRoleId) || members[0] || null) : null;
   const role = isGroup ? speaker : getRole(db, conv.role_id);
+
+  // RP 玩家人设 / 会话扩展配置 / 对 AI 隐藏消息集合
+  const persona = resolvePersona(db, conv.user_id, conv.id);
+  const rpConfig = getConvRpConfig(db, conv.id);
+  const hiddenSet = getHiddenMessageSet(db, conv.id);
+  const macroCtx = { char: role ? role.name : '', user: persona.name, persona: persona.description };
+  const macro = (t) => expandMacros(t, macroCtx);
+
   // 世界书：压缩去重 + 自动增强（自动二级键 / 自动常驻，扫描期叠加不落库）
   const prepared = prepareWorldBook(db, conv, settings);
   const entries = prepared.entries;
 
-  // ---- 世界书扫描（后台可配：递归/步数/预算/扫描深度/自动增强，并叠加省流模式系数） ----
+  // ---- 世界书扫描（后台可配：递归/步数/预算/扫描深度/自动增强 + Sticky/Cooldown/Delay 时序） ----
   const contextSize = modeCfg.contextSize;
   const scanDepth = prepared.cfg.scanDepth;
   const worldBudgetTokens = Math.floor(prepared.cfg.budgetTokens * modeCfg.worldBudgetMultiplier);
 
-  // ---- 当前分支历史（先取历史，供世界书触发词扫描与对话窗口复用） ----
+  // ---- 当前分支历史（过滤对 AI 隐藏的消息，供世界书触发词扫描与对话窗口复用） ----
   const branchId = conv.current_branch_id || 0;
-  const history = queryAll(db, 'SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? ORDER BY id ASC',
+  const rawHistory = queryAll(db, 'SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? ORDER BY id ASC',
     [conv.id, branchId]);
+  const history = rawHistory.filter(m => !hiddenSet.has(m.id));
+  const currentTurn = history.filter(m => m.role === 'user' && !(excludeMsgId && m.id === excludeMsgId)).length;
   const recentForScan = history
     .filter(m => !(excludeMsgId && m.id === excludeMsgId))
     .slice(-scanDepth);
 
+  const timingMap = getWorldBookTimingMap(db, conv.id);
+  const stateMap = getWorldBookStateMap(db, conv.id);
   const scan = scanWorldBook(entries, userMsg, recentForScan, {
     recursion: prepared.cfg.recursion,
     recursionSteps: prepared.cfg.recursionSteps,
-    budgetTokens: worldBudgetTokens
+    budgetTokens: worldBudgetTokens,
+    currentTurn,
+    timingMap,
+    stateMap
   });
+  if (recordTriggers && scan.triggeredIds && scan.triggeredIds.length) {
+    recordWorldBookTriggers(db, conv.id, scan.triggeredIds, currentTurn);
+  }
   const byPos = scan.byPosition;
-  const joinEntries = (pos) => (byPos[pos] || []).map(e => String(e.content || '')).filter(Boolean).join('\n');
+  const joinEntries = (pos) => (byPos[pos] || []).map(e => macro(String(e.content || ''))).filter(Boolean).join('\n');
 
   // ---- 记忆 / RAG 块（提前计算，供模板占位符与默认注入共用） ----
   const memoryEnabled = conv.memory_enabled !== 0 && String(settings.ai_memory_enabled ?? '1') !== '0';
@@ -458,7 +520,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const systemTopBlock = joinEntries('system_top');
   if (systemTopBlock) systemParts.push(systemTopBlock);
 
-  const authorNote = String(conv.author_note || '').trim();
+  const authorNote = macro(String(conv.author_note || '').trim());
   // 世界书 before/after char 块（模板占位符与默认注入共用）
   const beforeCharBlock = joinEntries('before_char');
   const afterCharBlock = joinEntries('after_char');
@@ -466,28 +528,26 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const worldAllBlock = [beforeCharBlock, afterCharBlock].filter(Boolean).join('\n');
 
   let templateUsed = false;
+  let templateRaw = '';
   if (role) {
     // 提示词模板：有模板时用模板替代默认角色卡组装（story string 占位符）
     if (conv.prompt_template_id) {
       const tpl = queryOne(db, 'SELECT content FROM ai_prompt_templates WHERE id = ?', [conv.prompt_template_id]);
       if (tpl && tpl.content) {
         templateUsed = true;
-        const userRow = queryOne(db, 'SELECT username FROM users WHERE id = ?', [conv.user_id]);
-        const userName = (userRow && userRow.username) || '用户';
-        const rendered = tpl.content
-          .replace(/\{\{char\}\}/gi, role.name || '')
-          .replace(/\{\{user\}\}/gi, userName)
-          .replace(/\{\{scenario\}\}/gi, role.scenario || '')
+        templateRaw = tpl.content;
+        const rendered = macro(tpl.content
           .replace(/\{\{personality\}\}/gi, role.personality || '')
           .replace(/\{\{description\}\}/gi, role.description || '')
           .replace(/\{\{greeting\}\}/gi, role.greeting || '')
           .replace(/\{\{examples\}\}/gi, role.examples || '')
+          .replace(/\{\{scenario\}\}/gi, role.scenario || '')
           .replace(/\{\{wiBefore\}\}/gi, beforeCharBlock)
           .replace(/\{\{wiAfter\}\}/gi, afterCharBlock)
           .replace(/\{\{worldInfo\}\}/gi, worldAllBlock)
           .replace(/\{\{memory\}\}/gi, memoryBlock)
           .replace(/\{\{rag\}\}/gi, ragBlock)
-          .replace(/\{\{authorNote\}\}/gi, authorNote);
+          .replace(/\{\{authorNote\}\}/gi, authorNote));
         systemParts.push(rendered);
       }
     }
@@ -495,20 +555,30 @@ function buildContext(db, conv, userMsg, opts = {}) {
       // 默认角色卡组装：世界书包裹角色定义（SillyTavern wi before/after char defs 语义）
       const roleParts = [];
       if (beforeCharBlock) roleParts.push(beforeCharBlock);
-      if (role.system_prompt) roleParts.push(role.system_prompt);
-      // description 是 Character Card V2/V3 的主人设字段，许多卡把人设全放这里，
-      // personality/scenario 留空；不注入会导致这类卡得到空人设。
-      if (role.description) roleParts.push('【角色设定】\n' + role.description);
-      if (role.personality) roleParts.push('【角色性格】\n' + role.personality);
-      if (role.scenario) roleParts.push('【当前场景】\n' + role.scenario);
-      if (role.examples) roleParts.push('【示例对话（仅供模仿风格，不要复述）】\n' + role.examples);
+      if (role.system_prompt) roleParts.push(macro(role.system_prompt));
+      // description 是 Character Card V2/V3 的主人设字段，许多卡把人设全放这里
+      if (role.description) roleParts.push('【角色设定】\n' + macro(role.description));
+      if (role.personality) roleParts.push('【角色性格】\n' + macro(role.personality));
+      if (role.scenario) roleParts.push('【当前场景】\n' + macro(role.scenario));
+      if (role.examples) roleParts.push('【示例对话（仅供模仿风格，不要复述）】\n' + macro(role.examples));
       if (afterCharBlock) roleParts.push(afterCharBlock);
       if (roleParts.length) systemParts.push(roleParts.join('\n\n'));
     }
   } else if (!templateUsed && worldAllBlock) {
     systemParts.push(worldAllBlock);
   }
-  if (conv.system_prompt) systemParts.push(conv.system_prompt);
+  if (conv.system_prompt) systemParts.push(macro(conv.system_prompt));
+
+  // 玩家人设（Persona）：若模板未消费 {{persona}}，默认注入 system
+  const templateHasPersona = templateUsed && /\{\{persona\}\}/i.test(templateRaw);
+  if (persona.description && !templateHasPersona) {
+    systemParts.push('【玩家人设（' + persona.name + '）】\n' + macro(persona.description));
+  }
+
+  // 剧情状态栏（HUD）：按会话开关注入轻量化状态块指令
+  if (rpConfig.hud_enabled) {
+    systemParts.push(macro(rpConfig.hud_prompt || DEFAULT_HUD_INSTRUCTION));
+  }
 
   // 群聊框架：扮演当前说话人，其余成员卡摘要注入（SillyTavern Group Chats 语义）
   if (isGroup && members.length) {
@@ -523,7 +593,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
       const scenPart = scen ? '【所在场景】' + scen : '';
       const reserve = scenPart ? Math.min(300, scenPart.length) : 0;
       const coreCut = core.slice(0, Math.max(0, perCard - reserve));
-      const card = [coreCut, scenPart.slice(0, 300)].filter(Boolean).join('\n');
+      const card = macro([coreCut, scenPart.slice(0, 300)].filter(Boolean).join('\n'));
       if (card) groupLines.push('成员「' + m.name + '」的设定：\n' + card);
     });
     systemParts.push(groupLines.join('\n'));
@@ -550,7 +620,12 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const memSettings = memorySettings();
   const memoryOn = conv.memory_enabled !== 0 && memSettings.enabled;
   const summaryMap = memoryOn ? getRoundSummaryMap(db, conv.id) : {};
-  const rounds = memoryOn ? getRounds(db, conv.id, branchId) : [];
+  const rawRounds = memoryOn ? getRounds(db, conv.id, branchId) : [];
+  const rounds = hiddenSet.size
+    ? rawRounds
+      .filter(r => !hiddenSet.has(r.userMsgId))
+      .map(r => Object.assign({}, r, { assistantMsgs: r.assistantMsgs.filter(a => !hiddenSet.has(a.id)) }))
+    : rawRounds;
   const useFloors = memoryOn && rounds.length > 0;
   const historyWindow = modeCfg.historyWindow;
 
@@ -615,7 +690,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
   (byPos.in_chat || []).forEach(e => {
     addDepthInsert(e.depth != null ? e.depth : 4, {
       role: 'system',
-      content: '（场景设定，请遵循但不要提及此设定）\n' + String(e.content || '')
+      content: '（场景设定，请遵循但不要提及此设定）\n' + macro(String(e.content || ''))
     });
   });
   // 作者注释（模板已消费时不再默认注入）
@@ -685,7 +760,13 @@ function buildContext(db, conv, userMsg, opts = {}) {
   const trimmed = trimMessagesToBudget(messages, contextSize);
   // ---- prompt 侧正则后处理（SillyTavern Regex 式）：所有生成路径的统一 chokepoint ----
   // 在裁剪后应用，depth 以最终发送的消息数组为准；预览路由亦经此函数，故所见即所送。
-  return applyPromptRegex(trimmed, getRegexScripts(db, conv.user_id));
+  const finalMsgs = applyPromptRegex(trimmed, getRegexScripts(db, conv.user_id));
+
+  // ---- Assistant Prefill（引导前缀）：置于末尾且免于预算裁剪 ----
+  if (!noPrefill && rpConfig.prefill && rpConfig.prefill.trim()) {
+    finalMsgs.push({ role: 'assistant', content: macro(rpConfig.prefill), _isPrefill: true });
+  }
+  return finalMsgs;
 }
 
 // 模板内容短缓存（60s TTL，判断占位符是否被模板消费；避免每条消息重复查库）

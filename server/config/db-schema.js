@@ -851,6 +851,60 @@ function createTables(db) {
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
 
+  // RP 玩家人设表（User Personas：多套可切换人设，支持默认与按会话绑定）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_personas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    avatar TEXT DEFAULT '',
+    description TEXT DEFAULT '',
+    is_default INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // RP 会话扩展配置伴随表（人设绑定 / Prefill / 状态栏 HUD / VN 模式 / 群聊静音成员）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_rp_config (
+    conversation_id INTEGER PRIMARY KEY,
+    persona_id INTEGER,
+    prefill TEXT DEFAULT '',
+    hud_enabled INTEGER DEFAULT 0,
+    hud_prompt TEXT DEFAULT '',
+    vn_mode INTEGER DEFAULT 0,
+    group_muted TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // RP 消息标记伴随表（对 AI 隐藏等，避免修改 ai_messages）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_message_flags (
+    message_id INTEGER PRIMARY KEY,
+    hidden_from_ai INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (message_id) REFERENCES ai_messages(id) ON DELETE CASCADE
+  )`);
+
+  // 世界书时序控制伴随表（Sticky / Cooldown / Delay / 禁止递归）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_world_book_timing (
+    entry_id INTEGER PRIMARY KEY,
+    sticky INTEGER DEFAULT 0,
+    cooldown INTEGER DEFAULT 0,
+    delay INTEGER DEFAULT 0,
+    exclude_recursion INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (entry_id) REFERENCES ai_world_book(id) ON DELETE CASCADE
+  )`);
+
+  // 世界书运行时触发状态表（记录各会话各条目上次触发轮次）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_world_book_state (
+    conversation_id INTEGER NOT NULL,
+    entry_id INTEGER NOT NULL,
+    last_triggered_turn INTEGER DEFAULT -999,
+    PRIMARY KEY (conversation_id, entry_id),
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
   // AI 模型配置表
   db.run(`CREATE TABLE IF NOT EXISTS ai_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

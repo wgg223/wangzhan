@@ -333,6 +333,9 @@
     if (!el) return;
     var options = opts || {};
     var text = String(rawText == null ? '' : rawText);
+    if (options.stripStatus !== false && text.toLowerCase().indexOf('<status>') !== -1) {
+      text = text.replace(/<status>[\s\S]*?<\/status>/gi, '').replace(/<status>[\s\S]*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
+    }
     if (!options.streaming && typeof options.applyRegex === 'function') {
       text = options.applyRegex(text);
     }
@@ -366,6 +369,9 @@
         }
       }
       enhanceCodeBlocks(el, options);
+      if (!options.streaming && options.rpFormat && global.AiChatRP && typeof global.AiChatRP.applyRpFormatting === 'function') {
+        global.AiChatRP.applyRpFormatting(el);
+      }
       // 外链安全新窗口打开
       el.querySelectorAll('a[href]').forEach(function (a) {
         a.setAttribute('target', '_blank');

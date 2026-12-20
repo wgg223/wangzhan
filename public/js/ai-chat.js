@@ -1,4 +1,4 @@
-/* global AiChatRenderer, AiChatEnhance, AiChatHelp, AiAppearance */
+/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatHelp, AiAppearance */
 /**
  * AI 聊天前端逻辑：会话管理、SSE 流式对话、消息操作、世界书/记忆/分支/角色/模型
  * 依赖 views/frontend/layout 的 utils.js（csrfFetch/showToast/escapeHtml/copyToClipboard）
@@ -37,7 +37,12 @@
     regexScripts: [],
     helpSeen: false,
     tokenMode: 'balanced',
-    contextSize: 16000
+    contextSize: 16000,
+    personas: [],
+    rpConfig: { persona_id: null, prefill: '', hud_enabled: 0, hud_prompt: '', vn_mode: 0, group_muted: [] },
+    hasMoreMessages: false,
+    greetingCount: 0,
+    greetingIndex: 0
   };
 
   var els = {};
@@ -101,7 +106,12 @@
     'acMoreToolsBtn', 'acMorePopover', 'acEmptyGreeting', 'acStarterGrid',
     'acTokenModeBtn', 'acTokenModal', 'acTmCtxBar', 'acTmCtxText',
     'acTmConvIn', 'acTmConvOut', 'acTmConvCached', 'acTmConvTotal',
-    'acTmQuotaSummary', 'acTmCompressBtn', 'acTmPreviewBtn']
+    'acTmQuotaSummary', 'acTmCompressBtn', 'acTmPreviewBtn',
+    'acPersonaBtn', 'acPersonaLabel', 'acPersonaModal', 'acStatusHud',
+    'acLoadOlderWrap', 'acLoadOlderBtn',
+    'acPrefillInput', 'acHudToggle', 'acVnToggle', 'acRpFormatToggle', 'acRpConfigSave',
+    'acTtsAutoToggle', 'acTtsRoleBindBtn', 'acExportMd', 'acExportTxt',
+    'acWorldSticky', 'acWorldCooldown', 'acWorldDelay', 'acWorldExcludeRec']
     .forEach(function (id) { els[id] = document.getElementById(id); });
 
   // ============ 通用请求 ============
@@ -218,6 +228,8 @@
         state.presets = d.presets || [];
         state.promptTemplates = d.promptTemplates || [];
         state.regexScripts = d.regexScripts || [];
+        state.personas = d.personas || [];
+        if (window.AiChatRP) AiChatRP.syncPersonaLabel();
         state.helpSeen = state.helpSeen || !!d.helpSeen;
         renderConversations();
         renderQuota();
@@ -758,7 +770,7 @@
     updateShareBtn();
     renderGroupBar();
     closeAllModals();
-    fetch('/ai-chat/api/conversations/' + conv.id + '/messages', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+    fetch('/ai-chat/api/conversations/' + conv.id + '/messages?limit=40', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
       .then(function (r) { return r.json(); })
       .then(function (json) {
         if (!json.success) throw new Error(json.error || '加载失败');
@@ -769,12 +781,62 @@
         state.branches = json.data.branches || [];
         state.worldBook = json.data.worldBook || [];
         state.summaries = json.data.summaries || [];
+        state.rpConfig = json.data.rpConfig || { persona_id: null, prefill: '', hud_enabled: 0, hud_prompt: '', vn_mode: 0, group_muted: [] };
+        state.hasMoreMessages = !!json.data.hasMore;
+        state.greetingCount = Number(json.data.greetingCount) || 0;
+        state.greetingIndex = 0;
+        if (els.acLoadOlderWrap) els.acLoadOlderWrap.hidden = !state.hasMoreMessages;
+        syncRpConfigUI();
+        renderGroupBar();
         renderMessages();
         populatePanel();
         checkAutoCompress();
         fetchPredictions(); // 切回已有对话时也补一次建议，不必等下一轮回复
       })
       .catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function syncRpConfigUI() {
+    var cfg = state.rpConfig || {};
+    if (els.acPrefillInput) els.acPrefillInput.value = cfg.prefill || '';
+    if (els.acHudToggle) els.acHudToggle.checked = !!cfg.hud_enabled;
+    if (els.acVnToggle) els.acVnToggle.checked = !!cfg.vn_mode;
+    if (window.AiChatRP) {
+      AiChatRP.syncPersonaLabel();
+      AiChatRP.updateStatusHud(state.messages, !!cfg.hud_enabled);
+      var role = (state.currentConv && state.currentConv.role_id)
+        ? state.roles.filter(function (r) { return r.id === state.currentConv.role_id; })[0]
+        : null;
+      AiChatRP.applyVnMode(!!cfg.vn_mode, role ? role.avatar : '');
+    }
+  }
+
+  function loadOlderMessages() {
+    if (!state.currentConv || !state.messages.length || !state.hasMoreMessages) return;
+    var oldestId = state.messages[0].id;
+    var prevScrollH = els.acMessages.scrollHeight;
+    var prevScrollTop = els.acMessages.scrollTop;
+    if (els.acLoadOlderBtn) { els.acLoadOlderBtn.disabled = true; els.acLoadOlderBtn.textContent = '加载中…'; }
+    fetch('/ai-chat/api/conversations/' + state.currentConv.id + '/messages?limit=40&before_id=' + oldestId, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (json) {
+        if (!json.success) throw new Error(json.error || '加载失败');
+        var older = (json.data.messages || []).map(function (m) {
+          if (m.is_image) { m.isImage = true; m.imageUrl = m.image_url; m.imagePrompt = m.content; }
+          return m;
+        });
+        state.messages = older.concat(state.messages);
+        state.hasMoreMessages = !!json.data.hasMore;
+        if (els.acLoadOlderWrap) els.acLoadOlderWrap.hidden = !state.hasMoreMessages;
+        renderMessages();
+        els.acMessages.scrollTop = els.acMessages.scrollHeight - prevScrollH + prevScrollTop;
+      })
+      .catch(function (err) { showToast(err.message, 'error'); })
+      .then(function () {
+        if (els.acLoadOlderBtn) { els.acLoadOlderBtn.disabled = false; els.acLoadOlderBtn.textContent = '加载更早消息'; }
+      });
   }
 
   function updateRoleLabel() {
@@ -1071,8 +1133,9 @@
 
   function appendMessageEl(m, streaming) {
     var isPinned = Number(m.is_pinned) === 1;
+    var isHiddenAi = Number(m.hidden_from_ai) === 1;
     var el = document.createElement('div');
-    el.className = 'ac-msg ' + (m.role === 'user' ? 'user' : 'assistant') + (isPinned ? ' is-pinned-msg' : '');
+    el.className = 'ac-msg ' + (m.role === 'user' ? 'user' : 'assistant') + (isPinned ? ' is-pinned-msg' : '') + (isHiddenAi ? ' is-hidden-from-ai' : '');
     el.dataset.id = m.id;
 
     var gi = m.genInfo || (m.gen_info ? tryParseJson(m.gen_info) : null);
@@ -1140,6 +1203,12 @@
       ctag.textContent = '⚡缓存 ' + formatCompactTokens(mCached);
       ctag.title = 'Prompt 缓存命中 ' + mCached + ' tokens';
       meta.appendChild(ctag);
+    }
+    if (isHiddenAi) {
+      var htag = document.createElement('span');
+      htag.className = 'ac-msg-hidden-tag';
+      htag.textContent = '已对 AI 隐藏';
+      meta.appendChild(htag);
     }
     body.appendChild(meta);
 
@@ -1235,7 +1304,9 @@
       if (window.AiChatRenderer && typeof AiChatRenderer.renderMarkdownContent === 'function') {
         AiChatRenderer.renderMarkdownContent(content, displayBodyText, {
           streaming: !!streaming,
-          applyRegex: streaming ? null : applyDisplayRegex
+          applyRegex: streaming ? null : applyDisplayRegex,
+          stripStatus: true,
+          rpFormat: !streaming
         });
       } else {
         content.textContent = displayBodyText;
@@ -1247,10 +1318,34 @@
     if (m.status === 'stopped') content.classList.add('stopped');
     body.appendChild(content);
 
-    // 底部独立操作条（仅非流式态渲染，保持版面干净利落）
+    // 底部独立操作条（仅非流式态渲染，保持版面干净利落；最新 AI 消息/多开场白自带原生内联 Swipe）
     if (!streaming && !m.isImage) {
       var actionsBar = document.createElement('div');
       actionsBar.className = 'ac-msg-actions-bar';
+      var isFirstGreeting = m.role === 'assistant' && state.messages.length && state.messages[0].id === m.id &&
+        state.greetingCount > 1 && !m.model && state.currentConv && state.currentConv.role_id && !state.currentConv.is_group;
+      var lastAsst = null;
+      for (var li = state.messages.length - 1; li >= 0; li--) {
+        if (state.messages[li].role === 'assistant' && !state.messages[li].isImage) { lastAsst = state.messages[li]; break; }
+      }
+      var isLatestAsst = lastAsst && lastAsst.id === m.id && !isFirstGreeting && typeof m.id === 'number';
+      if (window.AiChatRP && isFirstGreeting) {
+        actionsBar.appendChild(AiChatRP.buildSwipeNav({
+          count: state.greetingCount,
+          index: state.greetingIndex || 0,
+          canLoop: true,
+          onPrev: function () { swipeGreeting(m, -1); },
+          onNext: function () { swipeGreeting(m, 1); }
+        }));
+      } else if (window.AiChatRP && isLatestAsst && (m.alt_count > 1 || m.status === 'done')) {
+        actionsBar.appendChild(AiChatRP.buildSwipeNav({
+          count: m.alt_count || 1,
+          index: m.alt_index || 0,
+          onPrev: function () { stepSwipe(m, -1); },
+          onNext: function () { stepSwipe(m, 1); },
+          onNew: function () { regenerateAsSwipe(m); }
+        }));
+      }
       var actions = document.createElement('div');
       actions.className = 'ac-msg-actions';
       buildMsgActions(actions, m, el);
@@ -1366,16 +1461,87 @@
     }).catch(function (err) { showToast(err.message, 'error'); });
   }
 
+  function toggleMessageHidden(m, btn, msgEl) {
+    if (!m || !m.id || typeof m.id !== 'number') {
+      showToast('该消息尚未落库，请稍候再操作', 'warning');
+      return;
+    }
+    var next = Number(m.hidden_from_ai) !== 1;
+    api('/ai-chat/api/messages/hide', { message_id: m.id, hidden: next }).then(function (json) {
+      m.hidden_from_ai = (json.data && json.data.hidden_from_ai) ? 1 : 0;
+      if (btn) {
+        btn.textContent = m.hidden_from_ai ? '已隐藏' : '隐藏';
+        btn.classList.toggle('is-active', !!m.hidden_from_ai);
+      }
+      if (msgEl) msgEl.classList.toggle('is-hidden-from-ai', !!m.hidden_from_ai);
+      renderMessages();
+      showToast(m.hidden_from_ai ? '已对 AI 隐藏此条消息（不计入后续上下文）' : '已恢复 AI 可见');
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function swipeGreeting(m, delta) {
+    if (!state.currentConv || state.streaming) return;
+    var nextIdx = ((state.greetingIndex || 0) + delta + state.greetingCount) % state.greetingCount;
+    api('/ai-chat/api/messages/greeting-swipe', {
+      conversation_id: state.currentConv.id,
+      message_id: m.id,
+      index: nextIdx
+    }).then(function (json) {
+      if (!json.success || !json.data) return;
+      state.greetingIndex = json.data.index;
+      m.content = json.data.content;
+      m.tokens = json.data.tokens;
+      renderMessages();
+    }).catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function stepSwipe(m, delta) {
+    if (!m || !m.id || typeof m.id !== 'number' || state.streaming) return;
+    fetch('/ai-chat/api/messages/' + m.id + '/alternates', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (json) {
+        var list = (json && json.data) || [];
+        if (list.length <= 1) {
+          if (delta > 0) regenerateAsSwipe(m);
+          return;
+        }
+        var curIdx = list.findIndex(function (x) { return x.id === m.id || x.is_active; });
+        if (curIdx === -1) curIdx = 0;
+        var nextIdx = (curIdx + delta + list.length) % list.length;
+        var target = list[nextIdx];
+        if (!target || target.id === m.id) return;
+        api('/ai-chat/api/messages/swipe', { message_id: target.id }).then(function () {
+          selectConversation(state.currentConv.id);
+        });
+      })
+      .catch(function (err) { showToast(err.message, 'error'); });
+  }
+
+  function regenerateAsSwipe(m) {
+    if (!m || !state.currentConv || state.streaming) return;
+    var placeholder = { id: 'sw' + Date.now(), role: 'assistant', content: '', status: 'streaming', branch_id: m.branch_id || 0 };
+    state.messages.push(placeholder);
+    appendMessageEl(placeholder, true);
+    scrollToBottom(true);
+    startStream('/ai-chat/api/messages/swipe-regenerate', { conversation_id: state.currentConv.id, message_id: m.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
+  }
+
   function buildMsgActions(container, m, msgEl) {
     if (m.role === 'user') {
       addAction(container, '引用', function (e) { e.stopPropagation(); if (window.AiChatEnhance) AiChatEnhance.setQuote(m); });
       addAction(container, '编辑', function (e) { e.stopPropagation(); editMessageInline(m); });
+      var uHide = addAction(container, Number(m.hidden_from_ai) === 1 ? '已隐藏' : '隐藏', function (e) {
+        e.stopPropagation();
+        toggleMessageHidden(m, uHide, msgEl);
+      });
+      if (Number(m.hidden_from_ai) === 1) uHide.classList.add('is-active');
       var uCopy = addAction(container, '复制', function (e) {
         e.stopPropagation();
         if (window.AiChatRenderer) AiChatRenderer.copyWithFeedback(m.content || '', uCopy, '复制');
         else copyToClipboard(m.content || '', '已复制');
       });
-      addAction(container, '删除', function (e) { e.stopPropagation(); deleteMessage(m); });
+      addAction(container, '删除', function (e) { e.stopPropagation(); deleteMessage(m, 'single'); });
+      addAction(container, '回溯', function (e) { e.stopPropagation(); deleteMessage(m, 'rewind'); });
     } else {
       // TTS 朗读按钮
       if (tts.synth && tts.enabled && m.content) {
@@ -1387,16 +1553,22 @@
         ttsBtn.dataset.msgId = m.id;
         ttsBtn.addEventListener('click', function (e) {
           e.stopPropagation();
-          speakMessage(m.id, m.content || '');
+          speakMessage(m.id, m.content || '', m.speaker_role_id || (state.currentConv && state.currentConv.role_id));
         });
         container.appendChild(ttsBtn);
       }
       addAction(container, '引用', function (e) { e.stopPropagation(); if (window.AiChatEnhance) AiChatEnhance.setQuote(m); });
+      addAction(container, '编辑', function (e) { e.stopPropagation(); editMessageInline(m); });
       var pinBtn = addAction(container, Number(m.is_pinned) === 1 ? '已收藏' : '收藏', function (e) {
         e.stopPropagation();
         toggleMessagePin(m, pinBtn, msgEl);
       });
       if (Number(m.is_pinned) === 1) pinBtn.classList.add('is-active');
+      var aHide = addAction(container, Number(m.hidden_from_ai) === 1 ? '已隐藏' : '隐藏', function (e) {
+        e.stopPropagation();
+        toggleMessageHidden(m, aHide, msgEl);
+      });
+      if (Number(m.hidden_from_ai) === 1) aHide.classList.add('is-active');
       addAction(container, '重生成', function (e) { e.stopPropagation(); regenerateMessage(m); });
       addAction(container, '滑动', function (e) { e.stopPropagation(); showSwipeUI(m, container); });
       addAction(container, '分叉', function (e) { e.stopPropagation(); forkAt(m); });
@@ -1405,7 +1577,8 @@
         if (window.AiChatRenderer) AiChatRenderer.copyWithFeedback(m.content || '', aCopy, '复制');
         else copyToClipboard(m.content || '', '已复制');
       });
-      addAction(container, '删除', function (e) { e.stopPropagation(); deleteMessage(m); });
+      addAction(container, '删除', function (e) { e.stopPropagation(); deleteMessage(m, 'single'); });
+      addAction(container, '回溯', function (e) { e.stopPropagation(); deleteMessage(m, 'rewind'); });
     }
   }
 
@@ -1566,7 +1739,7 @@
         regen.title = '生成新备选';
         function navigate(idx) {
           if (idx < 0 || idx >= alts.length) return;
-          api('/ai-chat/api/messages/swipe', { message_id: m.id, target_id: alts[idx].id }).then(function () {
+          api('/ai-chat/api/messages/swipe', { message_id: alts[idx].id }).then(function () {
             activeIdx = idx;
             count.textContent = (idx + 1) + '/' + alts.length;
             selectConversation(state.currentConv.id);
@@ -1576,12 +1749,7 @@
         next.addEventListener('click', function (e) { e.stopPropagation(); navigate(activeIdx + 1); });
         regen.addEventListener('click', function (e) {
           e.stopPropagation();
-          if (state.streaming) return;
-          var placeholder = { id: 'sw' + Date.now(), role: 'assistant', content: '', status: 'streaming', branch_id: m.branch_id || 0 };
-          state.messages.push(placeholder);
-          appendMessageEl(placeholder, true);
-          scrollToBottom(true);
-          startStream('/ai-chat/api/messages/swipe-regenerate', { conversation_id: state.currentConv.id, message_id: m.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
+          regenerateAsSwipe(m);
         });
         swipe.appendChild(prev);
         swipe.appendChild(count);
@@ -1859,6 +2027,13 @@
     // 首轮回复完成后静默生成精简标题（不扣配额）
     if (doneConv && m.role === 'assistant' && m.status === 'done') {
       requestAutoTitle(doneConv);
+      if (window.AiChatRP) {
+        AiChatRP.updateStatusHud(state.messages, !!(state.rpConfig && state.rpConfig.hud_enabled));
+        if (AiChatRP.isAutoTts() && tts.synth && m.content) {
+          var cleanForTts = AiChatRP.stripStatusBlocks(m.content).replace(/<think>[\s\S]*?<\/think>/gi, '');
+          if (cleanForTts.trim()) speakMessage(m.id, cleanForTts, m.speaker_role_id || doneConv.role_id);
+        }
+      }
     }
     // 预测与 bootstrap 解耦：即使会话列表刷新失败，每轮回复后也必须重新拉一次建议
     fetchPredictions();
@@ -1902,9 +2077,13 @@
     els.acGroupBar.hidden = false;
     els.acGroupMembers.innerHTML = '';
     var ids = groupMemberIds(conv);
+    var mutedList = (state.rpConfig && Array.isArray(state.rpConfig.group_muted)) ? state.rpConfig.group_muted : [];
     ids.forEach(function (id) {
       var role = state.roles.filter(function (r) { return r.id === id; })[0];
       if (!role) return;
+      var isMuted = mutedList.indexOf(role.id) !== -1;
+      var wrap = document.createElement('span');
+      wrap.className = 'ac-group-member-chip' + (isMuted ? ' is-muted' : '');
       var chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'ac-group-chip';
@@ -1918,11 +2097,30 @@
       }
       chip.appendChild(document.createTextNode(role.name));
       chip.addEventListener('click', function () { groupReplyAs(role); });
-      els.acGroupMembers.appendChild(chip);
+      var muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = 'ac-group-mute-btn';
+      muteBtn.textContent = isMuted ? '🔇' : '🔊';
+      muteBtn.title = isMuted ? '取消静音' : '静音该成员（自然/轮流模式跳过）';
+      muteBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var nextMuted = mutedList.slice();
+        var idx = nextMuted.indexOf(role.id);
+        if (idx === -1) nextMuted.push(role.id); else nextMuted.splice(idx, 1);
+        api('/ai-chat/api/conversations/rp-config', { conversation_id: conv.id, group_muted: nextMuted }).then(function (json) {
+          if (json.success && json.data) {
+            state.rpConfig = json.data;
+            renderGroupBar();
+          }
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      });
+      wrap.appendChild(chip);
+      wrap.appendChild(muteBtn);
+      els.acGroupMembers.appendChild(wrap);
     });
     var modeTag = document.createElement('span');
     modeTag.className = 'ac-group-mode';
-    modeTag.textContent = conv.group_mode === 'manual' ? '手动' : '轮流';
+    modeTag.textContent = conv.group_mode === 'manual' ? '手动' : conv.group_mode === 'natural' ? '自然点名' : '轮流';
     els.acGroupMembers.appendChild(modeTag);
   }
 
@@ -1946,7 +2144,7 @@
     els.acGroupModalTitle.textContent = conv ? '管理群聊' : '创建群聊';
     els.acGroupSave.textContent = conv ? '保存' : '创建';
     els.acGroupName.value = conv ? (conv.title || '') : '';
-    els.acGroupMode.value = conv && conv.group_mode === 'manual' ? 'manual' : 'round';
+    els.acGroupMode.value = (conv && ['round', 'manual', 'natural'].indexOf(conv.group_mode) !== -1) ? conv.group_mode : 'round';
     var selected = conv ? groupMemberIds(conv) : [];
     els.acGroupMemberList.innerHTML = '';
     state.roles.forEach(function (r) {
@@ -2000,12 +2198,19 @@
 
   // ============ 消息操作 ============
 
-  function deleteMessage(m) {
-    if (!window.confirm('删除该消息及其后的所有消息？')) return;
-    api('/ai-chat/api/messages/delete', { message_id: m.id, conversation_id: state.currentConv.id })
+  function deleteMessage(m, mode) {
+    var delMode = mode === 'single' ? 'single' : 'rewind';
+    var confirmMsg = delMode === 'single' ? '仅删除这一条消息？（后续消息保留）' : '回溯至此？将删除该消息及其后的所有同分支消息';
+    if (!window.confirm(confirmMsg)) return;
+    api('/ai-chat/api/messages/delete', { message_id: m.id, conversation_id: state.currentConv.id, mode: delMode })
       .then(function () {
-        // 服务端会级联删除其后同分支消息，重新拉取保持一致
-        selectConversation(state.currentConv.id);
+        if (delMode === 'single') {
+          state.messages = state.messages.filter(function (x) { return x.id !== m.id; });
+          renderMessages();
+          showToast('已删除该条消息');
+        } else {
+          selectConversation(state.currentConv.id);
+        }
       })
       .catch(function (err) { showToast(err.message, 'error'); });
   }
@@ -2018,7 +2223,7 @@
     var ta = document.createElement('textarea');
     ta.className = 'ac-field-ta';
     ta.value = old;
-    ta.maxLength = 8000;
+    ta.maxLength = 32000;
     ta.style.cssText = 'width:100%;min-height:70px;background:rgba(148,163,184,.07);border:1px solid var(--ac-border);border-radius:8px;color:var(--ac-text);font-size:13px;padding:9px 11px;outline:none;font-family:inherit;resize:vertical;';
     contentEl.replaceWith(ta);
     ta.focus();
@@ -3195,6 +3400,10 @@
     if (els.acWorldSelective) els.acWorldSelective.checked = Boolean(w && w.selective);
     if (els.acWorldProbability) els.acWorldProbability.value = w && w.probability != null ? w.probability : 100;
     if (els.acWorldDepth) els.acWorldDepth.value = w && w.depth != null ? w.depth : 4;
+    if (els.acWorldSticky) els.acWorldSticky.value = w && w.sticky != null ? w.sticky : 0;
+    if (els.acWorldCooldown) els.acWorldCooldown.value = w && w.cooldown != null ? w.cooldown : 0;
+    if (els.acWorldDelay) els.acWorldDelay.value = w && w.delay != null ? w.delay : 0;
+    if (els.acWorldExcludeRec) els.acWorldExcludeRec.checked = Boolean(w && w.exclude_recursion);
     els.acWorldDelete.style.display = w ? 'inline-block' : 'none';
     els.acWorldEditModal.dataset.id = w ? w.id : '';
     renderWorldAutoHint(w);
@@ -3239,7 +3448,11 @@
       secondary_keys: els.acWorldSecondary ? els.acWorldSecondary.value : '',
       selective: els.acWorldSelective && els.acWorldSelective.checked ? 1 : 0,
       probability: els.acWorldProbability ? parseInt(els.acWorldProbability.value, 10) : 100,
-      depth: els.acWorldDepth ? parseInt(els.acWorldDepth.value, 10) : 4
+      depth: els.acWorldDepth ? parseInt(els.acWorldDepth.value, 10) : 4,
+      sticky: els.acWorldSticky ? (parseInt(els.acWorldSticky.value, 10) || 0) : 0,
+      cooldown: els.acWorldCooldown ? (parseInt(els.acWorldCooldown.value, 10) || 0) : 0,
+      delay: els.acWorldDelay ? (parseInt(els.acWorldDelay.value, 10) || 0) : 0,
+      exclude_recursion: els.acWorldExcludeRec && els.acWorldExcludeRec.checked ? 1 : 0
     };
     if (isNaN(payload.probability)) payload.probability = 100;
     if (isNaN(payload.depth)) payload.depth = 4;
@@ -3759,7 +3972,7 @@
 
   function closeAllModals() {
     ['acRoleModal', 'acRoleCreateModal', 'acRoleUrlModal', 'acWorldEditModal', 'acBranchModal',
-      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal', 'acTokenModal',
+      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal', 'acTokenModal', 'acPersonaModal',
       'acTemplateModal', 'acPresetSaveModal', 'acContextModal', 'acRegexModal', 'acHelpModal']
       .forEach(hideModal);
   }
@@ -4451,8 +4664,8 @@
     saveTtsSettings();
   }
 
-  function speakMessage(msgId, text) {
-    if (!tts.synth || !tts.enabled) return;
+  function speakMessage(msgId, text, roleId) {
+    if (!tts.synth) return;
     // 如果正在朗读同一条消息，停止
     if (tts.speakingMsgId === msgId) {
       stopSpeaking();
@@ -4461,11 +4674,14 @@
     // 停止当前朗读
     stopSpeaking();
 
-    var utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = tts.rate;
-    utterance.pitch = tts.pitch;
-    if (tts.selectedVoice) {
-      var voice = tts.voices.filter(function (v) { return v.name === tts.selectedVoice; })[0];
+    var cleanText = window.AiChatRP ? AiChatRP.stripStatusBlocks(text) : String(text || '');
+    var utterance = new SpeechSynthesisUtterance(cleanText);
+    var rv = (window.AiChatRP && roleId) ? AiChatRP.getRoleVoice(roleId) : null;
+    utterance.rate = (rv && rv.rate) ? rv.rate : tts.rate;
+    utterance.pitch = (rv && rv.pitch) ? rv.pitch : tts.pitch;
+    var targetVoice = (rv && rv.voice) ? rv.voice : tts.selectedVoice;
+    if (targetVoice) {
+      var voice = tts.voices.filter(function (v) { return v.name === targetVoice; })[0];
       if (voice) utterance.voice = voice;
     }
     utterance.onend = function () {
@@ -5178,8 +5394,92 @@
     els.acImageGenBtn.addEventListener('click', generateSceneImage);
   }
 
-  // 初始化 TTS 与交互增强套件
+  // 初始化 TTS、RP 套件与交互增强套件
   initTts();
+  if (els.acLoadOlderBtn) els.acLoadOlderBtn.addEventListener('click', loadOlderMessages);
+  if (els.acRpConfigSave) {
+    els.acRpConfigSave.addEventListener('click', function () {
+      if (!state.currentConv) { showToast('请先创建会话', 'warning'); return; }
+      api('/ai-chat/api/conversations/rp-config', {
+        conversation_id: state.currentConv.id,
+        prefill: els.acPrefillInput ? els.acPrefillInput.value : '',
+        hud_enabled: els.acHudToggle && els.acHudToggle.checked ? 1 : 0,
+        vn_mode: els.acVnToggle && els.acVnToggle.checked ? 1 : 0
+      }).then(function (json) {
+        if (json.success && json.data) {
+          state.rpConfig = json.data;
+          syncRpConfigUI();
+          showToast('RP 设置已保存', 'success');
+        }
+      }).catch(function (err) { showToast(err.message, 'error'); });
+    });
+  }
+  if (els.acTtsRoleBindBtn) {
+    els.acTtsRoleBindBtn.addEventListener('click', function () {
+      var rid = state.currentConv && state.currentConv.role_id;
+      if (!rid) { showToast('请先为当前会话选择角色', 'warning'); return; }
+      if (window.AiChatRP && AiChatRP.saveRoleVoice(rid, { voice: tts.selectedVoice, rate: tts.rate, pitch: tts.pitch })) {
+        showToast('已绑定为当前角色专属音色', 'success');
+      }
+    });
+  }
+  if (els.acExportMd) els.acExportMd.addEventListener('click', function () {
+    if (window.AiChatRP && state.currentConv) AiChatRP.exportConversation(state.currentConv.id, 'md');
+  });
+  if (els.acExportTxt) els.acExportTxt.addEventListener('click', function () {
+    if (window.AiChatRP && state.currentConv) AiChatRP.exportConversation(state.currentConv.id, 'txt');
+  });
+  if (window.AiChatRP && typeof AiChatRP.init === 'function') {
+    AiChatRP.init({
+      getState: function () { return state; },
+      onSavePersona: function (payload, cb) {
+        api('/ai-chat/api/personas', payload).then(function (json) {
+          if (!json.success) return;
+          fetch('/ai-chat/api/personas', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function (r) { return r.json(); })
+            .then(function (listJson) {
+              if (listJson.success) state.personas = listJson.data || [];
+              if (cb) cb();
+              showToast('人设已保存', 'success');
+            });
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      },
+      onDeletePersona: function (id) {
+        api('/ai-chat/api/personas/delete', { id: id }).then(function () {
+          state.personas = state.personas.filter(function (p) { return p.id !== id; });
+          if (state.rpConfig && state.rpConfig.persona_id === id) state.rpConfig.persona_id = null;
+          AiChatRP.renderPersonaList();
+          AiChatRP.syncPersonaLabel();
+          showToast('人设已删除');
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      },
+      onSelectPersona: function (personaId) {
+        if (!state.currentConv) { showToast('请先选择会话，或在编辑时勾选「设为默认」', 'warning'); return; }
+        api('/ai-chat/api/conversations/rp-config', { conversation_id: state.currentConv.id, persona_id: personaId }).then(function (json) {
+          if (json.success && json.data) {
+            state.rpConfig = json.data;
+            AiChatRP.renderPersonaList();
+            AiChatRP.syncPersonaLabel();
+            hideModal('acPersonaModal');
+            showToast(personaId ? '已切换当前会话人设' : '已恢复默认人设', 'success');
+          }
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      },
+      onSwipeKey: function (delta) {
+        if (!state.messages.length || state.streaming) return;
+        var lastAsst = null;
+        for (var i = state.messages.length - 1; i >= 0; i--) {
+          if (state.messages[i].role === 'assistant' && !state.messages[i].isImage) { lastAsst = state.messages[i]; break; }
+        }
+        if (!lastAsst) return;
+        if (state.messages[0].id === lastAsst.id && state.greetingCount > 1 && !lastAsst.model) {
+          swipeGreeting(lastAsst, delta);
+        } else if (typeof lastAsst.id === 'number') {
+          stepSwipe(lastAsst, delta);
+        }
+      }
+    });
+  }
   if (window.AiChatEnhance && typeof AiChatEnhance.init === 'function') {
     AiChatEnhance.init({
       getCsrfToken: function () { return csrfToken; },

@@ -4,12 +4,12 @@
 <div class="admin-page">
   <div class="page-header">
     <h1>系统更新</h1>
-    <p class="page-desc">检查并管理系统更新，支持自动下载和重启</p>
+    <p class="page-desc">检查并管理系统更新，支持分阶段进度、本地备份一键回滚与重启自动重连</p>
   </div>
 
   <div class="settings-section">
     <h2>版本信息</h2>
-    
+
     <div class="update-info-card">
       <div class="version-display">
         <div class="current-version">
@@ -21,10 +21,10 @@
           <span class="version" id="latestVersion">-</span>
         </div>
       </div>
-      
+
       <div class="system-info" id="systemInfo">
         <div class="info-item">
-          <span class="label">Node.js版本</span>
+          <span class="label">Node.js 版本</span>
           <span class="value" id="nodeVersion">-</span>
         </div>
         <div class="info-item">
@@ -32,15 +32,38 @@
           <span class="value" id="platform">-</span>
         </div>
         <div class="info-item">
+          <span class="label">运行模式</span>
+          <span class="value" id="runMode">-</span>
+        </div>
+        <div class="info-item">
+          <span class="label">内存占用</span>
+          <span class="value" id="memoryRss">-</span>
+        </div>
+        <div class="info-item">
+          <span class="label">本地备份</span>
+          <span class="value" id="backupCount">-</span>
+        </div>
+        <div class="info-item">
           <span class="label">运行时间</span>
           <span class="value" id="uptime">-</span>
         </div>
       </div>
-      
+
       <div class="update-status" id="updateStatus">
-        <div class="status-message" id="statusMessage">点击下方按钮检查更新</div>
+        <div class="status-header">
+          <div class="status-message" id="statusMessage">点击下方按钮检查更新</div>
+          <span class="progress-percent" id="progressPercent" style="display: none;">0%</span>
+        </div>
         <div class="progress-bar" id="progressBar" style="display: none;">
           <div class="progress-bar-fill" id="progressBarFill"></div>
+        </div>
+        <div class="update-stepper" id="updateStepper" style="display: none;">
+          <div class="stepper-item" data-stage="fetching"><span class="stepper-dot"></span><span>获取版本</span></div>
+          <div class="stepper-item" data-stage="downloading"><span class="stepper-dot"></span><span>下载更新包</span></div>
+          <div class="stepper-item" data-stage="extracting"><span class="stepper-dot"></span><span>校验解压</span></div>
+          <div class="stepper-item" data-stage="backing_up"><span class="stepper-dot"></span><span>备份现场</span></div>
+          <div class="stepper-item" data-stage="installing"><span class="stepper-dot"></span><span>安装写入</span></div>
+          <div class="stepper-item" data-stage="restarting"><span class="stepper-dot"></span><span>重启服务</span></div>
         </div>
       </div>
 
@@ -48,8 +71,9 @@
         <a href="https://github.com/wgg223/wangzhan" target="_blank" rel="noopener noreferrer" class="github-repo-link">
           在 GitHub 上查看仓库
         </a>
+        <span class="download-source-hint" id="downloadSourceHint"></span>
       </div>
-      
+
       <div class="release-info" id="releaseInfo" style="display: none;">
         <h3 id="releaseName"></h3>
         <div class="release-meta">
@@ -62,7 +86,7 @@
       </div>
 
       <div class="update-actions">
-        <button type="button" class="btn btn-primary" id="checkUpdateBtn" onclick="checkUpdate()">
+        <button type="button" class="btn btn-primary" id="checkUpdateBtn" onclick="checkUpdate(true)">
           <span class="btn-text">检查更新</span>
           <span class="btn-loading" style="display: none;">检查中...</span>
         </button>
@@ -71,7 +95,7 @@
           <span class="btn-loading" style="display: none;">下载中...</span>
         </button>
         <button type="button" class="btn btn-danger" id="forceUpdateBtn" onclick="forceUpdate()">
-          <span class="btn-text">强制更新到最新版</span>
+          <span class="btn-text">强制覆盖更新</span>
           <span class="btn-loading" style="display: none;">更新中...</span>
         </button>
         <button type="button" class="btn btn-warning" id="restartBtn" onclick="restartServer()">
@@ -82,13 +106,26 @@
     </div>
   </div>
 
+  <div class="settings-section" id="backupsSection">
+    <div class="section-header-row">
+      <h2>本地备份与一键回滚</h2>
+      <button type="button" class="btn btn-sm btn-secondary" onclick="loadBackups()">刷新备份</button>
+    </div>
+    <div class="backups-list" id="backupsList">
+      <p class="text-muted">加载中...</p>
+    </div>
+  </div>
+
   <div class="settings-section" id="changelogSection" style="display: none;">
     <h2>更新日志</h2>
     <div class="changelog-list" id="changelogList"></div>
   </div>
 
   <div class="settings-section">
-    <h2>操作日志</h2>
+    <div class="section-header-row">
+      <h2>操作日志</h2>
+      <button type="button" class="btn btn-sm btn-secondary" onclick="loadUpdateHistory()">刷新记录</button>
+    </div>
     <div class="update-log" id="updateLog">
       <p class="text-muted">暂无更新记录</p>
     </div>
@@ -103,10 +140,23 @@
   margin-bottom: 20px;
 }
 
+.section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.section-header-row h2 {
+  margin: 0;
+}
+
 .version-display {
   display: flex;
   gap: 40px;
   margin-bottom: 20px;
+  flex-wrap: wrap;
 }
 
 .current-version, .latest-version {
@@ -131,8 +181,9 @@
 }
 
 .system-info {
-  display: flex;
-  gap: 30px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 16px;
   margin-bottom: 20px;
   padding: 15px;
   background: var(--bg-card);
@@ -161,6 +212,20 @@
   padding: 16px;
   border-radius: 6px;
   margin-bottom: 20px;
+}
+
+.status-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.progress-percent {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .update-status.has-update {
@@ -192,6 +257,63 @@
   font-size: 14px;
 }
 
+.update-stepper {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.stepper-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.stepper-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--border-color);
+  transition: all 0.2s ease;
+}
+
+.stepper-item.is-done {
+  color: var(--success);
+}
+
+.stepper-item.is-done .stepper-dot {
+  background: var(--success);
+}
+
+.stepper-item.is-active {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.stepper-item.is-active .stepper-dot {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+.stepper-item.is-error {
+  color: var(--danger);
+}
+
+.stepper-item.is-error .stepper-dot {
+  background: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .update-stepper {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .release-info {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -215,9 +337,17 @@
 .release-body {
   max-height: 300px;
   overflow-y: auto;
-  white-space: pre-wrap;
   font-size: 14px;
   line-height: 1.6;
+}
+
+.release-body ul, .changelog-body ul {
+  padding-left: 20px;
+  margin: 6px 0;
+}
+
+.release-body li, .changelog-body li {
+  margin-bottom: 4px;
 }
 
 .update-actions {
@@ -252,6 +382,53 @@
 .update-actions .btn-danger:hover {
   background: var(--danger-dark, #c0392b);
   border-color: var(--danger-dark, #c0392b);
+}
+
+.backups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.backup-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.backup-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.backup-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.backup-reason {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--info-bg);
+  color: var(--info);
+  font-weight: 500;
 }
 
 .changelog-list {
@@ -316,16 +493,6 @@
   font-size: 14px;
   line-height: 1.7;
   color: var(--text-secondary);
-  white-space: pre-wrap;
-}
-
-.changelog-body ul {
-  padding-left: 20px;
-  margin: 8px 0;
-}
-
-.changelog-body li {
-  margin-bottom: 4px;
 }
 
 .update-log {
@@ -333,7 +500,7 @@
   border-radius: 6px;
   padding: 16px;
   min-height: 100px;
-  max-height: 300px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
@@ -370,9 +537,9 @@
 }
 
 .progress-bar {
-  height: 4px;
+  height: 6px;
   background: var(--gray-100);
-  border-radius: 2px;
+  border-radius: 3px;
   margin-top: 10px;
   overflow: hidden;
 }
@@ -385,11 +552,22 @@
 }
 
 .github-link-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-top: 16px;
+  margin-bottom: 16px;
   padding: 12px 16px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: 6px;
+}
+
+.download-source-hint {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .github-repo-link {
@@ -421,9 +599,47 @@
 </style>
 
 <script>
+const STAGE_ORDER = ['fetching', 'downloading', 'extracting', 'backing_up', 'installing', 'restarting'];
+const REASON_LABELS = {
+  update: '更新前自动备份',
+  force_update: '强制更新前备份',
+  pre_rollback: '回滚前安全快照'
+};
+
+let updateData = null;
+let lastServerStartedAt = '';
+let pollTimer = null;
+let pollErrorCount = 0;
+let historyLoadedEntries = [];
+let sessionLogEntries = [];
+
 function getCsrfToken() {
   const meta = document.querySelector('meta[name="csrf-token"]');
   return meta ? meta.getAttribute('content') : '';
+}
+
+function formatVersionLabel(v) {
+  if (!v) return '-';
+  return String(v).startsWith('v') ? String(v) : 'v' + String(v);
+}
+
+function updateStepper(stage, isError) {
+  const stepper = document.getElementById('updateStepper');
+  if (!stepper) return;
+  stepper.style.display = 'grid';
+  const normalized = stage === 'rolling_back' ? 'installing' : stage;
+  const activeIdx = STAGE_ORDER.indexOf(normalized);
+  stepper.querySelectorAll('.stepper-item').forEach((el, idx) => {
+    el.classList.remove('is-done', 'is-active', 'is-error');
+    if (isError && idx === Math.max(0, activeIdx)) {
+      el.classList.add('is-error');
+    } else if (stage === 'restarting' && idx <= STAGE_ORDER.length - 1) {
+      el.classList.add(idx === STAGE_ORDER.length - 1 ? 'is-active' : 'is-done');
+    } else if (activeIdx >= 0) {
+      if (idx < activeIdx) el.classList.add('is-done');
+      else if (idx === activeIdx) el.classList.add('is-active');
+    }
+  });
 }
 
 // 加载系统信息
@@ -435,15 +651,17 @@ async function loadSystemInfo() {
         'X-Requested-With': 'XMLHttpRequest'
       }
     });
-    
     const result = await response.json();
-    
     if (result.success && result.data) {
-      document.getElementById('currentVersion').textContent = result.data.currentVersion;
-      document.getElementById('nodeVersion').textContent = result.data.nodeVersion;
-      document.getElementById('platform').textContent = result.data.platform;
-      
-      const uptimeSeconds = Math.floor(result.data.uptime);
+      document.getElementById('currentVersion').textContent = formatVersionLabel(result.data.currentVersion);
+      document.getElementById('nodeVersion').textContent = result.data.nodeVersion || '-';
+      document.getElementById('platform').textContent = result.data.platform || '-';
+      document.getElementById('runMode').textContent = result.data.pm2Managed ? 'PM2 托管' : '独立进程';
+      document.getElementById('memoryRss').textContent = result.data.memoryRss || '-';
+      document.getElementById('backupCount').textContent = (result.data.backupCount || 0) + ' 份';
+      if (result.data.serverStartedAt) lastServerStartedAt = result.data.serverStartedAt;
+
+      const uptimeSeconds = Math.floor(result.data.uptime || 0);
       const days = Math.floor(uptimeSeconds / 86400);
       const hours = Math.floor((uptimeSeconds % 86400) / 3600);
       const minutes = Math.floor((uptimeSeconds % 3600) / 60);
@@ -458,20 +676,191 @@ async function loadSystemInfo() {
   }
 }
 
-// 检查更新
-let updateData = null;
+// 加载本地备份列表
+async function loadBackups() {
+  const container = document.getElementById('backupsList');
+  if (!container) return;
+  try {
+    const response = await fetch('/admin/system-update/backups', {
+      headers: {
+        'CSRF-Token': getCsrfToken(),
+        'X-Requested-With': 'XMLHttpRequest'
+      }
+    });
+    const result = await response.json();
+    if (!result.success) throw new Error(result.error || '加载失败');
+    const backups = Array.isArray(result.data) ? result.data : [];
+    const countEl = document.getElementById('backupCount');
+    if (countEl) countEl.textContent = backups.length + ' 份';
 
-async function checkUpdate() {
+    container.textContent = '';
+    if (backups.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'text-muted';
+      empty.textContent = '暂无本地备份（执行更新或回滚前会自动生成备份快照）';
+      container.appendChild(empty);
+      return;
+    }
+
+    backups.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'backup-item';
+
+      const meta = document.createElement('div');
+      meta.className = 'backup-meta';
+
+      const title = document.createElement('div');
+      title.className = 'backup-title';
+      const verSpan = document.createElement('span');
+      verSpan.textContent = formatVersionLabel(item.version);
+      title.appendChild(verSpan);
+
+      const badge = document.createElement('span');
+      badge.className = 'backup-reason';
+      badge.textContent = REASON_LABELS[item.reason] || '自动备份';
+      title.appendChild(badge);
+
+      const sub = document.createElement('div');
+      sub.className = 'backup-sub';
+      const timeStr = item.createdAt ? new Date(item.createdAt).toLocaleString() : '-';
+      const targetPart = item.targetVersion ? ` → ${formatVersionLabel(item.targetVersion)}` : '';
+      sub.textContent = `${item.name} · ${item.sizeLabel || '-'} · ${timeStr}${targetPart}`;
+
+      meta.appendChild(title);
+      meta.appendChild(sub);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm btn-warning';
+      btn.textContent = '回滚到此版本';
+      btn.addEventListener('click', () => rollbackToBackup(item.name, item.version));
+
+      row.appendChild(meta);
+      row.appendChild(btn);
+      container.appendChild(row);
+    });
+  } catch (err) {
+    container.textContent = '';
+    const errEl = document.createElement('p');
+    errEl.className = 'text-muted';
+    errEl.textContent = '加载备份列表失败: ' + err.message;
+    container.appendChild(errEl);
+  }
+}
+
+// 一键回滚到指定备份
+async function rollbackToBackup(backupName, version) {
+  if (!confirm(`确定要回滚到备份 ${backupName}（${formatVersionLabel(version)}）吗？\n\n回滚前会自动保存当前版本安全快照，完成后服务器将自动重启。`)) {
+    return;
+  }
+  const statusEl = document.getElementById('updateStatus');
+  const statusMsg = document.getElementById('statusMessage');
+  setButtonsDisabled(true);
+  statusEl.className = 'update-status downloading';
+  statusMsg.textContent = `正在启动回滚任务（${backupName}）...`;
+  document.getElementById('progressBar').style.display = 'block';
+  document.getElementById('progressPercent').style.display = 'inline';
+  updateStepper('backing_up', false);
+  addUpdateLog(`启动回滚任务：${backupName}（${formatVersionLabel(version)}）`, 'info');
+
+  try {
+    const response = await fetch('/admin/system-update/rollback', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'CSRF-Token': getCsrfToken(),
+        'X-Requested-With': 'XMLHttpRequest'
+      },
+      body: JSON.stringify({ backupName })
+    });
+    const result = await response.json();
+    if (!result.success) throw new Error(result.error || '启动回滚失败');
+    addUpdateLog(result.message || '回滚任务已启动', 'info');
+    startPolling();
+  } catch (err) {
+    statusEl.className = 'update-status error';
+    statusMsg.textContent = '回滚失败: ' + err.message;
+    updateStepper('backing_up', true);
+    addUpdateLog('回滚失败: ' + err.message, 'error');
+    resetButtonStates();
+  }
+}
+
+// 加载服务端持久化操作日志
+async function loadUpdateHistory() {
+  try {
+    const response = await fetch('/admin/system-update/history', {
+      headers: {
+        'CSRF-Token': getCsrfToken(),
+        'X-Requested-With': 'XMLHttpRequest'
+      }
+    });
+    const result = await response.json();
+    if (result.success && Array.isArray(result.data)) {
+      historyLoadedEntries = result.data.map(row => ({
+        time: row.created_at || '',
+        message: row.detail || row.target_title || row.action || '',
+        type: row.action === 'complete_update' || row.action === 'rollback_update' ? 'success' : 'info'
+      }));
+      renderUpdateLogPanel();
+    }
+  } catch (err) {
+    console.error('加载更新历史失败:', err);
+  }
+}
+
+function renderUpdateLogPanel() {
+  const logContainer = document.getElementById('updateLog');
+  if (!logContainer) return;
+  logContainer.textContent = '';
+
+  const merged = sessionLogEntries.concat(historyLoadedEntries);
+  if (merged.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'text-muted';
+    p.textContent = '暂无更新记录';
+    logContainer.appendChild(p);
+    return;
+  }
+
+  merged.forEach(entry => {
+    const div = document.createElement('div');
+    div.className = `log-entry log-${entry.type || 'info'}`;
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'log-time';
+    timeSpan.textContent = `[${entry.time}]`;
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = ' ' + entry.message;
+    div.appendChild(timeSpan);
+    div.appendChild(msgSpan);
+    logContainer.appendChild(div);
+  });
+}
+
+function addUpdateLog(message, type) {
+  sessionLogEntries.unshift({
+    time: new Date().toLocaleString(),
+    message: String(message || ''),
+    type: type || 'info'
+  });
+  if (sessionLogEntries.length > 30) sessionLogEntries.length = 30;
+  renderUpdateLogPanel();
+}
+
+// 检查更新
+async function checkUpdate(forceRefresh) {
   const btn = document.getElementById('checkUpdateBtn');
   const btnText = btn.querySelector('.btn-text');
   const btnLoading = btn.querySelector('.btn-loading');
   const updateStatus = document.getElementById('updateStatus');
   const statusMsg = document.getElementById('statusMessage');
-  
+  const forceBtn = document.getElementById('forceUpdateBtn');
+  const forceBtnText = forceBtn ? forceBtn.querySelector('.btn-text') : null;
+
   btn.disabled = true;
   btnText.style.display = 'none';
   btnLoading.style.display = 'inline';
-  
+
   try {
     const response = await fetch('/admin/system-update/check', {
       method: 'POST',
@@ -479,21 +868,27 @@ async function checkUpdate() {
         'Content-Type': 'application/json',
         'CSRF-Token': getCsrfToken(),
         'X-Requested-With': 'XMLHttpRequest'
-      }
+      },
+      body: JSON.stringify({ force: Boolean(forceRefresh) })
     });
-    
+
     const result = await response.json();
-    
+
     if (result.success && result.data) {
       updateData = result.data;
 
-      document.getElementById('currentVersion').textContent = result.data.currentVersion;
-      document.getElementById('latestVersion').textContent = result.data.latestVersion;
+      document.getElementById('currentVersion').textContent = formatVersionLabel(result.data.currentVersion);
+      document.getElementById('latestVersion').textContent = formatVersionLabel(result.data.latestVersion);
       document.getElementById('latestVersionContainer').style.display = 'flex';
+
+      const sourceHint = document.getElementById('downloadSourceHint');
+      if (sourceHint) {
+        sourceHint.textContent = result.data.downloadSourceLabel ? `下载源：${result.data.downloadSourceLabel}` : '';
+      }
 
       if (result.data.hasUpdate) {
         updateStatus.className = 'update-status has-update';
-        statusMsg.textContent = `发现新版本 ${result.data.latestVersion}！`;
+        statusMsg.textContent = `发现新版本 ${formatVersionLabel(result.data.latestVersion)}！`;
 
         document.getElementById('releaseInfo').style.display = 'block';
         document.getElementById('releaseName').textContent = result.data.releaseName || '新版本可用';
@@ -505,17 +900,23 @@ async function checkUpdate() {
         }
 
         document.getElementById('downloadBtn').style.display = 'inline-block';
-        document.getElementById('forceUpdateBtn').style.display = 'inline-block';
+        if (forceBtn) {
+          forceBtn.style.display = 'inline-block';
+          if (forceBtnText) forceBtnText.textContent = '强制覆盖更新';
+        }
 
-        addUpdateLog(`发现新版本 ${result.data.latestVersion}`, 'info');
+        addUpdateLog(`发现新版本 ${formatVersionLabel(result.data.latestVersion)}`, 'info');
       } else {
         updateStatus.className = 'update-status no-update';
-        statusMsg.textContent = '当前已是最新版本';
+        statusMsg.textContent = `当前已是最新版本（${formatVersionLabel(result.data.currentVersion)}）`;
         document.getElementById('releaseInfo').style.display = 'none';
         document.getElementById('downloadBtn').style.display = 'none';
-        document.getElementById('forceUpdateBtn').style.display = 'none';
+        if (forceBtn) {
+          forceBtn.style.display = 'inline-block';
+          if (forceBtnText) forceBtnText.textContent = '重新安装当前最新版';
+        }
 
-        addUpdateLog('检查完成，当前已是最新版本', 'success');
+        addUpdateLog(`检查完成，当前已是最新版本 ${formatVersionLabel(result.data.currentVersion)}`, 'success');
       }
 
       if (result.data.changelog && result.data.changelog.length > 0) {
@@ -528,7 +929,6 @@ async function checkUpdate() {
     console.error('检查更新失败:', error);
     updateStatus.className = 'update-status error';
     statusMsg.textContent = `检查更新失败: ${error.message}`;
-    
     addUpdateLog(`检查更新失败: ${error.message}`, 'error');
   } finally {
     btn.disabled = false;
@@ -539,9 +939,9 @@ async function checkUpdate() {
 
 // 启动更新任务（下载并安装最新版本，后台执行 + 进度轮询）
 async function startUpdateTask(force) {
-  const versionLabel = updateData && updateData.latestVersion ? updateData.latestVersion : '最新版';
+  const versionLabel = updateData && updateData.latestVersion ? formatVersionLabel(updateData.latestVersion) : '最新版';
   const msg = force
-    ? `⚠️ 强制更新将直接下载并覆盖安装最新版本 v${versionLabel}，无论当前版本是否已是最新。\n\n更新前会自动备份，是否继续？`
+    ? `⚠️ 将强制下载并覆盖安装 ${versionLabel}（同版本也会重新安装，但仍禁止降级）。\n\n更新前会自动备份，是否继续？`
     : `确定要下载并安装版本 ${versionLabel} 吗？\n\n更新前会自动备份当前项目。`;
 
   if (!confirm(msg)) return;
@@ -560,8 +960,11 @@ async function startUpdateTask(force) {
   statusMsg.textContent = '正在启动更新任务...';
   document.getElementById('progressBar').style.display = 'block';
   document.getElementById('progressBarFill').style.width = '0%';
+  const pctEl = document.getElementById('progressPercent');
+  if (pctEl) { pctEl.style.display = 'inline'; pctEl.textContent = '0%'; }
+  updateStepper('fetching', false);
 
-  addUpdateLog(`开始下载版本 v${versionLabel}`, 'info');
+  addUpdateLog(`开始${force ? '强制' : ''}下载并安装版本 ${versionLabel}`, 'info');
 
   try {
     const response = await fetch('/admin/system-update/download', {
@@ -571,14 +974,11 @@ async function startUpdateTask(force) {
         'CSRF-Token': getCsrfToken(),
         'X-Requested-With': 'XMLHttpRequest'
       },
-      body: JSON.stringify({})
+      body: JSON.stringify({ force: Boolean(force) })
     });
 
     const result = await response.json();
-
-    if (!result.success) {
-      throw new Error(result.error || '启动更新失败');
-    }
+    if (!result.success) throw new Error(result.error || '启动更新失败');
 
     addUpdateLog(result.message, 'info');
     startPolling();
@@ -586,39 +986,38 @@ async function startUpdateTask(force) {
     console.error('启动更新失败:', error);
     statusEl.className = 'update-status error';
     statusMsg.textContent = '启动更新失败: ' + error.message;
-
+    updateStepper('fetching', true);
     addUpdateLog(`启动更新失败: ${error.message}`, 'error');
-
     resetButtonStates();
   }
 }
 
-// 下载并安装更新
 function downloadUpdate() {
   startUpdateTask(false);
 }
 
+function forceUpdate() {
+  startUpdateTask(true);
+}
+
 // 重启服务器
 async function restartServer() {
-  if (!confirm('确定要重启服务器吗？\n\n服务器将在3秒后重启，所有连接将断开。')) {
-    return;
-  }
-  
+  if (!confirm('确定要重启服务器吗？\n\n服务器将在3秒后重启，所有连接将断开。')) return;
+
   const btn = document.getElementById('restartBtn');
   const btnText = btn.querySelector('.btn-text');
   const btnLoading = btn.querySelector('.btn-loading');
   const statusEl = document.getElementById('updateStatus');
   const statusMsg = document.getElementById('statusMessage');
-  
+
   btn.disabled = true;
   btnText.style.display = 'none';
   btnLoading.style.display = 'inline';
-  
+
   statusEl.className = 'update-status downloading';
   statusMsg.textContent = '服务器正在重启，请稍候...';
-  
   addUpdateLog('服务器即将重启...', 'info');
-  
+
   try {
     const response = await fetch('/admin/system-update/restart', {
       method: 'POST',
@@ -628,47 +1027,25 @@ async function restartServer() {
         'X-Requested-With': 'XMLHttpRequest'
       }
     });
-    
     const result = await response.json();
-    
-    if (!result.success) {
-      throw new Error(result.error || '重启服务器失败');
-    }
-    
+    if (!result.success) throw new Error(result.error || '重启服务器失败');
+
     addUpdateLog('服务器重启指令已发送', 'success');
     startRestartCountdown(3);
   } catch (error) {
     console.error('重启服务器失败:', error);
     statusEl.className = 'update-status error';
     statusMsg.textContent = '重启服务器失败: ' + error.message;
-    
     addUpdateLog(`重启服务器失败: ${error.message}`, 'error');
-    
     btn.disabled = false;
     btnText.style.display = 'inline';
     btnLoading.style.display = 'none';
   }
 }
 
-function addUpdateLog(message, type) {
-  const logContainer = document.getElementById('updateLog');
-  const timestamp = new Date().toLocaleString();
-  
-  const logEntry = document.createElement('div');
-  logEntry.className = `log-entry log-${type}`;
-  logEntry.innerHTML = `<span class="log-time">[${timestamp}]</span> ${message}`;
-  
-  if (logContainer.querySelector('.text-muted')) {
-    logContainer.innerHTML = '';
-  }
-  
-  logContainer.insertBefore(logEntry, logContainer.firstChild);
-}
-
 // ============ 更新任务进度轮询 ============
-let pollTimer = null;
-
 function startPolling() {
+  pollErrorCount = 0;
   if (pollTimer) return;
   pollTimer = setInterval(pollTaskProgress, 1000);
 }
@@ -689,11 +1066,17 @@ async function pollTaskProgress() {
       }
     });
     const result = await response.json();
-    if (!result.success || !result.data) return;
+    if (!result.success || !result.data) return null;
+    pollErrorCount = 0;
     renderTask(result.data);
+    return result.data;
   } catch (e) {
+    pollErrorCount++;
     console.error('获取更新进度失败:', e);
-    stopPolling();
+    if (pollErrorCount >= 4) {
+      stopPolling();
+    }
+    return null;
   }
 }
 
@@ -702,18 +1085,25 @@ function renderTask(task) {
   const statusMsg = document.getElementById('statusMessage');
   const barWrap = document.getElementById('progressBar');
   const barFill = document.getElementById('progressBarFill');
+  const pctEl = document.getElementById('progressPercent');
 
-  if (task.status === 'idle') {
+  if (!task || task.status === 'idle') {
     stopPolling();
     return;
   }
 
+  const pct = Math.max(0, Math.min(100, Number(task.progress) || 0));
   barWrap.style.display = 'block';
-  barFill.style.width = (task.progress || 0) + '%';
+  barFill.style.width = pct + '%';
+  if (pctEl) {
+    pctEl.style.display = 'inline';
+    pctEl.textContent = pct + '%';
+  }
 
   if (task.status === 'error') {
     statusEl.className = 'update-status error';
     statusMsg.textContent = task.message || '更新失败';
+    updateStepper(task.stage || 'fetching', true);
     addUpdateLog('更新失败: ' + (task.message || ''), 'error');
     resetButtonStates();
     stopPolling();
@@ -723,20 +1113,20 @@ function renderTask(task) {
   if (task.status === 'done') {
     statusEl.className = 'update-status success';
     statusMsg.textContent = task.message || '更新安装成功';
-    addUpdateLog(`版本 v${task.version || ''} 安装成功`, 'success');
+    updateStepper('restarting', false);
+    addUpdateLog(`任务完成：${formatVersionLabel(task.version || '')}`, 'success');
     if (task.backupPath) {
-      addUpdateLog(`备份已保存到: ${task.backupPath}`, 'info');
+      addUpdateLog(`备份快照: ${task.backupPath}`, 'info');
     }
     document.getElementById('downloadBtn').style.display = 'none';
-    document.getElementById('forceUpdateBtn').style.display = 'none';
     stopPolling();
     startRestartCountdown(3);
     return;
   }
 
-  // 进行中
   statusEl.className = 'update-status downloading';
   statusMsg.textContent = task.message || '更新进行中...';
+  updateStepper(task.stage || task.status, false);
 }
 
 function setButtonsDisabled(disabled) {
@@ -766,63 +1156,149 @@ function startRestartCountdown(seconds) {
     countdown--;
     if (countdown < 0) {
       clearInterval(interval);
-      statusMsg.textContent = '正在重启，请稍后刷新页面...';
-      setTimeout(() => { window.location.reload(); }, 5000);
+      waitForServerReconnect(lastServerStartedAt);
     }
   }, 1000);
 }
 
-// 页面加载时自动加载系统信息，并恢复进行中的更新任务状态
-document.addEventListener('DOMContentLoaded', function() {
+// 探测 /health 等待新进程启动完成，避免盲目 5 秒刷新撞上 502
+function waitForServerReconnect(prevStartedAt) {
+  const statusMsg = document.getElementById('statusMessage');
+  const maxAttempts = 45;
+  let attempts = 0;
+  let sawDown = false;
+
+  const probe = async () => {
+    attempts++;
+    statusMsg.textContent = `正在等待服务器恢复（${attempts}/${maxAttempts}）...`;
+    try {
+      const r = await fetch('/health?t=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const nextStartedAt = j && j.startedAt ? String(j.startedAt) : '';
+        if (sawDown || (prevStartedAt && nextStartedAt && nextStartedAt !== prevStartedAt) || attempts >= 5) {
+          statusMsg.textContent = '服务器已恢复，正在刷新页面...';
+          window.location.reload();
+          return;
+        }
+      } else {
+        sawDown = true;
+      }
+    } catch (e) {
+      sawDown = true;
+    }
+
+    if (attempts >= maxAttempts) {
+      statusMsg.textContent = '等待重启超时，请手动刷新页面或检查服务状态';
+      resetButtonStates();
+      return;
+    }
+    setTimeout(probe, 1500);
+  };
+
+  setTimeout(probe, 1500);
+}
+
+// 页面加载时拉取信息、备份与历史，并按需恢复进行中的任务轮询
+document.addEventListener('DOMContentLoaded', async function() {
   loadSystemInfo();
-  startPolling();
+  loadBackups();
+  loadUpdateHistory();
+  const task = await pollTaskProgress();
+  if (task && task.status !== 'idle' && task.status !== 'done' && task.status !== 'error') {
+    setButtonsDisabled(true);
+    startPolling();
+  }
 });
 
+// 轻量安全 Markdown 渲染（先转义 HTML，再按连续列表块分组 <ul>）
 function renderMarkdown(text) {
-  return text
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const escaped = String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  const lines = escaped.split(/\r?\n/);
+  const out = [];
+  let inList = false;
+
+  const formatInline = (s) => s
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/^### (.*$)/gm, '<h4>$1</h4>')
-    .replace(/^## (.*$)/gm, '<h3>$1</h3>')
-    .replace(/^# (.*$)/gm, '<h2>$1</h2>')
-    .replace(/^- (.*$)/gm, '<li>$1</li>')
-    .replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>')
-    .replace(/\n/g, '<br>');
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    const listMatch = line.match(/^\s*[-*]\s+(.*)$/);
+    if (listMatch) {
+      if (!inList) {
+        out.push('<ul>');
+        inList = true;
+      }
+      out.push('<li>' + formatInline(listMatch[1]) + '</li>');
+      continue;
+    }
+    if (inList) {
+      out.push('</ul>');
+      inList = false;
+    }
+    if (/^###\s+/.test(line)) {
+      out.push('<h4>' + formatInline(line.replace(/^###\s+/, '')) + '</h4>');
+    } else if (/^##\s+/.test(line)) {
+      out.push('<h3>' + formatInline(line.replace(/^##\s+/, '')) + '</h3>');
+    } else if (/^#\s+/.test(line)) {
+      out.push('<h2>' + formatInline(line.replace(/^#\s+/, '')) + '</h2>');
+    } else if (line.trim() === '') {
+      out.push('<br>');
+    } else {
+      out.push('<div>' + formatInline(line) + '</div>');
+    }
+  }
+  if (inList) out.push('</ul>');
+  return out.join('');
 }
 
 function renderChangelog(changelog) {
-  var section = document.getElementById('changelogSection');
-  var list = document.getElementById('changelogList');
-  list.innerHTML = '';
+  const section = document.getElementById('changelogSection');
+  const list = document.getElementById('changelogList');
+  list.textContent = '';
   section.style.display = 'block';
 
-  changelog.forEach(function(item) {
-    var div = document.createElement('div');
-    var cls = 'changelog-item';
-    if (item.isCurrent) cls += ' current';
-    div.className = cls;
+  changelog.forEach(function(item, index) {
+    const div = document.createElement('div');
+    div.className = 'changelog-item' + (item.isCurrent ? ' current' : (index === 0 ? ' latest' : ''));
 
-    var badge = '';
-    if (item.isCurrent) badge = '<span class="changelog-badge current">当前版本</span>';
-    else if (item === changelog[0]) badge = '<span class="changelog-badge latest">最新版本</span>';
+    const header = document.createElement('div');
+    header.className = 'changelog-header';
 
-    var dateStr = item.publishedAt ? new Date(item.publishedAt).toLocaleDateString() : '';
+    const ver = document.createElement('span');
+    ver.className = 'changelog-version';
+    ver.textContent = formatVersionLabel(item.version);
+    header.appendChild(ver);
 
-    div.innerHTML =
-      '<div class="changelog-header">' +
-        '<span class="changelog-version">v' + item.version + '</span>' +
-        badge +
-        '<span class="changelog-date">' + dateStr + '</span>' +
-      '</div>' +
-      '<div class="changelog-body">' + renderMarkdown(item.body || '暂无更新说明') + '</div>';
+    if (item.isCurrent) {
+      const badge = document.createElement('span');
+      badge.className = 'changelog-badge current';
+      badge.textContent = '当前版本';
+      header.appendChild(badge);
+    } else if (index === 0) {
+      const badge = document.createElement('span');
+      badge.className = 'changelog-badge latest';
+      badge.textContent = '最新版本';
+      header.appendChild(badge);
+    }
 
+    const dateEl = document.createElement('span');
+    dateEl.className = 'changelog-date';
+    dateEl.textContent = item.publishedAt ? new Date(item.publishedAt).toLocaleDateString() : '';
+    header.appendChild(dateEl);
+
+    const body = document.createElement('div');
+    body.className = 'changelog-body';
+    body.innerHTML = renderMarkdown(item.body || '暂无更新说明');
+
+    div.appendChild(header);
+    div.appendChild(body);
     list.appendChild(div);
   });
-}
-
-async function forceUpdate() {
-  startUpdateTask(true);
 }
 </script>

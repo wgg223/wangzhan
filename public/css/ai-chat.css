@@ -1951,3 +1951,102 @@ a:hover { text-decoration: underline; }
   .ac-tm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ac-tm-modes { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   RP 角色扮演增强（玩家人设 / 状态栏 HUD / 原生 Swipe / 文学排版 / VN 沉浸模式）
+   ========================================================================== */
+.ac-persona-pill { color: var(--text-secondary); font-weight: 400; max-width: 130px; }
+.ac-persona-list { display: flex; flex-direction: column; gap: 8px; }
+.ac-persona-card {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border-radius: 10px; border: 1px solid var(--glass-border); background: var(--bg-secondary);
+}
+.ac-persona-card.active { border-color: var(--primary); background: var(--primary-focus); }
+.ac-persona-info { flex: 1; min-width: 0; }
+.ac-persona-name { font-size: 13px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 6px; }
+.ac-persona-desc { font-size: 12px; color: var(--text-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-persona-tag { font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--glass-border); }
+.ac-persona-tag.is-cur { color: var(--primary); border-color: var(--primary-border); }
+.ac-persona-acts { display: flex; gap: 4px; flex-shrink: 0; }
+
+/* 剧情状态栏 HUD */
+.ac-status-hud {
+  padding: 6px 14px; border-bottom: 1px solid var(--glass-border);
+  background: var(--bg-secondary); flex-shrink: 0;
+}
+.ac-status-hud[hidden] { display: none; }
+.ac-hud-empty { font-size: 11.5px; color: var(--text-muted); text-align: center; }
+.ac-hud-items { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.ac-hud-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px;
+  background: var(--bg-card); border: 1px solid var(--glass-border);
+  font-size: 11.5px; color: var(--text-primary);
+}
+.ac-hud-k { color: var(--text-muted); font-size: 10.5px; }
+.ac-hud-v { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ac-hud-chip.is-bar { gap: 6px; }
+.ac-hud-track { display: inline-block; width: 46px; height: 5px; border-radius: 999px; background: var(--bg-secondary); overflow: hidden; }
+.ac-hud-track i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--primary), #10b981); }
+
+/* 长对话分页加载按钮 */
+.ac-load-older-wrap { display: flex; justify-content: center; padding: 10px 0 4px; }
+.ac-load-older-wrap[hidden] { display: none; }
+.ac-load-older-btn { border-radius: 999px; padding: 4px 14px; font-size: 12px; }
+
+/* 对 AI 隐藏消息标记 */
+.ac-msg.is-hidden-from-ai { opacity: 0.62; border: 1px dashed var(--border-color); border-radius: 12px; }
+.ac-msg-hidden-tag {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+  color: var(--text-muted); background: var(--bg-secondary); border: 1px dashed var(--border-color);
+}
+
+/* 原生内联 Swipe 导航条 */
+.ac-swipe-bar {
+  display: inline-flex; align-items: center; gap: 2px;
+  margin-right: 6px; padding: 1px 4px; border-radius: 999px;
+  border: 1px solid var(--glass-border); background: var(--bg-secondary);
+}
+.ac-swipe-btn {
+  width: 20px; height: 20px; border: none; border-radius: 50%;
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+  font-size: 13px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.ac-swipe-btn:hover:not(:disabled) { background: var(--sidebar-hover); color: var(--primary); }
+.ac-swipe-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.ac-swipe-count { font-size: 11px; color: var(--text-muted); padding: 0 3px; font-variant-numeric: tabular-nums; }
+.ac-swipe-add { font-size: 12px; color: var(--primary); }
+
+/* RP 文学排版：对话引号高亮 + 括号/斜体动作柔化 */
+.ac-rp-quote { color: var(--text-primary); font-weight: 500; }
+.ac-rp-action { color: var(--text-muted); font-style: italic; }
+[data-ac-bubble="editorial"] .ac-msg.assistant .ac-msg-content em { color: var(--text-muted); font-style: italic; }
+
+/* 群聊静音成员芯片 */
+.ac-group-member-chip { display: inline-flex; align-items: center; gap: 4px; }
+.ac-group-member-chip.is-muted { opacity: 0.48; text-decoration: line-through; }
+.ac-group-mute-btn {
+  border: none; background: transparent; cursor: pointer; font-size: 11px;
+  padding: 0 2px; opacity: 0.7; line-height: 1;
+}
+.ac-group-mute-btn:hover { opacity: 1; }
+
+/* 视觉小说（VN）沉浸模式 */
+body.ac-vn-mode .ac-main {
+  position: relative;
+  background-color: var(--bg-primary);
+}
+body.ac-vn-mode .ac-main::before {
+  content: '';
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image: var(--ac-vn-bg, none);
+  background-size: cover; background-position: center 20%;
+  opacity: 0.14; filter: blur(18px) saturate(1.2);
+}
+body.ac-vn-mode .ac-main > * { position: relative; z-index: 1; }
+body.ac-vn-mode .ac-msg.assistant {
+  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border-radius: 14px;
+}
