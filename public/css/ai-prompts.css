@@ -21,6 +21,68 @@
   --ap-shadow: 0 26px 80px rgba(0, 5, 15, .34);
   --ap-ease: cubic-bezier(.22, 1, .36, 1);
 }
+/* 浅色主题变量覆盖 */
+html[data-ap-theme="light"] {
+  --ap-bg: #f4f7fb;
+  --ap-panel: rgba(255, 255, 255, .86);
+  --ap-panel-solid: #ffffff;
+  --ap-panel-2: rgba(241, 245, 249, .92);
+  --ap-line: rgba(15, 23, 42, .11);
+  --ap-line-strong: rgba(15, 23, 42, .22);
+  --ap-text: #0f172a;
+  --ap-muted: #64748b;
+  --ap-gold: #2563eb;
+  --ap-gold-soft: #1d4ed8;
+  --ap-shadow: 0 20px 56px rgba(15, 23, 42, .12);
+}
+html[data-ap-theme="light"] body {
+  background:
+    radial-gradient(circle at 76% -8%, rgba(59, 130, 246, .12), transparent 34%),
+    radial-gradient(circle at 4% 76%, rgba(16, 185, 129, .09), transparent 30%),
+    linear-gradient(145deg, #f8fafc 0%, #eef2f7 50%, #f8fafc 100%);
+}
+/* 侧栏快速筛选（收藏 / 最近） */
+.ap-quick-filters { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 6px; }
+.ap-qf-btn {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; padding: 8px 11px; border-radius: 10px;
+  border: 1px solid var(--ap-line); background: var(--ap-panel-2);
+  color: var(--ap-text); font-size: 12.5px; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.ap-qf-btn:hover, .ap-qf-btn.active { border-color: var(--ap-gold); background: rgba(99, 102, 241, .16); }
+.ap-qf-btn span { font-size: 11px; color: var(--ap-muted); font-variant-numeric: tabular-nums; }
+/* 卡片快捷动作条 & 变量角标 */
+.ap-card-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.ap-fav-btn {
+  border: 1px solid var(--ap-line); background: var(--ap-panel-2); color: var(--ap-muted);
+  border-radius: 8px; padding: 3px 7px; font-size: 13px; cursor: pointer;
+}
+.ap-fav-btn.is-fav { color: #f59e0b; border-color: rgba(245, 158, 11, .5); background: rgba(245, 158, 11, .12); }
+.ap-card-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+.ap-var-badge {
+  font-size: 10.5px; padding: 2px 7px; border-radius: 999px;
+  background: rgba(174, 155, 255, .15); color: var(--ap-violet);
+}
+.ap-mini-link {
+  font-size: 11px; padding: 3px 8px; border-radius: 7px;
+  border: 1px solid var(--ap-line); background: var(--ap-panel-2); color: var(--ap-text); cursor: pointer;
+}
+.ap-mini-link:hover { border-color: var(--ap-gold); color: var(--ap-gold); }
+/* 弹窗变量槽实时填充面板 */
+.ap-vars-box {
+  margin: 0 0 14px; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid rgba(174, 155, 255, .35); background: rgba(174, 155, 255, .08);
+}
+.ap-vars-title { font-size: 12px; font-weight: 600; color: var(--ap-gold); margin-bottom: 8px; }
+.ap-var-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.ap-var-row { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--ap-muted); }
+.ap-var-row input {
+  padding: 6px 9px; border-radius: 8px; border: 1px solid var(--ap-line-strong);
+  background: var(--ap-panel-solid); color: var(--ap-text); font-size: 12px;
+}
+.ap-modal-foot--actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.ap-modal-foot--actions .ap-btn { font-size: 12.5px; padding: 7px 12px; }
 
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }

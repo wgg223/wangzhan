@@ -22,6 +22,7 @@ const { saveDatabase, queryAll, queryOne } = require('../../config/database');
 const { logActivity } = require('../../config/activity');
 const { renderError } = require('../../utils/response');
 const { queryCache } = require('../../config/cache');
+const { importCuratedPromptPack } = require('../../services/prompt-pack');
 const { first } = require('../../utils/common');
 
 // ============ AI提示词管理（板块/分类/提示词） ============
@@ -532,6 +533,32 @@ router.post('/prompts/import', isAuthenticated, hasPermission('prompts.manage'),
     skipped: skipped,
     errors: errors
   });
+});
+
+// 一键幂等导入内置 2026 精选提示词库（6 板块 × 12 分类 × 36 条）
+router.post('/prompts/import-curated', isAuthenticated, hasPermission('prompts.manage'), (req, res) => {
+  try {
+    const result = importCuratedPromptPack(req.db);
+    clearPromptsCache();
+    logActivity(req.db, {
+      user_id: req.session.user.id,
+      username: req.session.user.username,
+      action: 'import',
+      target_type: 'prompt',
+      target_title: '精选提示词库',
+      detail: `导入精选包：新增 ${result.sectionsAdded} 板块、${result.categoriesAdded} 分类、${result.promptsAdded} 条提示词`,
+      ip: req.ip
+    });
+    res.json({
+      success: true,
+      ...result,
+      message: result.promptsAdded > 0
+        ? `成功导入 ${result.sectionsAdded} 个板块、${result.categoriesAdded} 个分类、${result.promptsAdded} 条精选提示词`
+        : '精选提示词库已全部存在，无需重复导入'
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: '导入失败：' + (err.message || '未知错误') });
+  }
 });
 
 module.exports = router;

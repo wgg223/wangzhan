@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.21-3** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.21-4** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -200,6 +200,13 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.21-4 (2026-12-21)
+
+**AI 提示词库全面升级与第三方登录（OAuth / QQ）全链路修复**
+
+- **AI 提示词库精选包与体验升级**：新增 [prompt-pack.js](server/services/prompt-pack.js)（6 大版块 × 12 分类 × 36 条 2026 精选高质量提示词，幂等自动导入并支持后台一键导入）；零 `ALTER TABLE` 新增伴生表 `ai_prompt_favorites`；前台支持浅色/暗色主题、收藏/最近筛选、`{{变量}}` 实时填空、多词全文检索（`Ctrl+K` / `/`）、`?prompt=<id>` 深链、一键发送到 AI 聊天（`/ai-chat?prompt=...`）与 AI 生图（`/ai-image?stay=1&prompt=...`），并修复评论提交 `X-CSRF-Token` 与静态资源缓存版本号（`v=20261221e`）。
+- **第三方登录（OAuth / QQ）全链路修复**：[oauth.js](server/routes/oauth.js) 新增 `unwrapOAuthSecret` 拦截解密失败后透传的原始 `ENC:` 密文（根治 QQ 登录 `登录失败，请重试`）、`parseOAuthPayload` 兼容 JSON / QQ JSONP / QueryString 响应、统一 `params` / `URLSearchParams` 参数编码、补充 `15s` 请求超时、规范 `encodeURIComponent` 错误/取消跳转提示。
 
 ### v2026.12.21-3 (2026-12-21)
 

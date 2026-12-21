@@ -1157,6 +1157,17 @@ function createTables(db) {
   )`);
   db.run('CREATE INDEX IF NOT EXISTS idx_prompt_comments_prompt ON prompt_comments(prompt_id)');
 
+  // AI 提示词用户收藏（伴生表，零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_prompt_favorites (
+    user_id INTEGER NOT NULL,
+    prompt_id INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, prompt_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (prompt_id) REFERENCES prompts(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_prompt_favs_user ON ai_prompt_favorites(user_id, created_at DESC)');
+
   // ============ 文章附件表 ============
   db.run(`CREATE TABLE IF NOT EXISTS article_attachments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

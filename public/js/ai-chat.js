@@ -6143,6 +6143,7 @@
       var params = new URLSearchParams(location.search);
       var wantRole = params.get('newrole') === '1';
       var wantHelp = params.get('help');
+      var wantPrompt = params.get('prompt');
       if (wantRole) {
         openRoleModal();
         showModal('acRoleCreateModal');
@@ -6150,7 +6151,13 @@
       if (wantHelp) {
         openHelp(wantHelp === '1' ? '' : wantHelp);
       }
-      if ((wantRole || wantHelp) && window.history && history.replaceState) {
+      if (wantPrompt && els.input) {
+        els.input.value = wantPrompt;
+        els.input.dispatchEvent(new Event('input', { bubbles: true }));
+        els.input.focus();
+        showToast('已从 AI 提示词库带入提示词', 'success');
+      }
+      if ((wantRole || wantHelp || wantPrompt) && window.history && history.replaceState) {
         history.replaceState(null, '', location.pathname);
       }
     } catch (e) { /* 深链失败不影响正常使用 */ }

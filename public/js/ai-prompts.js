@@ -10,6 +10,11 @@
   var tree = data.tree || [];
   var stats = data.stats || { sections: 0, categories: 0, prompts: 0 };
   var currentUser = data.user || null;
+  var favoriteIds = new Set(Array.isArray(data.favoriteIds) ? data.favoriteIds : []);
+  var RECENT_KEY = 'ap_recent_v1';
+  var THEME_KEY = 'ap_theme_v1';
+  var activeFilter = ''; // '' | 'fav' | 'recent'
+  var currentVarValues = {};
 
   // ============ 数据索引 ============
   var promptById = {};
@@ -47,6 +52,16 @@
     modalTitle: document.getElementById('apModalTitle'),
     modalBody: document.getElementById('apModalBody'),
     modalCopy: document.getElementById('apModalCopy'),
+    modalVarsBox: document.getElementById('apVarsBox'),
+    modalFavBtn: document.getElementById('apModalFavBtn'),
+    modalShareBtn: document.getElementById('apModalShareBtn'),
+    modalChatBtn: document.getElementById('apModalChatBtn'),
+    modalImageBtn: document.getElementById('apModalImageBtn'),
+    favFilterBtn: document.getElementById('apFavFilterBtn'),
+    favCount: document.getElementById('apFavCount'),
+    recentFilterBtn: document.getElementById('apRecentFilterBtn'),
+    recentCount: document.getElementById('apRecentCount'),
+    themeBtn: document.getElementById('apThemeBtn'),
     comments: document.getElementById('apComments'),
     commentCount: document.getElementById('apCommentCount'),
     commentList: document.getElementById('apCommentList'),
@@ -122,20 +137,178 @@
     }
   }
 
-  // ============ 复制 ============
+  // ============ 复制 & 最近使用 & 变量槽 ============
+  function getCsrfToken() {
+    var m = document.querySelector('meta[name="csrf-token"]');
+    return m ? (m.getAttribute('content') || '') : '';
+  }
+
+  function readRecentIds() {
+    try {
+      var list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+      return Array.isArray(list) ? list.filter(function(id) { return promptById[id]; }) : [];
+    } catch (e) { return []; }
+  }
+
+  function recordRecent(promptId) {
+    if (!promptId) return;
+    try {
+      var list = readRecentIds().filter(function(id) { return id !== promptId; });
+      list.unshift(promptId);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)));
+    } catch (e) { /* ignore */ }
+    syncFilterCounts();
+  }
+
+  function syncFilterCounts() {
+    if (els.favCount) els.favCount.textContent = String(favoriteIds.size);
+    if (els.recentCount) els.recentCount.textContent = String(readRecentIds().length);
+    if (els.favFilterBtn) els.favFilterBtn.classList.toggle('active', activeFilter === 'fav');
+    if (els.recentFilterBtn) els.recentFilterBtn.classList.toggle('active', activeFilter === 'recent');
+  }
+
+  function extractVars(content) {
+    var seen = {};
+    var vars = [];
+    String(content || '').replace(/\{\{([^{}]{1,40})\}\}/g, function(_, name) {
+      var k = String(name).trim();
+      if (k && !seen[k]) { seen[k] = true; vars.push(k); }
+      return _;
+    });
+    return vars;
+  }
+
+  function resolvePromptText(prompt, varMap) {
+    var map = varMap || {};
+    return String((prompt && prompt.content) || '').replace(/\{\{([^{}]{1,40})\}\}/g, function(full, name) {
+      var k = String(name).trim();
+      var v = map[k];
+      return (v !== undefined && String(v).trim() !== '') ? String(v) : full;
+    });
+  }
+
+  function syncModalFavBtn() {
+    if (!els.modalFavBtn || !currentPrompt) return;
+    var fav = favoriteIds.has(currentPrompt.id);
+    els.modalFavBtn.textContent = fav ? '★ 已收藏' : '☆ 收藏';
+    els.modalFavBtn.classList.toggle('is-fav', fav);
+  }
+
+  function toggleFavorite(promptId, btn) {
+    if (!currentUser) {
+      showToast('请先登录后再收藏提示词', 'info');
+      return;
+    }
+    fetch('/ai-prompts/api/favorite', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-CSRF-Token': getCsrfToken()
+      },
+      body: JSON.stringify({ prompt_id: promptId })
+    }).then(function(r) { return r.json(); }).then(function(res) {
+      if (!res || !res.success) {
+        showToast((res && res.error) || '操作失败', 'error');
+        return;
+      }
+      if (res.favorite) favoriteIds.add(promptId);
+      else favoriteIds.delete(promptId);
+      if (btn) {
+        btn.classList.toggle('is-fav', Boolean(res.favorite));
+        btn.textContent = res.favorite ? '★' : '☆';
+      }
+      syncFilterCounts();
+      syncModalFavBtn();
+      showToast(res.favorite ? '已加入收藏' : '已取消收藏', 'success');
+      if (activeFilter === 'fav') showFilteredList('fav');
+    }).catch(function() {
+      showToast('网络错误，请重试', 'error');
+    });
+  }
+
   function copyPrompt(p, btn) {
     copyToClipboard(p.content, '已复制到剪贴板');
+    recordRecent(p.id);
     if (btn) {
       btn.classList.add('copied');
       setTimeout(function() { btn.classList.remove('copied'); }, 1500);
     }
   }
 
-  // ============ 弹窗 ============
+  function sendPromptTo(target, text, pid) {
+    recordRecent(pid);
+    var encoded = encodeURIComponent(text || '');
+    if (target === 'chat') {
+      location.href = '/ai-chat?prompt=' + encoded;
+    } else if (target === 'image') {
+      location.href = '/ai-image?stay=1&prompt=' + encoded;
+    }
+  }
+
+  function showFilteredList(kind) {
+    activeFilter = kind;
+    currentCategory = null;
+    els.hero.style.display = 'none';
+    els.mindmap.style.display = 'none';
+    els.cards.style.display = 'none';
+    els.categoryPrompts.hidden = true;
+    els.copyAll.style.display = 'none';
+    clearNavActive();
+    syncFilterCounts();
+
+    var ids = kind === 'fav' ? Array.from(favoriteIds) : readRecentIds();
+    var hits = ids.map(function(id) { return promptById[id]; }).filter(Boolean);
+    var title = kind === 'fav' ? '⭐ 我的收藏' : '🕒 最近使用';
+    els.breadcrumbSub.textContent = title;
+
+    var html = '<p class="ap-search-summary">' + title + '（' + hits.length + ' 条）</p>';
+    if (!hits.length) {
+      html += '<div class="ap-empty"><strong>' + (kind === 'fav' ? '还没有收藏提示词' : '暂无最近使用记录') + '</strong>点击提示词卡片上的星标或复制按钮即可记录</div>';
+    } else {
+      html += '<div class="ap-search-results">';
+      hits.forEach(function(p) { html += buildPromptCardHtml(p, ''); });
+      html += '</div>';
+    }
+    els.searchResults.innerHTML = html;
+    els.searchResults.hidden = false;
+    bindPromptCards(els.searchResults);
+    closeDrawer();
+  }
+
+  // ============ 弹窗（含 {{变量}} 实时填充预览） ============
+  function renderModalVars(prompt) {
+    if (!els.modalVarsBox) return;
+    currentVarValues = {};
+    var vars = extractVars(prompt.content);
+    if (!vars.length) {
+      els.modalVarsBox.hidden = true;
+      els.modalVarsBox.innerHTML = '';
+      return;
+    }
+    var html = '<div class="ap-vars-title">🧩 检测到 ' + vars.length + ' 个变量槽（实时填充，复制/发聊天/发生图自动生效）</div><div class="ap-var-grid">';
+    vars.forEach(function(v, i) {
+      html += '<label class="ap-var-row"><span>' + escapeHtml(v) + '</span>' +
+        '<input type="text" data-var-idx="' + i + '" data-var-name="' + escapeHtml(v) + '" placeholder="填入 ' + escapeHtml(v) + '"></label>';
+    });
+    html += '</div>';
+    els.modalVarsBox.innerHTML = html;
+    els.modalVarsBox.hidden = false;
+    els.modalVarsBox.querySelectorAll('input[data-var-name]').forEach(function(inp) {
+      inp.addEventListener('input', function() {
+        currentVarValues[inp.getAttribute('data-var-name')] = inp.value;
+        var resolved = resolvePromptText(prompt, currentVarValues);
+        els.modalBody.innerHTML = escapeHtml(resolved).replace(/\n/g, '<br>');
+      });
+    });
+  }
+
   function openModal(prompt) {
     currentPrompt = prompt;
     els.modalTitle.textContent = prompt.title;
-    els.modalBody.innerHTML = prompt.content_html || '';
+    els.modalBody.innerHTML = prompt.content_html || escapeHtml(prompt.content || '').replace(/\n/g, '<br>');
+    renderModalVars(prompt);
+    syncModalFavBtn();
     els.modal.classList.add('show');
     document.body.style.overflow = 'hidden';
     loadComments(prompt.id);
@@ -211,7 +384,11 @@
     els.commentSubmit.disabled = true;
     fetch('/ai-prompts/api/comments/' + currentPrompt.id, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-CSRF-Token': getCsrfToken()
+      },
       body: JSON.stringify({ content: content })
     }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.success) {
@@ -233,7 +410,10 @@
     if (!confirm('确定要删除这条评论吗？')) return;
     fetch('/ai-prompts/api/comments/' + commentId + '/delete', {
       method: 'POST',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-CSRF-Token': getCsrfToken()
+      }
     }).then(function(r) { return r.json(); }).then(function(data) {
       if (data.success) {
         showToast('评论已删除', 'success');
@@ -393,13 +573,23 @@
     var text = displayText(p);
     var clamp = text.length > 90;
     var titleHtml = q ? highlight(p.title, q) : escapeHtml(p.title);
+    var fav = favoriteIds.has(p.id);
+    var varCount = extractVars(p.content).length;
     return '<article class="ap-prompt-card" data-pid="' + p.id + '">' +
       '<div class="ap-card-top">' +
       '<h3 class="ap-card-title">' + titleHtml + '</h3>' +
-      '<button class="ap-copy-btn" title="复制">📋</button></div>' +
+      '<div class="ap-card-actions">' +
+      '<button type="button" class="ap-fav-btn' + (fav ? ' is-fav' : '') + '" title="收藏">' + (fav ? '★' : '☆') + '</button>' +
+      '<button type="button" class="ap-copy-btn" title="复制">📋</button>' +
+      '</div></div>' +
       '<p class="ap-prompt-context">' + escapeHtml(p.sectionName + ' / ' + p.categoryName) + '</p>' +
       '<p class="ap-prompt-text' + (clamp ? ' clamp' : '') + '">' + escapeHtml(text) + '</p>' +
-      (clamp ? '<button class="ap-expand-btn">展开全文</button>' : '') +
+      '<div class="ap-card-foot">' +
+      (varCount ? '<span class="ap-var-badge">含 ' + varCount + ' 个变量</span>' : '') +
+      '<button type="button" class="ap-mini-link ap-send-chat">💬 聊天</button>' +
+      '<button type="button" class="ap-mini-link ap-send-img">🎨 生图</button>' +
+      (clamp ? '<button type="button" class="ap-expand-btn">展开全文</button>' : '') +
+      '</div>' +
       '</article>';
   }
 
@@ -408,10 +598,21 @@
       var p = promptById[parseInt(card.dataset.pid, 10)];
       if (!p) return;
       card.querySelector('.ap-card-title').addEventListener('click', function() { openModal(p); });
+      var favBtn = card.querySelector('.ap-fav-btn');
+      if (favBtn) {
+        favBtn.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          toggleFavorite(p.id, favBtn);
+        });
+      }
       card.querySelector('.ap-copy-btn').addEventListener('click', function(ev) {
         ev.stopPropagation();
         copyPrompt(p, this);
       });
+      var chatBtn = card.querySelector('.ap-send-chat');
+      if (chatBtn) chatBtn.addEventListener('click', function(ev) { ev.stopPropagation(); sendPromptTo('chat', p.content, p.id); });
+      var imgBtn = card.querySelector('.ap-send-img');
+      if (imgBtn) imgBtn.addEventListener('click', function(ev) { ev.stopPropagation(); sendPromptTo('image', p.content, p.id); });
       var expandBtn = card.querySelector('.ap-expand-btn');
       if (expandBtn) {
         expandBtn.addEventListener('click', function() {
@@ -423,8 +624,9 @@
     });
   }
 
-  // ============ 搜索 ============
+  // ============ 多词全文搜索 ============
   function doSearch(q) {
+    activeFilter = '';
     currentCategory = null;
     els.hero.style.display = 'none';
     els.mindmap.style.display = 'none';
@@ -433,12 +635,12 @@
     els.copyAll.style.display = 'none';
     els.breadcrumbSub.textContent = '搜索：' + q;
     clearNavActive();
+    syncFilterCounts();
 
-    var ql = q.toLowerCase();
+    var terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     var hits = allPrompts.filter(function(p) {
-      return p.title.toLowerCase().indexOf(ql) !== -1 ||
-        (p.content && p.content.toLowerCase().indexOf(ql) !== -1) ||
-        (p.excerpt && p.excerpt.toLowerCase().indexOf(ql) !== -1);
+      var hay = [p.title, p.excerpt, p.content, p.categoryName, p.sectionName].filter(Boolean).join(' ').toLowerCase();
+      return terms.every(function(t) { return hay.indexOf(t) !== -1; });
     });
 
     var html = '<p class="ap-search-summary">找到 ' + hits.length + ' 条与「' + escapeHtml(q) + '」相关的提示词</p>';
@@ -484,8 +686,55 @@
       el.addEventListener('click', closeModal);
     });
     els.modalCopy.addEventListener('click', function() {
-      if (currentPrompt) copyToClipboard(currentPrompt.content, '已复制到剪贴板');
+      if (!currentPrompt) return;
+      var text = resolvePromptText(currentPrompt, currentVarValues);
+      copyToClipboard(text, '已复制填充后的提示词');
+      recordRecent(currentPrompt.id);
     });
+    if (els.modalFavBtn) {
+      els.modalFavBtn.addEventListener('click', function() {
+        if (currentPrompt) toggleFavorite(currentPrompt.id, null);
+      });
+    }
+    if (els.modalShareBtn) {
+      els.modalShareBtn.addEventListener('click', function() {
+        if (!currentPrompt) return;
+        var url = location.origin + location.pathname + '?prompt=' + currentPrompt.id;
+        copyToClipboard(url, '已复制提示词直链');
+      });
+    }
+    if (els.modalChatBtn) {
+      els.modalChatBtn.addEventListener('click', function() {
+        if (!currentPrompt) return;
+        sendPromptTo('chat', resolvePromptText(currentPrompt, currentVarValues), currentPrompt.id);
+      });
+    }
+    if (els.modalImageBtn) {
+      els.modalImageBtn.addEventListener('click', function() {
+        if (!currentPrompt) return;
+        sendPromptTo('image', resolvePromptText(currentPrompt, currentVarValues), currentPrompt.id);
+      });
+    }
+    if (els.favFilterBtn) {
+      els.favFilterBtn.addEventListener('click', function() {
+        if (activeFilter === 'fav') { activeFilter = ''; syncFilterCounts(); showOverview(); }
+        else showFilteredList('fav');
+      });
+    }
+    if (els.recentFilterBtn) {
+      els.recentFilterBtn.addEventListener('click', function() {
+        if (activeFilter === 'recent') { activeFilter = ''; syncFilterCounts(); showOverview(); }
+        else showFilteredList('recent');
+      });
+    }
+    if (els.themeBtn) {
+      els.themeBtn.addEventListener('click', function() {
+        var cur = document.documentElement.getAttribute('data-ap-theme') === 'light' ? 'light' : 'dark';
+        var next = cur === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-ap-theme', next);
+        try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* ignore */ }
+      });
+    }
     els.commentSubmit.addEventListener('click', submitComment);
     els.commentInput.addEventListener('input', function() {
       var len = this.value.length;
@@ -494,6 +743,13 @@
     });
     document.addEventListener('keydown', function(e) {
       if (e.key === 'Escape') closeModal();
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (els.search) els.search.focus();
+      } else if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        e.preventDefault();
+        if (els.search) els.search.focus();
+      }
     });
   }
 
@@ -502,9 +758,23 @@
   }
 
   // ============ 初始化 ============
+  try {
+    var savedTheme = localStorage.getItem(THEME_KEY);
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      document.documentElement.setAttribute('data-ap-theme', savedTheme);
+    }
+  } catch (e) { /* ignore */ }
   renderNav();
   renderStats();
   renderMindmap();
   renderCards();
+  syncFilterCounts();
   bindEvents();
+
+  // 深链 ?prompt=<id> 自动打开弹窗
+  try {
+    var qParams = new URLSearchParams(location.search);
+    var pid = parseInt(qParams.get('prompt'), 10);
+    if (pid && promptById[pid]) openModal(promptById[pid]);
+  } catch (e) { /* ignore */ }
 })();

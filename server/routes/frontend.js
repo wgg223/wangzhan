@@ -27,6 +27,7 @@ const { clearUploadDecisionCache } = require('../middlewares/upload-protect');
 const { queryCache } = require('../config/cache');
 const { createNotification } = require('./community');
 const { notifyAdmins } = require('../services/notify');
+const { importCuratedPromptPack } = require('../services/prompt-pack');
 const { logActivity } = require('../config/activity');
 const { getSettings } = require('../utils/settings');
 const { sanitize } = require('../utils/html-sanitizer');
@@ -82,12 +83,37 @@ router.get('/ai-prompts', hasFrontendPermission('prompts.view'), (req, res) => {
   const db = req.db;
   const settings = getSettings(db);
 
+  // 空库首次访问自动幂等导入 6 板块 × 12 分类 × 36 条精选提示词
+  const secCntRow = queryOne(db, 'SELECT COUNT(*) AS cnt FROM prompt_sections');
+  const prCntRow = queryOne(db, 'SELECT COUNT(*) AS cnt FROM prompts');
+  if ((!secCntRow || !secCntRow.cnt) && (!prCntRow || !prCntRow.cnt)) {
+    try {
+      importCuratedPromptPack(db);
+    } catch (seedErr) {
+      console.warn('[prompts] 自动导入精选提示词包失败:', seedErr.message);
+    }
+  }
+
   const sections = cachedQuery('ai_prompts_sections', db,
     'SELECT * FROM prompt_sections WHERE is_active = 1 ORDER BY sort_order ASC, id ASC');
   const categories = cachedQuery('ai_prompts_categories', db,
     'SELECT * FROM prompt_categories WHERE is_active = 1 ORDER BY sort_order ASC, id ASC');
   const prompts = cachedQuery('ai_prompts_prompts', db,
     'SELECT id, category_id, title, content, excerpt FROM prompts WHERE is_active = 1 ORDER BY sort_order ASC, id ASC');
+
+  let favoriteIds = [];
+  if (req.session && req.session.user) {
+    try {
+      favoriteIds = queryAll(db, 'SELECT prompt_id FROM ai_prompt_favorites WHERE user_id = ?', [req.session.user.id])
+        .map(r => r.prompt_id);
+    } catch (e) {
+      favoriteIds = [];
+    }
+  }
+  const userPerms = res.locals.userPermissions || [];
+  const isSuper = req.session && req.session.user && req.session.user.role === 'super_admin';
+  const canChat = Boolean(req.session && req.session.user) && (isSuper || hasPermKey(userPerms, 'aichat.use'));
+  const canImage = Boolean(req.session && req.session.user) && (isSuper || hasPermKey(userPerms, 'imagegen.use'));
 
   // 组装 section → category → prompt 树（prompt 携带已净化的 Markdown HTML）
   const catById = new Map();
@@ -111,8 +137,36 @@ router.get('/ai-prompts', hasFrontendPermission('prompts.view'), (req, res) => {
     user: req.session.user || null,
     settings: settings,
     tree: tree,
+    favoriteIds,
+    canChat,
+    canImage,
     stats: { sections: tree.length, categories: categories.length, prompts: prompts.length }
   });
+});
+
+// 收藏 / 取消收藏提示词（伴生表 ai_prompt_favorites）
+router.post('/ai-prompts/api/favorite', isAuthenticated, hasFrontendPermission('prompts.view'), doubleSubmitCookie, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const promptId = parseInt(req.body && (req.body.prompt_id || req.body.promptId), 10);
+  if (!promptId || promptId < 1) {
+    return res.status(400).json({ error: '参数错误' });
+  }
+  const existsPrompt = queryOne(db, 'SELECT id FROM prompts WHERE id = ?', [promptId]);
+  if (!existsPrompt) {
+    return res.status(404).json({ error: '提示词不存在' });
+  }
+  const cur = queryOne(db, 'SELECT prompt_id FROM ai_prompt_favorites WHERE user_id = ? AND prompt_id = ?', [userId, promptId]);
+  let favorite;
+  if (cur) {
+    db.run('DELETE FROM ai_prompt_favorites WHERE user_id = ? AND prompt_id = ?', [userId, promptId]);
+    favorite = false;
+  } else {
+    db.run('INSERT OR IGNORE INTO ai_prompt_favorites (user_id, prompt_id) VALUES (?, ?)', [userId, promptId]);
+    favorite = true;
+  }
+  saveDatabase();
+  res.json({ success: true, promptId, favorite });
 });
 
 // ============ AI 提示词评论 API ============

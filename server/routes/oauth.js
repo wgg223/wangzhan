@@ -164,6 +164,60 @@ function getAuthUrl(provider, config, state, redirectUri) {
   }
 }
 
+const OAUTH_HTTP_TIMEOUT = 15000;
+
+// 兼容标准 JSON 对象 / JSON 字符串 / QQ JSONP（callback({...});）/ QueryString（access_token=...&...）
+function parseOAuthPayload(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return {};
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  let candidate = trimmed;
+  const jsonpMatch = candidate.match(/^[a-zA-Z0-9_$.]+\s*\(\s*([\s\S]*?)\s*\)\s*;?$/);
+  if (jsonpMatch) candidate = jsonpMatch[1].trim();
+  try {
+    const parsed = JSON.parse(candidate);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch (e) {
+    // 非 JSON，尝试按 QueryString 解析
+  }
+  if (candidate.indexOf('=') !== -1) {
+    try {
+      const qs = new URLSearchParams(candidate);
+      const out = {};
+      qs.forEach((v, k) => { out[k] = v; });
+      if (Object.keys(out).length) return out;
+    } catch (e) {
+      return {};
+    }
+  }
+  return {};
+}
+
+// 提取上游 OAuth 错误摘要（脱敏截断，避免暴露密钥）
+function extractOAuthError(data) {
+  if (!data || typeof data !== 'object') return '';
+  const msg = data.error_description || data.errmsg || data.msg || (data.error ? String(data.error) : '');
+  return String(msg || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
+}
+
+// 解密 OAuth client_secret：crypto-secure.decrypt 失败时会原样返回 ENC: 密文，这里严格拦截
+function unwrapOAuthSecret(rawSecret) {
+  if (!rawSecret) return { ok: false, secret: '', error: '未配置 Client Secret' };
+  const s = String(rawSecret);
+  if (!s.startsWith('ENC:')) return { ok: true, secret: s, error: '' };
+  try {
+    const { decrypt } = require('../config/crypto-secure');
+    const dec = decrypt(s);
+    if (!dec || String(dec).startsWith('ENC:')) {
+      return { ok: false, secret: '', error: '密钥解密失败（可能因加密密钥变更），请到后台重新保存' };
+    }
+    return { ok: true, secret: String(dec), error: '' };
+  } catch (e) {
+    return { ok: false, secret: '', error: '密钥解密异常，请到后台重新保存' };
+  }
+}
+
 // 获取access_token（微信同时返回 openid，用于后续用户信息获取）
 async function getAccessToken(provider, config, code, redirectUri) {
   const axios = require('axios');
@@ -176,53 +230,106 @@ async function getAccessToken(provider, config, code, redirectUri) {
           client_secret: config.client_secret,
           code: code,
           redirect_uri: redirectUri
-        }, { headers: { Accept: 'application/json' } });
-        return { accessToken: response.data.access_token };
+        }, { headers: { Accept: 'application/json' }, timeout: OAUTH_HTTP_TIMEOUT });
+        const data = parseOAuthPayload(response.data);
+        if (!data.access_token) {
+          const reason = extractOAuthError(data);
+          console.error('[OAuth] github 换取 token 失败:', reason || '缺少 access_token');
+          return { accessToken: null, errorReason: reason };
+        }
+        return { accessToken: data.access_token };
       }
 
       case 'wechat': {
-        const url = `${OAUTH_CONFIGS.wechat.tokenUrl}?appid=${config.client_id}&secret=${config.client_secret}&code=${code}&grant_type=authorization_code`;
-        const response = await axios.get(url);
-        const data = response.data;
-        // 微信授权码换 token 时响应中直接携带 openid（修复原先误用 client_id 的问题）
-        if (!data.access_token) return { accessToken: null };
+        const response = await axios.get(OAUTH_CONFIGS.wechat.tokenUrl, {
+          params: {
+            appid: config.client_id,
+            secret: config.client_secret,
+            code: code,
+            grant_type: 'authorization_code'
+          },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
+        // 微信授权码换 token 时响应中直接携带 openid
+        if (!data.access_token) {
+          const reason = extractOAuthError(data);
+          console.error('[OAuth] wechat 换取 token 失败:', reason || '缺少 access_token');
+          return { accessToken: null, errorReason: reason };
+        }
         return { accessToken: data.access_token, openid: data.openid || null };
       }
 
       case 'qq': {
-        const url = `${OAUTH_CONFIGS.qq.tokenUrl}?client_id=${config.client_id}&client_secret=${config.client_secret}&code=${code}&redirect_uri=${redirectUri}&grant_type=authorization_code&fmt=json`;
-        const response = await axios.get(url);
-        return { accessToken: response.data.access_token };
+        const response = await axios.get(OAUTH_CONFIGS.qq.tokenUrl, {
+          params: {
+            client_id: config.client_id,
+            client_secret: config.client_secret,
+            code: code,
+            redirect_uri: redirectUri,
+            grant_type: 'authorization_code',
+            fmt: 'json'
+          },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
+        if (!data.access_token) {
+          const reason = extractOAuthError(data);
+          console.error('[OAuth] qq 换取 token 失败:', reason || '缺少 access_token');
+          return { accessToken: null, errorReason: reason };
+        }
+        return { accessToken: data.access_token };
       }
 
       case 'weibo': {
-        const response = await axios.post(OAUTH_CONFIGS.weibo.tokenUrl, {
+        const form = new URLSearchParams({
           client_id: config.client_id,
           client_secret: config.client_secret,
           code: code,
           redirect_uri: redirectUri,
           grant_type: 'authorization_code'
         });
-        return { accessToken: response.data.access_token };
+        const response = await axios.post(OAUTH_CONFIGS.weibo.tokenUrl, form.toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
+        if (!data.access_token) {
+          const reason = extractOAuthError(data);
+          console.error('[OAuth] weibo 换取 token 失败:', reason || '缺少 access_token');
+          return { accessToken: null, errorReason: reason };
+        }
+        return { accessToken: data.access_token };
       }
 
       case 'google': {
-        const response = await axios.post(OAUTH_CONFIGS.google.tokenUrl, {
+        const form = new URLSearchParams({
           client_id: config.client_id,
           client_secret: config.client_secret,
           code: code,
           redirect_uri: redirectUri,
           grant_type: 'authorization_code'
         });
-        return { accessToken: response.data.access_token };
+        const response = await axios.post(OAUTH_CONFIGS.google.tokenUrl, form.toString(), {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
+        if (!data.access_token) {
+          const reason = extractOAuthError(data);
+          console.error('[OAuth] google 换取 token 失败:', reason || '缺少 access_token');
+          return { accessToken: null, errorReason: reason };
+        }
+        return { accessToken: data.access_token };
       }
 
       default:
-        return { accessToken: null };
+        return { accessToken: null, errorReason: '不支持的服务商' };
     }
   } catch (error) {
-    console.error(`[OAuth] 获取 ${provider} access_token 失败:`, error.message);
-    return { accessToken: null };
+    const remoteMsg = extractOAuthError(error && error.response && parseOAuthPayload(error.response.data));
+    console.error(`[OAuth] 获取 ${provider} access_token 失败:`, remoteMsg || error.message);
+    return { accessToken: null, errorReason: remoteMsg || error.message };
   }
 }
 
@@ -261,15 +368,17 @@ async function getUserInfo(provider, config, accessToken, openid) {
     switch (provider) {
       case 'github': {
         const response = await axios.get(OAUTH_CONFIGS.github.userApi, {
-          headers: { Authorization: `token ${accessToken}`, 'User-Agent': 'NodeApp' }
+          headers: { Authorization: `token ${accessToken}`, 'User-Agent': 'NodeApp' },
+          timeout: OAUTH_HTTP_TIMEOUT
         });
-        const data = response.data;
+        const data = parseOAuthPayload(response.data);
 
         // 获取已验证的邮箱（防止未验证邮箱导致账号接管）
         let verifiedEmail = null;
         try {
           const emailsResp = await axios.get('https://api.github.com/user/emails', {
-            headers: { Authorization: `token ${accessToken}`, 'User-Agent': 'NodeApp' }
+            headers: { Authorization: `token ${accessToken}`, 'User-Agent': 'NodeApp' },
+            timeout: OAUTH_HTTP_TIMEOUT
           });
           const primary = emailsResp.data.find(e => e.primary && e.verified);
           if (primary) {
@@ -291,9 +400,11 @@ async function getUserInfo(provider, config, accessToken, openid) {
       }
 
       case 'wechat': {
-        const url = `${OAUTH_CONFIGS.wechat.userApi}?access_token=${accessToken}&openid=${openid}&lang=zh_CN`;
-        const response = await axios.get(url);
-        const data = response.data;
+        const response = await axios.get(OAUTH_CONFIGS.wechat.userApi, {
+          params: { access_token: accessToken, openid, lang: 'zh_CN' },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
         return {
           open_id: data.openid,
           nickname: data.nickname,
@@ -303,16 +414,34 @@ async function getUserInfo(provider, config, accessToken, openid) {
       }
 
       case 'qq': {
-        // QQ需要先获取openid
-        const openidUrl = `https://graph.qq.com/oauth2.0/me?access_token=${accessToken}&fmt=json`;
-        const openidResponse = await axios.get(openidUrl);
-        const openid = openidResponse.data.openid;
+        // QQ 先获取 openid（兼容 JSON 与 JSONP）
+        const openidResponse = await axios.get('https://graph.qq.com/oauth2.0/me', {
+          params: { access_token: accessToken, fmt: 'json' },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const meData = parseOAuthPayload(openidResponse.data);
+        const qqOpenid = meData.openid;
+        if (!qqOpenid) {
+          console.error('[OAuth] qq 获取 openid 失败:', extractOAuthError(meData) || '返回为空');
+          return null;
+        }
 
-        const userInfoUrl = `${OAUTH_CONFIGS.qq.userApi}?access_token=${accessToken}&openid=${openid}&oauth_consumer_key=${config.client_id}&format=json`;
-        const response = await axios.get(userInfoUrl);
-        const data = response.data;
+        const response = await axios.get(OAUTH_CONFIGS.qq.userApi, {
+          params: {
+            access_token: accessToken,
+            openid: qqOpenid,
+            oauth_consumer_key: config.client_id,
+            format: 'json'
+          },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
+        if (data.ret !== undefined && Number(data.ret) !== 0) {
+          console.error('[OAuth] qq 获取资料失败:', extractOAuthError(data) || ('ret=' + data.ret));
+          return null;
+        }
         return {
-          open_id: openid,
+          open_id: qqOpenid,
           nickname: data.nickname,
           avatar: normalizeAvatarUrl(data.figureurl_qq_2 || data.figureurl_qq),
           email: null
@@ -320,9 +449,11 @@ async function getUserInfo(provider, config, accessToken, openid) {
       }
 
       case 'weibo': {
-        const url = `${OAUTH_CONFIGS.weibo.userApi}?access_token=${accessToken}`;
-        const response = await axios.get(url);
-        const data = response.data;
+        const response = await axios.get(OAUTH_CONFIGS.weibo.userApi, {
+          params: { access_token: accessToken },
+          timeout: OAUTH_HTTP_TIMEOUT
+        });
+        const data = parseOAuthPayload(response.data);
         return {
           open_id: String(data.id),
           nickname: data.screen_name,
@@ -333,9 +464,10 @@ async function getUserInfo(provider, config, accessToken, openid) {
 
       case 'google': {
         const response = await axios.get(OAUTH_CONFIGS.google.userApi, {
-          headers: { Authorization: `Bearer ${accessToken}` }
+          headers: { Authorization: `Bearer ${accessToken}` },
+          timeout: OAUTH_HTTP_TIMEOUT
         });
-        const data = response.data;
+        const data = parseOAuthPayload(response.data);
         return {
           open_id: data.id,
           nickname: data.name,
@@ -366,6 +498,15 @@ router.get('/callback/:provider', asyncHandler(async (req, res) => {
     return res.status(400).send('不支持的登录方式');
   }
 
+  // 上游取消授权或直接返回错误时友好跳转提示
+  if (req.query.error) {
+    const errDesc = String(req.query.error_description || req.query.error).slice(0, 80);
+    const errSource = normalizeOAuthSource(req.session.oauthSource);
+    delete req.session.oauthState;
+    delete req.session.oauthIntent;
+    return res.redirect('/auth/' + errSource + '/login?error=' + encodeURIComponent('第三方授权未完成：' + errDesc));
+  }
+
   // 验证state参数
   if (!req.session.oauthState || req.session.oauthState !== state) {
     return res.status(400).send('无效的请求参数');
@@ -384,18 +525,16 @@ router.get('/callback/:provider', asyncHandler(async (req, res) => {
   // 获取OAuth配置
   const config = queryOne(db, 'SELECT * FROM oauth_providers WHERE provider = ? AND is_enabled = 1', [provider]);
   if (!config) {
-    return res.redirect('/auth/' + source + '/login?error=该登录方式未启用');
+    return res.redirect('/auth/' + source + '/login?error=' + encodeURIComponent('该登录方式未启用'));
   }
 
-  // 解密 client_secret（加密存储以 ENC: 前缀标识）
-  if (config.client_secret && config.client_secret.startsWith('ENC:')) {
-    try {
-      const { decrypt } = require('../config/crypto-secure');
-      config.client_secret = decrypt(config.client_secret);
-    } catch (e) {
-      config.client_secret = '';
-    }
+  // 解密 client_secret（严格拦截 decrypt 失败原样返回 ENC: 密文的情况）
+  const unwrapped = unwrapOAuthSecret(config.client_secret);
+  if (!unwrapped.ok) {
+    console.error(`[OAuth] ${provider} 密钥不可用:`, unwrapped.error);
+    return res.redirect('/auth/' + source + '/login?error=' + encodeURIComponent('第三方登录失败：' + unwrapped.error));
   }
+  config.client_secret = unwrapped.secret;
 
   // 获取redirect_uri（与授权链接生成处保持一致）
   const redirectUri = resolveRedirectUri(req, provider, config);
@@ -403,13 +542,14 @@ router.get('/callback/:provider', asyncHandler(async (req, res) => {
   // 获取access_token
   const tokenResult = await getAccessToken(provider, config, code, redirectUri);
   if (!tokenResult || !tokenResult.accessToken) {
-    return res.redirect('/auth/' + source + '/login?error=登录失败，请重试');
+    const detail = tokenResult && tokenResult.errorReason ? `（${tokenResult.errorReason}）` : '';
+    return res.redirect('/auth/' + source + '/login?error=' + encodeURIComponent('登录失败，请重试' + detail));
   }
 
   // 获取用户信息
   const userInfo = await getUserInfo(provider, config, tokenResult.accessToken, tokenResult.openid);
   if (!userInfo || !userInfo.open_id) {
-    return res.redirect('/auth/' + source + '/login?error=获取用户信息失败');
+    return res.redirect('/auth/' + source + '/login?error=' + encodeURIComponent('获取用户信息失败'));
   }
   const safeOAuthNickname = sanitizeOAuthNickname(userInfo.nickname, '');
   const safeOAuthAvatar = normalizeAvatarUrl(userInfo.avatar);
@@ -736,4 +876,10 @@ router.get('/auth-url/:provider', (req, res) => {
   res.json({ url: authUrl });
 });
 
-module.exports = { router, getEnabledProviders, initDefaultProviders, OAUTH_CONFIGS };
+module.exports = {
+  router,
+  getEnabledProviders,
+  initDefaultProviders,
+  OAUTH_CONFIGS,
+  _internals: { parseOAuthPayload, resolveRedirectUri, sanitizeOAuthNickname, normalizeAvatarUrl, unwrapOAuthSecret, extractOAuthError }
+};
