@@ -280,7 +280,8 @@
       el.classList.toggle('ac-layout-hidden', Boolean(cfg.hidden) && !editing);
       el.classList.toggle('ac-layout-hidden-preview', Boolean(cfg.hidden) && editing);
 
-      // 清除浮动样式
+      // 清除浮动样式（透明度改走 --ac-widget-alpha，仅调控件底色不淡化内部图片与头像）
+      el.style.opacity = '';
       if (mobile || cfg.mode !== 'float') {
         el.classList.remove('ac-layout-floating');
         el.style.left = '';
@@ -288,9 +289,13 @@
         el.style.width = '';
         el.style.height = '';
         el.style.zIndex = '';
-        el.style.opacity = '';
-        if (cfg.opacity && cfg.opacity < 100 && !mobile) {
-          el.style.opacity = (cfg.opacity / 100).toFixed(2);
+        if (cfg.opacity != null && cfg.opacity < 100 && !mobile) {
+          var dockedAlpha = Math.min(Math.max(Number(cfg.opacity), 40), 100);
+          el.style.setProperty('--ac-widget-alpha', dockedAlpha + '%');
+          el.classList.add('ac-widget-translucent');
+        } else {
+          el.style.removeProperty('--ac-widget-alpha');
+          el.classList.remove('ac-widget-translucent');
         }
       } else {
         var r = clampRect(
@@ -306,7 +311,14 @@
         el.style.width = r.w + 'px';
         el.style.height = r.h + 'px';
         el.style.zIndex = String(cfg.z || 20);
-        el.style.opacity = cfg.opacity != null ? (Math.min(Math.max(cfg.opacity, 40), 100) / 100).toFixed(2) : '';
+        if (cfg.opacity != null && cfg.opacity < 100) {
+          var floatAlpha = Math.min(Math.max(Number(cfg.opacity), 40), 100);
+          el.style.setProperty('--ac-widget-alpha', floatAlpha + '%');
+          el.classList.add('ac-widget-translucent');
+        } else {
+          el.style.removeProperty('--ac-widget-alpha');
+          el.classList.remove('ac-widget-translucent');
+        }
       }
       el.classList.toggle('ac-layout-selected', editing && selectedWidgetId === meta.id);
     });
@@ -900,9 +912,18 @@
     opSlider.addEventListener('input', function () {
       if (!selectedWidgetId) return;
       var c = state.widgets[selectedWidgetId] || (state.widgets[selectedWidgetId] = {});
-      c.opacity = parseInt(opSlider.value, 10) || 100;
+      c.opacity = Math.min(Math.max(parseInt(opSlider.value, 10) || 100, 40), 100);
       var el = getWidgetEl(selectedWidgetId);
-      if (el) el.style.opacity = (c.opacity / 100).toFixed(2);
+      if (el) {
+        el.style.opacity = '';
+        if (c.opacity < 100) {
+          el.style.setProperty('--ac-widget-alpha', c.opacity + '%');
+          el.classList.add('ac-widget-translucent');
+        } else {
+          el.style.removeProperty('--ac-widget-alpha');
+          el.classList.remove('ac-widget-translucent');
+        }
+      }
       var ov = document.getElementById('acLsOpacityVal');
       if (ov) ov.textContent = c.opacity + '%';
     });

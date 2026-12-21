@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220h';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261221c';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -350,7 +350,7 @@
             <button type="button" class="ac-btn ac-btn-xs" id="acBgResetBtn">恢复默认</button>
           </div>
           <div class="ac-bg-role-picker" id="acBgRolePicker"></div>
-          <div class="ac-slider-group"><label>背景透明度 <span id="acBgOpacityVal">24</span>%</label><input type="range" id="acBgOpacity" min="5" max="65" step="1" value="24"></div>
+          <div class="ac-slider-group"><label>背景透明度 <span id="acBgOpacityVal">24</span>%</label><input type="range" id="acBgOpacity" min="5" max="85" step="1" value="24"></div>
           <div class="ac-slider-group"><label>背景模糊度 <span id="acBgBlurVal">8</span>px</label><input type="range" id="acBgBlur" min="0" max="24" step="1" value="8"></div>
         </div>
         <% if (canGenerateImage) { %>

@@ -575,7 +575,7 @@ function getUserVisualPrefs(db, userId) {
     user_avatar: sanitizeMediaUrl(row.user_avatar),
     bg_mode: mode,
     bg_url: sanitizeMediaUrl(row.bg_url),
-    bg_opacity: Math.min(Math.max(parseInt(row.bg_opacity, 10) || 24, 5), 65),
+    bg_opacity: Math.min(Math.max(parseInt(row.bg_opacity, 10) || 24, 5), 85),
     bg_blur: Math.min(Math.max(row.bg_blur != null ? (parseInt(row.bg_blur, 10) || 0) : 8, 0), 24)
   };
 }
@@ -589,7 +589,7 @@ function saveUserVisualPrefs(db, userId, patch = {}) {
     : cur.bg_mode;
   const bgUrl = patch.bg_url !== undefined ? sanitizeMediaUrl(patch.bg_url) : cur.bg_url;
   const bgOpacity = patch.bg_opacity !== undefined
-    ? Math.min(Math.max(parseInt(patch.bg_opacity, 10) || 24, 5), 65)
+    ? Math.min(Math.max(parseInt(patch.bg_opacity, 10) || 24, 5), 85)
     : cur.bg_opacity;
   const bgBlur = patch.bg_blur !== undefined
     ? Math.min(Math.max(parseInt(patch.bg_blur, 10) || 0, 0), 24)

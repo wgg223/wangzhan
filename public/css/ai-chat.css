@@ -1836,7 +1836,7 @@ a:hover { text-decoration: underline; }
 .ac-drop-card span { font-size: 12.5px; color: var(--text-muted); }
 
 .ac-lightbox {
-  position: fixed; inset: 0; z-index: 960; background: rgba(0, 0, 0, 0.85);
+  position: fixed; inset: 0; z-index: 1300; background: rgba(0, 0, 0, 0.85);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 24px; cursor: zoom-out;
 }
@@ -2117,14 +2117,13 @@ body.ac-vn-mode .ac-msg.assistant {
 .ac-tts-bar-progress { font-variant-numeric: tabular-nums; color: var(--ac-muted); min-width: 56px; text-align: center; }
 .ac-btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
 
-/* ============ 对话头像与角色卡/自定义背景样式 ============ */
-body.ac-has-chat-bg .ac-main {
+/* ============ 对话头像与角色卡/自定义背景样式（兼容自由浮动布局套件） ============ */
+body.ac-has-chat-bg {
   position: relative;
-  background-color: var(--bg-primary);
 }
-body.ac-has-chat-bg .ac-main::before {
+body.ac-has-chat-bg::before {
   content: '';
-  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  position: fixed; inset: -18px; z-index: 0; pointer-events: none;
   background-image: var(--ac-chat-bg-img, none);
   background-size: cover;
   background-position: center 20%;
@@ -2132,13 +2131,48 @@ body.ac-has-chat-bg .ac-main::before {
   filter: blur(var(--ac-chat-bg-blur, 8px)) saturate(1.1);
   transition: opacity 0.2s ease, filter 0.2s ease;
 }
-body.ac-has-chat-bg .ac-main > * { position: relative; z-index: 1; }
+body.ac-has-chat-bg .ac-shell {
+  position: relative; z-index: 1;
+  background: transparent !important;
+}
+body.ac-has-chat-bg .ac-main,
+body.ac-has-chat-bg .ac-messages-wrap,
+body.ac-has-chat-bg[data-ac-bg="none"] .ac-messages,
+body.ac-has-chat-bg[data-ac-bg="grid"] .ac-messages,
+body.ac-has-chat-bg[data-ac-bg="dots"] .ac-messages,
+body.ac-has-chat-bg[data-ac-bg="gradient"] .ac-messages,
+body.ac-has-chat-bg .ac-messages {
+  background: transparent !important;
+  background-image: none !important;
+}
+body.ac-has-chat-bg .ac-sidebar,
+body.ac-has-chat-bg .ac-panel,
+body.ac-has-chat-bg .ac-topbar,
+body.ac-has-chat-bg .ac-composer-wrap,
+body.ac-has-chat-bg .ac-input-bar {
+  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, 82%), transparent) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
 body.ac-has-chat-bg .ac-msg.assistant .ac-msg-content {
-  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  background: color-mix(in srgb, var(--bg-card) 84%, transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   border-radius: 12px;
   padding: 10px 14px;
+}
+/* 保证自定义头像、上传图片与 AI 生图在半透明/浮动控件内保持清晰不透明 */
+.ac-msg-content img,
+.ac-att-img,
+.ac-msg-avatar img {
+  max-width: 100%;
+  height: auto;
+  opacity: 1 !important;
+}
+.ac-msg-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .ac-my-avatar-bar {
@@ -2187,8 +2221,21 @@ body.ac-has-chat-bg .ac-msg.assistant .ac-msg-content {
   margin: 0 !important;
   border-radius: 12px;
   border: 1px solid var(--ac-border, var(--glass-border));
+  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, 92%), transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
   overflow: auto;
+}
+/* 仅降低控件底色不透明度，不连带淡化头像、生图与文字 */
+.ac-widget-translucent {
+  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, 100%), transparent) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+/* 在有背景图且消息列表区浮动时，仍允许背景图透过消息区清晰呈现 */
+body.ac-has-chat-bg .ac-messages-wrap.ac-layout-floating {
+  background: color-mix(in srgb, var(--bg-card) min(var(--ac-widget-alpha, 38%), 45%), transparent) !important;
 }
 
 .ac-layout-handle, .ac-resize-h { display: none; }

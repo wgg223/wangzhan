@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.21** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.21-1** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -200,6 +200,14 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.21-1 (2026-12-21)
+
+**修复 AI 聊天自定义布局套件与自定义图片/背景图展示冲突**
+
+- **全屏背景与透明防遮挡**：将自定义背景图升级为 `body.ac-has-chat-bg::before`（`fixed; inset: -18px`），清空 `.ac-shell` / `.ac-main` / `.ac-messages-wrap` / `[data-ac-bg] .ac-messages` 实色底，确保浮动布局下背景图完整铺满、边缘不露白边。
+- **非破坏性控件透明度**：[ai-chat-layout.js](public/js/ai-chat-layout.js) 改走 CSS 变量 `--ac-widget-alpha` + `.ac-widget-translucent` 半透明毛玻璃底色，不再连带淡化头像、角色立绘、上传图片与 AI 生图。
+- **灯箱层级与透明度范围**：`.ac-lightbox` `z-index` 提升至 `1300`（高于布局编辑栏 `1200`）；`bg_opacity` 上限放宽至 `85%` 并刷新资源缓存版本号（`v=20261221c`）。
 
 ### v2026.12.21 (2026-12-21)
 

@@ -954,7 +954,7 @@
     var opVal = document.getElementById('acBgOpacityVal');
     var blSlider = document.getElementById('acBgBlur');
     var blVal = document.getElementById('acBgBlurVal');
-    var opacity = Math.min(Math.max(Number(vp.bg_opacity) || 24, 5), 65);
+    var opacity = Math.min(Math.max(Number(vp.bg_opacity) || 24, 5), 85);
     var blur = Math.min(Math.max(vp.bg_blur != null ? Number(vp.bg_blur) : 8, 0), 24);
     if (opSlider) opSlider.value = opacity;
     if (opVal) opVal.textContent = opacity;
