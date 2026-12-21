@@ -1,6 +1,6 @@
 {
   "name": "this-web",
-  "version": "2026.12.21-1",
+  "version": "2026.12.21-2",
   "description": "this web — 网站前端和后台管理系统",
   "main": "server/app.js",
   "license": "AGPL-3.0-or-later",

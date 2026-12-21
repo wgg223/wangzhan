@@ -1047,6 +1047,7 @@
       toast('布局已保存', 'success');
     }
     applyLayout();
+    window.dispatchEvent(new CustomEvent('ac-layout-editing-change', { detail: { editing: editing } }));
   }
 
   function init(config) {
@@ -1087,6 +1088,7 @@
   window.AiChatLayout = {
     init: init,
     toggleEditMode: toggleEditMode,
+    isEditing: function () { return editing; },
     applyLayout: applyLayout,
     getState: function () { return clone(state); }
   };

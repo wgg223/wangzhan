@@ -271,6 +271,29 @@
     toggles.appendChild(makeToggle('wideChat', '宽屏聊天'));
     body.appendChild(toggles);
 
+    // 自由布局编辑开关（仅在 /ai-chat 页面嵌入外观菜单：点击打开并收起外观面板，再次点击关闭并保存）
+    var layoutEditBtn = null;
+    if (document.getElementById('ai-chat-data')) {
+      layoutEditBtn = el('button', 'acui-btn', '🧩 开启自由布局编辑');
+      layoutEditBtn.type = 'button';
+      layoutEditBtn.id = 'acLayoutEditBtn';
+      layoutEditBtn.title = '开启或关闭自由布局编辑 (Alt+L)';
+      layoutEditBtn.style.width = '100%';
+      layoutEditBtn.addEventListener('click', function () {
+        var api = window.AiChatLayout;
+        if (!api || typeof api.toggleEditMode !== 'function') {
+          if (typeof showToast === 'function') showToast('布局编辑器尚未就绪，请稍后再试', 'info');
+          return;
+        }
+        var isOn = typeof api.isEditing === 'function' ? api.isEditing() : document.body.classList.contains('ac-layout-editing');
+        var nextOn = !isOn;
+        api.toggleEditMode(nextOn);
+        syncLayoutEditBtn(nextOn);
+        if (nextOn) togglePanel(false);
+      });
+      body.appendChild(row('页面布局', layoutEditBtn));
+    }
+
     panel.appendChild(body);
 
     var foot = el('div', 'acui-foot');
@@ -299,9 +322,22 @@
     panel._refs = {
       primaryColor: primaryColor, primaryHex: primaryHex,
       accentColor: accentColor, accentHex: accentHex,
-      fontRange: fontRange, fontOut: fontOut, lhRange: lhRange, lhOut: lhOut
+      fontRange: fontRange, fontOut: fontOut, lhRange: lhRange, lhOut: lhOut,
+      layoutEditBtn: layoutEditBtn
     };
     return overlay;
+  }
+
+  function syncLayoutEditBtn(forceEditing) {
+    var btn = (panelEl && panelEl._refs && panelEl._refs.layoutEditBtn) || document.getElementById('acLayoutEditBtn');
+    if (!btn) return;
+    var active = forceEditing !== undefined
+      ? Boolean(forceEditing)
+      : (window.AiChatLayout && typeof window.AiChatLayout.isEditing === 'function'
+        ? window.AiChatLayout.isEditing()
+        : document.body.classList.contains('ac-layout-editing'));
+    btn.classList.toggle('active', active);
+    btn.textContent = active ? '✓ 关闭布局编辑（并保存）' : '🧩 开启自由布局编辑';
   }
 
   function makeToggle(key, label) {
@@ -335,6 +371,7 @@
     panelEl.querySelectorAll('input[data-toggle]').forEach(function (cb) {
       cb.checked = Boolean(current[cb.getAttribute('data-toggle')]);
     });
+    syncLayoutEditBtn();
   }
 
   var LABEL_KEY = {
@@ -373,6 +410,9 @@
       if (current.theme === 'auto') applyPrefs(current);
     });
   }
+  window.addEventListener('ac-layout-editing-change', function (e) {
+    syncLayoutEditBtn(Boolean(e && e.detail && e.detail.editing));
+  });
 
   // 脚本置于 </body> 前：documentElement 与 body 均已就绪，立即应用避免首屏闪烁，
   // 并保证在 defer 的 ai-chat.js 之前完成主题落地（ai-chat.js 的主题按钮据此同步图标）。
