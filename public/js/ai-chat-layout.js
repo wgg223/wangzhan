@@ -1,12 +1,13 @@
 /**
  * AI 聊天自由布局引擎（window.AiChatLayout）
  * 能力：
- *  - 5 大核心工作区（侧边栏 / 顶栏 / 消息区 / 输入栏 / 右侧面板）与浮动控件（HUD / 群聊栏 / 内搜索 / TTS 播放条）自由拖动、8 方向缩放、隐藏、置顶、透明度调节
- *  - 顶栏与输入栏内部子控件独立显隐与拖拽排序
- *  - 停靠态常驻侧栏边缘拉宽分割线（非编辑态亦可用）
- *  - 编辑模式（Alt+L / 顶栏「布局」按钮）：12px 网格磁吸 + 智能中心/边缘对齐参考线 + 实时坐标尺寸角标
- *  - 4 套内置预设（默认大厂 / 视觉小说 RP / 极简专注 / 自由浮动）+ 自定义命名方案 + 导入/导出 JSON
- *  - 所有模态弹窗支持标题栏拖动与右下角缩放
+ *  - 全局统一控件透明度（globalOpacity，所有 9 个工作区控件共享单一玻璃表面，亦支持单控件微调与一键统一）
+ *  - 5 大核心工作区（侧边栏 / 顶栏 / 消息区 / 输入栏 / 右侧面板）与浮动控件（HUD / 群聊栏 / 内搜索 / TTS 播放条）
+ *    自由拖动、8 方向缩放、隐藏、置顶、自动防遮挡避让与一键自动整理
+ *  - 浮动层严格限制在 z-index 30..69，正常模式下点击即置前，绝不遮挡弹出菜单（85）、全局弹窗与灯箱（1300）
+ *  - 停靠态消息区自动让出顶部/底部浮动控件安全间距（--ac-dock-safe-top / --ac-dock-safe-bottom）
+ *  - 顶栏隐藏时自动弹出应急恢复胶囊，右侧面板浮动时自动取消 collapsed
+ *  - 响应式 4 套内置预设（根据视口动态计算，保证 0 重叠）+ 自定义命名方案 + 导入/导出 JSON
  *  - localStorage 即时镜像（零闪烁）+ 云端 /ai-chat/api/layout-prefs 防抖持久化；移动端（<=768px）自动回退响应式
  */
 (function () {
@@ -16,17 +17,23 @@
   var SNAP_GRID = 12;
   var SNAP_THRESHOLD = 8;
   var MOBILE_BP = 768;
+  var DEFAULT_GLOBAL_OPACITY = 88;
+  var MIN_OPACITY = 40;
+  var MAX_OPACITY = 100;
+  var Z_BASE = 30;
+  var Z_MAX = 69;
+  var COLLISION_GAP = 12;
 
   var WIDGETS = [
-    { id: 'sidebar', selector: '#acSidebar', label: '左侧会话栏', canFloat: true, minW: 180, minH: 200 },
-    { id: 'topbar', selector: '.ac-topbar', label: '顶部导航栏', canFloat: true, minW: 320, minH: 44 },
-    { id: 'messages', selector: '.ac-messages-wrap', label: '主对话消息区', canFloat: true, minW: 280, minH: 180 },
-    { id: 'composer', selector: '.ac-composer-wrap', label: '底部输入栏', canFloat: true, minW: 280, minH: 88 },
-    { id: 'panel', selector: '#acPanel', label: '右侧高级面板', canFloat: true, minW: 220, minH: 200 },
-    { id: 'statusHud', selector: '#acStatusHud', label: '剧情状态栏 HUD', canFloat: true, minW: 200, minH: 40 },
-    { id: 'groupBar', selector: '#acGroupBar', label: '群聊成员栏', canFloat: true, minW: 220, minH: 40 },
-    { id: 'inChatSearch', selector: '#acInChatSearch', label: '会话内搜索条', canFloat: true, minW: 240, minH: 38 },
-    { id: 'ttsPlayer', selector: '#acTtsPlayerBar', label: 'TTS 播放条', canFloat: true, minW: 220, minH: 36 }
+    { id: 'sidebar', selector: '#acSidebar', label: '左侧会话栏', canFloat: true, minW: 220, minH: 240 },
+    { id: 'topbar', selector: '.ac-topbar', label: '顶部导航栏', canFloat: true, minW: 420, minH: 48 },
+    { id: 'messages', selector: '.ac-messages-wrap', label: '主对话消息区', canFloat: true, minW: 320, minH: 220 },
+    { id: 'composer', selector: '.ac-composer-wrap', label: '底部输入栏', canFloat: true, minW: 340, minH: 116 },
+    { id: 'panel', selector: '#acPanel', label: '右侧高级面板', canFloat: true, minW: 260, minH: 240 },
+    { id: 'statusHud', selector: '#acStatusHud', label: '剧情状态栏 HUD', canFloat: true, minW: 220, minH: 44 },
+    { id: 'groupBar', selector: '#acGroupBar', label: '群聊成员栏', canFloat: true, minW: 220, minH: 44 },
+    { id: 'inChatSearch', selector: '#acInChatSearch', label: '会话内搜索条', canFloat: true, minW: 260, minH: 42 },
+    { id: 'ttsPlayer', selector: '#acTtsPlayerBar', label: 'TTS 播放条', canFloat: true, minW: 240, minH: 40 }
   ];
 
   var SUB_CONTROLS = [
@@ -49,39 +56,206 @@
     { id: 'acTokenModeBtn', group: 'composer', label: 'Token 省流模式' }
   ];
 
-  var PRESETS = {
-    default: { label: '默认大厂', widgets: {}, subHidden: [], topbarOrder: [], composerOrder: [], sidebarWidth: 0, panelWidth: 0 },
-    vn: {
-      label: '视觉小说 RP',
-      sidebarWidth: 232,
-      panelWidth: 300,
-      subHidden: ['acPlazaBtn', 'acFullscreenBtn'],
-      widgets: {
-        composer: { mode: 'float', x: 180, y: 540, w: 860, h: 148, opacity: 88, z: 22 },
-        statusHud: { mode: 'float', x: 260, y: 66, w: 520, h: 64, opacity: 86, z: 24 }
-      }
-    },
-    focus: {
-      label: '极简专注',
-      widgets: {
-        sidebar: { hidden: true },
-        panel: { hidden: true }
-      },
-      subHidden: ['acPlazaBtn', 'acPinnedBtn', 'acShareBtn', 'acPredictBtn']
-    },
-    floating: {
-      label: '自由浮动工作台',
-      widgets: {
-        sidebar: { mode: 'float', x: 18, y: 64, w: 256, h: 580, opacity: 94, z: 18 },
-        messages: { mode: 'float', x: 288, y: 64, w: 680, h: 420, opacity: 96, z: 15 },
-        composer: { mode: 'float', x: 288, y: 498, w: 680, h: 146, opacity: 96, z: 20 },
-        panel: { mode: 'float', x: 982, y: 64, w: 280, h: 580, opacity: 94, z: 18 }
-      }
-    }
+  var PRESET_LABELS = {
+    default: '默认大厂',
+    vn: '视觉小说 RP',
+    focus: '极简专注',
+    floating: '自由浮动工作台'
   };
+
+  function clampAlpha(v, fallback) {
+    var n = parseInt(v, 10);
+    if (isNaN(n)) return fallback;
+    return Math.min(Math.max(n, MIN_OPACITY), MAX_OPACITY);
+  }
+
+  function clampRect(x, y, w, h, meta, vwOpt, vhOpt) {
+    var vw = vwOpt || (typeof window !== 'undefined' ? window.innerWidth : 1440);
+    var vh = vhOpt || (typeof window !== 'undefined' ? window.innerHeight : 900);
+    var pad = 8;
+    var maxW = Math.max(200, vw - pad * 2);
+    var maxH = Math.max(80, vh - pad * 2);
+    var cw = Math.min(Math.max(w, (meta && meta.minW) || 120), maxW);
+    var ch = Math.min(Math.max(h, (meta && meta.minH) || 40), maxH);
+    var cx = Math.min(Math.max(x, pad), Math.max(pad, vw - cw - pad));
+    var cy = Math.min(Math.max(y, pad), Math.max(pad, vh - ch - pad));
+    return { x: Math.round(cx), y: Math.round(cy), w: Math.round(cw), h: Math.round(ch) };
+  }
+
+  /**
+   * 响应式预设生成器：依据视口尺寸动态布局，保证所有浮动控件 0 重叠且不超界
+   */
+  function buildPresetLayout(key, vwOpt, vhOpt) {
+    var vw = Math.max(800, vwOpt || (typeof window !== 'undefined' ? window.innerWidth : 1440));
+    var vh = Math.max(540, vhOpt || (typeof window !== 'undefined' ? window.innerHeight : 900));
+    var gap = COLLISION_GAP;
+    var pad = 16;
+
+    if (key === 'vn') {
+      var sideW = Math.min(232, Math.round(vw * 0.18));
+      var rightW = Math.min(290, Math.round(vw * 0.22));
+      var innerW = Math.max(420, vw - sideW - rightW - pad * 2);
+      var hudH = 56;
+      var compH = 136;
+      var compW = Math.min(860, Math.max(360, innerW));
+      var compX = Math.round(sideW + (vw - sideW - rightW - compW) / 2);
+      var compY = vh - compH - pad;
+      var hudW = Math.min(540, compW);
+      var hudX = Math.round(sideW + (vw - sideW - rightW - hudW) / 2);
+      var hudY = 64;
+      return {
+        snap: true,
+        antiOverlap: true,
+        globalOpacity: 88,
+        sidebarWidth: sideW,
+        panelWidth: rightW,
+        subHidden: ['acPlazaBtn', 'acFullscreenBtn'],
+        topbarOrder: [],
+        composerOrder: [],
+        widgets: {
+          statusHud: { mode: 'float', x: hudX, y: hudY, w: hudW, h: hudH, z: Z_BASE + 2 },
+          composer: { mode: 'float', x: compX, y: compY, w: compW, h: compH, z: Z_BASE + 1 }
+        }
+      };
+    }
+
+    if (key === 'focus') {
+      return {
+        snap: true,
+        antiOverlap: true,
+        globalOpacity: 92,
+        sidebarWidth: 0,
+        panelWidth: 0,
+        subHidden: ['acPlazaBtn', 'acPinnedBtn', 'acShareBtn', 'acPredictBtn'],
+        topbarOrder: [],
+        composerOrder: [],
+        widgets: {
+          sidebar: { hidden: true },
+          panel: { hidden: true }
+        }
+      };
+    }
+
+    if (key === 'floating') {
+      var topY = 62;
+      var availH = vh - topY - pad;
+      var fSideW = Math.min(252, Math.max(220, Math.round(vw * 0.18)));
+      var fPanelW = Math.min(280, Math.max(260, Math.round(vw * 0.20)));
+      var centerW = Math.max(360, vw - pad * 2 - fSideW - fPanelW - gap * 2);
+      var fCompH = Math.min(148, Math.max(122, Math.round(availH * 0.23)));
+      var fMsgH = Math.max(220, availH - fCompH - gap);
+      var cx = pad + fSideW + gap;
+      var px = cx + centerW + gap;
+      return {
+        snap: true,
+        antiOverlap: true,
+        globalOpacity: 92,
+        sidebarWidth: 0,
+        panelWidth: 0,
+        subHidden: [],
+        topbarOrder: [],
+        composerOrder: [],
+        widgets: {
+          sidebar: { mode: 'float', x: pad, y: topY, w: fSideW, h: availH, z: Z_BASE },
+          messages: { mode: 'float', x: cx, y: topY, w: centerW, h: fMsgH, z: Z_BASE + 1 },
+          composer: { mode: 'float', x: cx, y: topY + fMsgH + gap, w: centerW, h: fCompH, z: Z_BASE + 2 },
+          panel: { mode: 'float', x: px, y: topY, w: fPanelW, h: availH, z: Z_BASE + 3 }
+        }
+      };
+    }
+
+    return {
+      snap: true,
+      antiOverlap: true,
+      globalOpacity: DEFAULT_GLOBAL_OPACITY,
+      sidebarWidth: 0,
+      panelWidth: 0,
+      subHidden: [],
+      topbarOrder: [],
+      composerOrder: [],
+      widgets: {}
+    };
+  }
+
+  function rectsOverlap(a, b, gap) {
+    var g = gap || 0;
+    return !(
+      a.x + a.w + g <= b.x ||
+      b.x + b.w + g <= a.x ||
+      a.y + a.h + g <= b.y ||
+      b.y + b.h + g <= a.y
+    );
+  }
+
+  function countOverlaps(rect, others, gap) {
+    var count = 0;
+    for (var i = 0; i < others.length; i++) {
+      if (rectsOverlap(rect, others[i], gap)) count++;
+    }
+    return count;
+  }
+
+  /**
+   * 碰撞避让纯函数：若 rect 与任意 others 重叠，尝试推至左/右/上/下最近空位并约束在视口内
+   */
+  function resolveRectOverlap(rect, others, vwOpt, vhOpt, gapOpt) {
+    var vw = vwOpt || (typeof window !== 'undefined' ? window.innerWidth : 1440);
+    var vh = vhOpt || (typeof window !== 'undefined' ? window.innerHeight : 900);
+    var gap = gapOpt != null ? gapOpt : COLLISION_GAP;
+    var pad = 8;
+    var cur = { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) };
+    if (!others || !others.length || countOverlaps(cur, others, gap) === 0) return cur;
+
+    function clampPos(x, y) {
+      return {
+        x: Math.round(Math.min(Math.max(x, pad), Math.max(pad, vw - cur.w - pad))),
+        y: Math.round(Math.min(Math.max(y, pad), Math.max(pad, vh - cur.h - pad))),
+        w: cur.w,
+        h: cur.h
+      };
+    }
+
+    for (var pass = 0; pass < 4; pass++) {
+      var hits = [];
+      for (var i = 0; i < others.length; i++) {
+        if (rectsOverlap(cur, others[i], gap)) hits.push(others[i]);
+      }
+      if (!hits.length) break;
+
+      var cands = [];
+      for (var hIdx = 0; hIdx < hits.length; hIdx++) {
+        var o = hits[hIdx];
+        cands.push(clampPos(o.x - cur.w - gap, cur.y));
+        cands.push(clampPos(o.x + o.w + gap, cur.y));
+        cands.push(clampPos(cur.x, o.y - cur.h - gap));
+        cands.push(clampPos(cur.x, o.y + o.h + gap));
+      }
+
+      var best = null;
+      var bestScore = Infinity;
+      for (var cIdx = 0; cIdx < cands.length; cIdx++) {
+        var cand = cands[cIdx];
+        var ov = countOverlaps(cand, others, gap);
+        var dist = Math.hypot(cand.x - rect.x, cand.y - rect.y);
+        var score = ov * 100000 + dist;
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+
+      if (!best) break;
+      cur = best;
+      if (countOverlaps(cur, others, gap) === 0) break;
+    }
+
+    return cur;
+  }
 
   var state = {
     snap: true,
+    antiOverlap: true,
+    globalOpacity: DEFAULT_GLOBAL_OPACITY,
     sidebarWidth: 0,
     panelWidth: 0,
     widgets: {},
@@ -95,9 +269,9 @@
   var selectedWidgetId = '';
   var saveTimer = null;
   var hooks = null;
-  var zCounter = 30;
   var studioBar = null;
   var drawerEl = null;
+  var recoveryBtn = null;
   var guideV = null;
   var guideH = null;
   var coordPill = null;
@@ -114,11 +288,34 @@
 
   function normalizeState(raw) {
     var src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    var widgets = {};
+    if (src.widgets && typeof src.widgets === 'object' && !Array.isArray(src.widgets)) {
+      Object.keys(src.widgets).forEach(function (id) {
+        var item = src.widgets[id];
+        if (!item || typeof item !== 'object') return;
+        var out = {};
+        if (item.mode === 'float') out.mode = 'float';
+        if (item.hidden) out.hidden = true;
+        if (item.x != null && isFinite(Number(item.x))) out.x = Math.round(Number(item.x));
+        if (item.y != null && isFinite(Number(item.y))) out.y = Math.round(Number(item.y));
+        if (item.w != null && isFinite(Number(item.w))) out.w = Math.round(Number(item.w));
+        if (item.h != null && isFinite(Number(item.h))) out.h = Math.round(Number(item.h));
+        if (item.z != null && isFinite(Number(item.z))) {
+          out.z = Math.min(Math.max(Math.round(Number(item.z)), Z_BASE), Z_MAX);
+        }
+        if (item.opacity != null && isFinite(Number(item.opacity))) {
+          out.opacity = clampAlpha(item.opacity, DEFAULT_GLOBAL_OPACITY);
+        }
+        widgets[id] = out;
+      });
+    }
     return {
       snap: src.snap !== false,
+      antiOverlap: src.antiOverlap !== false,
+      globalOpacity: clampAlpha(src.globalOpacity, DEFAULT_GLOBAL_OPACITY),
       sidebarWidth: src.sidebarWidth ? Math.min(Math.max(parseInt(src.sidebarWidth, 10) || 0, 180), 520) : 0,
       panelWidth: src.panelWidth ? Math.min(Math.max(parseInt(src.panelWidth, 10) || 0, 220), 560) : 0,
-      widgets: (src.widgets && typeof src.widgets === 'object') ? clone(src.widgets) : {},
+      widgets: widgets,
       subHidden: Array.isArray(src.subHidden) ? src.subHidden.filter(function (x) { return typeof x === 'string'; }) : [],
       topbarOrder: Array.isArray(src.topbarOrder) ? src.topbarOrder.filter(function (x) { return typeof x === 'string'; }) : [],
       composerOrder: Array.isArray(src.composerOrder) ? src.composerOrder.filter(function (x) { return typeof x === 'string'; }) : [],
@@ -162,14 +359,61 @@
     return m ? document.querySelector(m.selector) : null;
   }
 
-  function clampRect(x, y, w, h, meta) {
-    var vw = window.innerWidth;
-    var vh = window.innerHeight;
-    var cw = Math.min(Math.max(w, (meta && meta.minW) || 120), Math.max(180, vw - 16));
-    var ch = Math.min(Math.max(h, (meta && meta.minH) || 40), Math.max(80, vh - 16));
-    var cx = Math.min(Math.max(x, 0), Math.max(0, vw - Math.min(cw, 80)));
-    var cy = Math.min(Math.max(y, 0), Math.max(0, vh - 40));
-    return { x: Math.round(cx), y: Math.round(cy), w: Math.round(cw), h: Math.round(ch) };
+  // 归一化所有浮动控件 z-index 到 [30..69]，保证永不遮挡菜单与弹窗
+  function normalizeZOrder(frontId) {
+    var entries = [];
+    WIDGETS.forEach(function (meta) {
+      var cfg = state.widgets[meta.id];
+      if (!cfg || cfg.mode !== 'float') return;
+      entries.push({ id: meta.id, z: cfg.z != null ? cfg.z : Z_BASE });
+    });
+    entries.sort(function (a, b) {
+      if (a.id === frontId) return 1;
+      if (b.id === frontId) return -1;
+      return a.z - b.z;
+    });
+    entries.forEach(function (item, idx) {
+      var newZ = Math.min(Z_MAX, Z_BASE + idx);
+      state.widgets[item.id].z = newZ;
+      var el = getWidgetEl(item.id);
+      if (el && el.classList.contains('ac-layout-floating')) {
+        el.style.zIndex = String(newZ);
+      }
+    });
+  }
+
+  function getFloatingRectsExcept(excludeId) {
+    var out = [];
+    WIDGETS.forEach(function (meta) {
+      if (meta.id === excludeId) return;
+      var cfg = state.widgets[meta.id];
+      if (!cfg || cfg.mode !== 'float' || cfg.hidden) return;
+      var el = document.querySelector(meta.selector);
+      if (!el || el.hidden) return;
+      var c = clampRect(
+        cfg.x != null ? cfg.x : 40,
+        cfg.y != null ? cfg.y : 64,
+        cfg.w != null ? cfg.w : meta.minW,
+        cfg.h != null ? cfg.h : meta.minH,
+        meta
+      );
+      out.push(c);
+    });
+    return out;
+  }
+
+  function resolveCollisions(activeId) {
+    if (!state.antiOverlap || isMobile()) return;
+    var cfg = state.widgets[activeId];
+    var meta = getWidgetMeta(activeId);
+    if (!cfg || cfg.mode !== 'float' || !meta) return;
+    var cur = clampRect(cfg.x, cfg.y, cfg.w, cfg.h, meta);
+    var others = getFloatingRectsExcept(activeId);
+    var next = resolveRectOverlap(cur, others, window.innerWidth, window.innerHeight, COLLISION_GAP);
+    cfg.x = next.x;
+    cfg.y = next.y;
+    cfg.w = next.w;
+    cfg.h = next.h;
   }
 
   function hideGuides() {
@@ -247,13 +491,30 @@
     return { x: nx, y: ny };
   }
 
+  function ensureRecoveryBtn() {
+    if (recoveryBtn) return;
+    recoveryBtn = document.createElement('button');
+    recoveryBtn.type = 'button';
+    recoveryBtn.id = 'acLayoutRecoveryBtn';
+    recoveryBtn.className = 'ac-layout-recovery-btn';
+    recoveryBtn.textContent = '↺ 恢复顶栏 / 布局';
+    recoveryBtn.title = '顶栏已隐藏，点击恢复顶栏并打开布局编辑';
+    recoveryBtn.hidden = true;
+    recoveryBtn.addEventListener('click', function () {
+      if (state.widgets.topbar) delete state.widgets.topbar.hidden;
+      applyLayout();
+      persist(false);
+      toggleEditMode(true);
+    });
+    document.body.appendChild(recoveryBtn);
+  }
+
   function applySubControls() {
     SUB_CONTROLS.forEach(function (sc) {
       var el = document.getElementById(sc.id);
       if (!el) return;
       el.classList.toggle('ac-sub-hidden', state.subHidden.indexOf(sc.id) !== -1);
     });
-    // 按自定义顺序重排
     var applyOrder = function (ids, container) {
       if (!container || !ids.length) return;
       ids.forEach(function (id, idx) {
@@ -265,10 +526,65 @@
     applyOrder(state.composerOrder, document.querySelector('.ac-input-tools-left'));
   }
 
+  function applyWidgetAlpha(el, cfg, mobile) {
+    el.style.opacity = '';
+    if (mobile) {
+      el.style.removeProperty('--ac-widget-alpha');
+      el.classList.remove('ac-widget-translucent');
+      return;
+    }
+    var alpha = (cfg && cfg.opacity != null) ? clampAlpha(cfg.opacity, state.globalOpacity) : state.globalOpacity;
+    el.style.setProperty('--ac-widget-alpha', alpha + '%');
+    el.classList.toggle('ac-widget-translucent', alpha < 100);
+  }
+
+  function applyDockSafeClearance(mobile) {
+    var msgWrap = document.querySelector('.ac-messages-wrap');
+    if (!msgWrap) return;
+    if (mobile || (state.widgets.messages && state.widgets.messages.mode === 'float')) {
+      msgWrap.style.removeProperty('--ac-dock-safe-top');
+      msgWrap.style.removeProperty('--ac-dock-safe-bottom');
+      return;
+    }
+    var vh = window.innerHeight;
+    var safeTop = 0;
+    var safeBottom = 0;
+
+    ['topbar', 'statusHud', 'groupBar', 'inChatSearch'].forEach(function (id) {
+      var cfg = state.widgets[id];
+      if (!cfg || cfg.mode !== 'float' || cfg.hidden) return;
+      var el = getWidgetEl(id);
+      if (!el || el.hidden) return;
+      var bottom = (cfg.y || 0) + (cfg.h || 48);
+      if ((cfg.y || 0) < 160 && bottom > safeTop) safeTop = Math.min(200, bottom + 8);
+    });
+
+    ['composer', 'ttsPlayer'].forEach(function (id) {
+      var cfg = state.widgets[id];
+      if (!cfg || cfg.mode !== 'float' || cfg.hidden) return;
+      var el = getWidgetEl(id);
+      if (!el || el.hidden) return;
+      var topEdge = cfg.y != null ? cfg.y : vh;
+      if (topEdge > vh - 260) {
+        var needed = Math.min(260, (vh - topEdge) + 10);
+        if (needed > safeBottom) safeBottom = needed;
+      }
+    });
+
+    if (safeTop > 0) msgWrap.style.setProperty('--ac-dock-safe-top', Math.round(safeTop) + 'px');
+    else msgWrap.style.removeProperty('--ac-dock-safe-top');
+
+    if (safeBottom > 0) msgWrap.style.setProperty('--ac-dock-safe-bottom', Math.round(safeBottom) + 'px');
+    else msgWrap.style.removeProperty('--ac-dock-safe-bottom');
+  }
+
   function applyLayout() {
     var mobile = isMobile();
     var sidebarEl = document.getElementById('acSidebar');
     var panelEl = document.getElementById('acPanel');
+
+    // 全局统一透明度写入 :root
+    document.documentElement.style.setProperty('--ac-global-widget-alpha', state.globalOpacity + '%');
 
     WIDGETS.forEach(function (meta) {
       var el = document.querySelector(meta.selector);
@@ -280,8 +596,9 @@
       el.classList.toggle('ac-layout-hidden', Boolean(cfg.hidden) && !editing);
       el.classList.toggle('ac-layout-hidden-preview', Boolean(cfg.hidden) && editing);
 
-      // 清除浮动样式（透明度改走 --ac-widget-alpha，仅调控件底色不淡化内部图片与头像）
-      el.style.opacity = '';
+      // 统一透明度（绝不设置 el.style.opacity，避免淡化头像/图片/文字）
+      applyWidgetAlpha(el, cfg, mobile);
+
       if (mobile || cfg.mode !== 'float') {
         el.classList.remove('ac-layout-floating');
         el.style.left = '';
@@ -289,15 +606,11 @@
         el.style.width = '';
         el.style.height = '';
         el.style.zIndex = '';
-        if (cfg.opacity != null && cfg.opacity < 100 && !mobile) {
-          var dockedAlpha = Math.min(Math.max(Number(cfg.opacity), 40), 100);
-          el.style.setProperty('--ac-widget-alpha', dockedAlpha + '%');
-          el.classList.add('ac-widget-translucent');
-        } else {
-          el.style.removeProperty('--ac-widget-alpha');
-          el.classList.remove('ac-widget-translucent');
-        }
       } else {
+        // 右侧面板浮动时自动展开，防止变为不可见/不可用幽灵框
+        if (meta.id === 'panel' && !cfg.hidden) {
+          el.classList.remove('collapsed');
+        }
         var r = clampRect(
           cfg.x != null ? Number(cfg.x) : 40,
           cfg.y != null ? Number(cfg.y) : 64,
@@ -305,23 +618,23 @@
           cfg.h != null ? Number(cfg.h) : Math.max(meta.minH, 240),
           meta
         );
+        cfg.x = r.x;
+        cfg.y = r.y;
+        cfg.w = r.w;
+        cfg.h = r.h;
         el.classList.add('ac-layout-floating');
         el.style.left = r.x + 'px';
         el.style.top = r.y + 'px';
         el.style.width = r.w + 'px';
         el.style.height = r.h + 'px';
-        el.style.zIndex = String(cfg.z || 20);
-        if (cfg.opacity != null && cfg.opacity < 100) {
-          var floatAlpha = Math.min(Math.max(Number(cfg.opacity), 40), 100);
-          el.style.setProperty('--ac-widget-alpha', floatAlpha + '%');
-          el.classList.add('ac-widget-translucent');
-        } else {
-          el.style.removeProperty('--ac-widget-alpha');
-          el.classList.remove('ac-widget-translucent');
-        }
+        var zVal = cfg.z != null ? Math.min(Math.max(cfg.z, Z_BASE), Z_MAX) : Z_BASE;
+        el.style.zIndex = String(zVal);
       }
       el.classList.toggle('ac-layout-selected', editing && selectedWidgetId === meta.id);
     });
+
+    normalizeZOrder();
+    applyDockSafeClearance(mobile);
 
     // 停靠态侧栏宽度
     if (!mobile && sidebarEl && (!state.widgets.sidebar || state.widgets.sidebar.mode !== 'float')) {
@@ -333,8 +646,15 @@
       panelEl.style.flexBasis = state.panelWidth ? state.panelWidth + 'px' : '';
     }
 
+    // 顶栏被隐藏时的应急恢复按钮
+    ensureRecoveryBtn();
+    if (recoveryBtn) {
+      recoveryBtn.hidden = !(Boolean(state.widgets.topbar && state.widgets.topbar.hidden) && !editing && !mobile);
+    }
+
     applySubControls();
     syncSelectedControls();
+    syncStudioToolbarState();
   }
 
   function ensureFloatFromCurrent(id) {
@@ -343,6 +663,7 @@
     if (!meta || !el) return null;
     var cfg = state.widgets[id] || (state.widgets[id] = {});
     if (cfg.mode !== 'float') {
+      if (id === 'panel') el.classList.remove('collapsed');
       var rect = el.getBoundingClientRect();
       var clamped = clampRect(rect.left, rect.top, Math.max(meta.minW, rect.width || 300), Math.max(meta.minH, rect.height || 120), meta);
       cfg.mode = 'float';
@@ -350,10 +671,107 @@
       cfg.y = clamped.y;
       cfg.w = clamped.w;
       cfg.h = clamped.h;
-      cfg.z = ++zCounter;
-      if (cfg.opacity == null) cfg.opacity = 100;
+      cfg.z = Z_MAX;
     }
     return cfg;
+  }
+
+  function autoArrange() {
+    if (isMobile()) return;
+    var floatingIds = WIDGETS.filter(function (meta) {
+      var cfg = state.widgets[meta.id];
+      return cfg && cfg.mode === 'float' && !cfg.hidden;
+    }).map(function (m) { return m.id; });
+
+    if (!floatingIds.length) {
+      toast('当前没有浮动控件需要整理', 'info');
+      return;
+    }
+
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var pad = 16;
+    var gap = COLLISION_GAP;
+    var curTop = pad;
+
+    // 1. 顶栏
+    if (floatingIds.indexOf('topbar') !== -1) {
+      var tb = state.widgets.topbar;
+      tb.x = pad;
+      tb.y = curTop;
+      tb.w = Math.max(420, vw - pad * 2);
+      tb.h = Math.max(52, tb.h || 52);
+      curTop += tb.h + gap;
+    } else if (!state.widgets.topbar || !state.widgets.topbar.hidden) {
+      curTop = 62;
+    }
+
+    var curBottom = vh - pad;
+    var mainLeft = pad;
+    var mainRight = vw - pad;
+
+    // 2. 左右侧栏
+    if (floatingIds.indexOf('sidebar') !== -1) {
+      var sb = state.widgets.sidebar;
+      sb.w = Math.min(Math.max(sb.w || 248, 220), Math.round(vw * 0.22));
+      sb.x = mainLeft;
+      sb.y = curTop;
+      sb.h = Math.max(240, curBottom - curTop);
+      mainLeft += sb.w + gap;
+    }
+    if (floatingIds.indexOf('panel') !== -1) {
+      var pn = state.widgets.panel;
+      pn.w = Math.min(Math.max(pn.w || 280, 260), Math.round(vw * 0.24));
+      pn.x = mainRight - pn.w;
+      pn.y = curTop;
+      pn.h = Math.max(240, curBottom - curTop);
+      mainRight -= pn.w + gap;
+    }
+
+    var centerW = Math.max(320, mainRight - mainLeft);
+
+    // 3. 顶部辅助条
+    ['inChatSearch', 'groupBar', 'statusHud'].forEach(function (id) {
+      if (floatingIds.indexOf(id) === -1) return;
+      var c = state.widgets[id];
+      var m = getWidgetMeta(id);
+      c.x = mainLeft;
+      c.y = curTop;
+      c.w = centerW;
+      c.h = Math.max(m.minH, Math.min(c.h || m.minH, 72));
+      curTop += c.h + gap;
+    });
+
+    // 4. 底部输入栏与 TTS 条
+    if (floatingIds.indexOf('ttsPlayer') !== -1) {
+      var tts = state.widgets.ttsPlayer;
+      tts.h = Math.max(40, Math.min(tts.h || 42, 56));
+      tts.x = mainLeft;
+      tts.w = centerW;
+      tts.y = curBottom - tts.h;
+      curBottom -= tts.h + gap;
+    }
+    if (floatingIds.indexOf('composer') !== -1) {
+      var comp = state.widgets.composer;
+      comp.h = Math.max(116, Math.min(comp.h || 140, Math.round((curBottom - curTop) * 0.36)));
+      comp.x = mainLeft;
+      comp.w = centerW;
+      comp.y = curBottom - comp.h;
+      curBottom -= comp.h + gap;
+    }
+
+    // 5. 消息区填满中心剩余空间
+    if (floatingIds.indexOf('messages') !== -1) {
+      var msg = state.widgets.messages;
+      msg.x = mainLeft;
+      msg.y = curTop;
+      msg.w = centerW;
+      msg.h = Math.max(220, curBottom - curTop);
+    }
+
+    applyLayout();
+    persist(true);
+    toast('已自动整理所有浮动控件（零重叠）', 'success');
   }
 
   function startWidgetDrag(id, e) {
@@ -363,7 +781,7 @@
     selectedWidgetId = id;
     var cfg = ensureFloatFromCurrent(id);
     if (!cfg) return;
-    cfg.z = ++zCounter;
+    normalizeZOrder(id);
     applyLayout();
 
     var startX = e.clientX;
@@ -389,6 +807,8 @@
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
       hideGuides();
+      resolveCollisions(id);
+      applyLayout();
       persist(false);
     }
     document.addEventListener('mousemove', onMove);
@@ -402,6 +822,7 @@
     selectedWidgetId = id;
     var cfg = ensureFloatFromCurrent(id);
     if (!cfg) return;
+    normalizeZOrder(id);
     applyLayout();
 
     var startX = e.clientX;
@@ -440,6 +861,8 @@
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
       hideGuides();
+      resolveCollisions(id);
+      applyLayout();
       persist(false);
     }
     document.addEventListener('mousemove', onMove);
@@ -477,6 +900,7 @@
           delete cfg.mode;
         } else {
           ensureFloatFromCurrent(meta.id);
+          resolveCollisions(meta.id);
         }
         selectedWidgetId = meta.id;
         applyLayout();
@@ -535,7 +959,7 @@
         var startX = e.clientX;
         var origW = sidebar.getBoundingClientRect().width;
         function onMove(ev) {
-          var nw = Math.min(Math.max(Math.round(origW + (ev.clientX - startX)), 180), 520);
+          var nw = Math.min(Math.max(Math.round(origW + (ev.clientX - startX)), 200), 520);
           state.sidebarWidth = nw;
           sidebar.style.width = nw + 'px';
           sidebar.style.flexBasis = nw + 'px';
@@ -562,7 +986,7 @@
         var startX = e.clientX;
         var origW = panel.getBoundingClientRect().width;
         function onMove(ev) {
-          var nw = Math.min(Math.max(Math.round(origW - (ev.clientX - startX)), 220), 560);
+          var nw = Math.min(Math.max(Math.round(origW - (ev.clientX - startX)), 240), 560);
           state.panelWidth = nw;
           panel.style.width = nw + 'px';
           panel.style.flexBasis = nw + 'px';
@@ -680,6 +1104,18 @@
     });
   }
 
+  function setGlobalOpacity(val, syncAll) {
+    state.globalOpacity = clampAlpha(val, DEFAULT_GLOBAL_OPACITY);
+    if (syncAll) {
+      Object.keys(state.widgets).forEach(function (id) {
+        if (state.widgets[id]) delete state.widgets[id].opacity;
+      });
+    }
+    applyLayout();
+    persist(false);
+    window.dispatchEvent(new CustomEvent('ac-layout-opacity-change', { detail: { globalOpacity: state.globalOpacity } }));
+  }
+
   function syncSelectedControls() {
     var op = document.getElementById('acLsOpacity');
     var opVal = document.getElementById('acLsOpacityVal');
@@ -688,15 +1124,26 @@
     if (!selectedWidgetId) {
       selLabel.textContent = '未选中';
       op.disabled = true;
+      op.value = String(state.globalOpacity);
+      if (opVal) opVal.textContent = state.globalOpacity + '%';
       return;
     }
     var meta = getWidgetMeta(selectedWidgetId);
     var cfg = state.widgets[selectedWidgetId] || {};
-    selLabel.textContent = meta ? meta.label : selectedWidgetId;
+    selLabel.textContent = (meta ? meta.label : selectedWidgetId) + (cfg.opacity != null ? ' (单独)' : ' (跟随全局)');
     op.disabled = false;
-    var val = cfg.opacity != null ? cfg.opacity : 100;
+    var val = cfg.opacity != null ? cfg.opacity : state.globalOpacity;
     op.value = String(val);
     if (opVal) opVal.textContent = val + '%';
+  }
+
+  function syncStudioToolbarState() {
+    var gOp = document.getElementById('acLsGlobalOpacity');
+    var gVal = document.getElementById('acLsGlobalOpacityVal');
+    if (gOp && document.activeElement !== gOp) gOp.value = String(state.globalOpacity);
+    if (gVal) gVal.textContent = state.globalOpacity + '%';
+    var aoBtn = document.getElementById('acLsAntiOverlapBtn');
+    if (aoBtn) aoBtn.classList.toggle('ac-btn-primary', state.antiOverlap);
   }
 
   function renderDrawer() {
@@ -730,8 +1177,12 @@
       tag.addEventListener('click', function (e) {
         e.preventDefault();
         var c = state.widgets[meta.id] || (state.widgets[meta.id] = {});
-        if (c.mode === 'float') delete c.mode;
-        else ensureFloatFromCurrent(meta.id);
+        if (c.mode === 'float') {
+          delete c.mode;
+        } else {
+          ensureFloatFromCurrent(meta.id);
+          resolveCollisions(meta.id);
+        }
         applyLayout();
         renderDrawer();
         persist(false);
@@ -852,22 +1303,23 @@
     defOpt.value = '';
     defOpt.textContent = '套用预设…';
     presetSel.appendChild(defOpt);
-    Object.keys(PRESETS).forEach(function (k) {
+    Object.keys(PRESET_LABELS).forEach(function (k) {
       var o = document.createElement('option');
       o.value = k;
-      o.textContent = PRESETS[k].label;
+      o.textContent = PRESET_LABELS[k];
       presetSel.appendChild(o);
     });
     presetSel.addEventListener('change', function () {
-      var p = PRESETS[presetSel.value];
-      if (!p) return;
+      var key = presetSel.value;
+      if (!key || !PRESET_LABELS[key]) return;
       var keepSlots = state.customSlots;
-      state = normalizeState(p);
+      state = normalizeState(buildPresetLayout(key, window.innerWidth, window.innerHeight));
       state.customSlots = keepSlots;
+      selectedWidgetId = '';
       applyLayout();
       renderDrawer();
       persist(true);
-      toast('已切换预设：' + p.label, 'success');
+      toast('已切换预设：' + PRESET_LABELS[key], 'success');
       presetSel.value = '';
     });
     studioBar.appendChild(presetSel);
@@ -883,6 +1335,28 @@
     });
     studioBar.appendChild(snapBtn);
 
+    var aoBtn = document.createElement('button');
+    aoBtn.type = 'button';
+    aoBtn.id = 'acLsAntiOverlapBtn';
+    aoBtn.className = 'ac-btn ac-btn-xs' + (state.antiOverlap ? ' ac-btn-primary' : '');
+    aoBtn.textContent = '防遮挡';
+    aoBtn.title = '拖动或缩放结束时自动避开其他浮动控件';
+    aoBtn.addEventListener('click', function () {
+      state.antiOverlap = !state.antiOverlap;
+      aoBtn.classList.toggle('ac-btn-primary', state.antiOverlap);
+      persist(false);
+    });
+    studioBar.appendChild(aoBtn);
+
+    var arrangeBtn = document.createElement('button');
+    arrangeBtn.type = 'button';
+    arrangeBtn.id = 'acLsAutoArrangeBtn';
+    arrangeBtn.className = 'ac-btn ac-btn-xs';
+    arrangeBtn.textContent = '自动整理';
+    arrangeBtn.title = '一键消除浮动控件重叠并适配当前窗口';
+    arrangeBtn.addEventListener('click', autoArrange);
+    studioBar.appendChild(arrangeBtn);
+
     var drawerBtn = document.createElement('button');
     drawerBtn.type = 'button';
     drawerBtn.className = 'ac-btn ac-btn-xs';
@@ -894,6 +1368,55 @@
     });
     studioBar.appendChild(drawerBtn);
 
+    // 全局统一透明度
+    var gLabel = document.createElement('span');
+    gLabel.className = 'ac-ls-sel';
+    gLabel.textContent = '全局透明度';
+    studioBar.appendChild(gLabel);
+
+    var gOpSlider = document.createElement('input');
+    gOpSlider.type = 'range';
+    gOpSlider.id = 'acLsGlobalOpacity';
+    gOpSlider.min = String(MIN_OPACITY);
+    gOpSlider.max = String(MAX_OPACITY);
+    gOpSlider.value = String(state.globalOpacity);
+    gOpSlider.title = '统一调节所有控件底色不透明度';
+    gOpSlider.className = 'ac-ls-opacity';
+    gOpSlider.addEventListener('input', function () {
+      var val = clampAlpha(gOpSlider.value, DEFAULT_GLOBAL_OPACITY);
+      state.globalOpacity = val;
+      document.documentElement.style.setProperty('--ac-global-widget-alpha', val + '%');
+      WIDGETS.forEach(function (m) {
+        var el = document.querySelector(m.selector);
+        if (el) applyWidgetAlpha(el, state.widgets[m.id] || {}, isMobile());
+      });
+      var gv = document.getElementById('acLsGlobalOpacityVal');
+      if (gv) gv.textContent = val + '%';
+    });
+    gOpSlider.addEventListener('change', function () {
+      setGlobalOpacity(gOpSlider.value, false);
+    });
+    studioBar.appendChild(gOpSlider);
+
+    var gOpVal = document.createElement('span');
+    gOpVal.id = 'acLsGlobalOpacityVal';
+    gOpVal.className = 'ac-ls-sel';
+    gOpVal.textContent = state.globalOpacity + '%';
+    studioBar.appendChild(gOpVal);
+
+    var syncOpBtn = document.createElement('button');
+    syncOpBtn.type = 'button';
+    syncOpBtn.id = 'acLsSyncOpacityBtn';
+    syncOpBtn.className = 'ac-btn ac-btn-xs';
+    syncOpBtn.textContent = '统一全部';
+    syncOpBtn.title = '清除单控件覆盖，让全部 9 个控件统一使用全局透明度';
+    syncOpBtn.addEventListener('click', function () {
+      setGlobalOpacity(state.globalOpacity, true);
+      toast('已将全部控件统一为 ' + state.globalOpacity + '% 透明度', 'success');
+    });
+    studioBar.appendChild(syncOpBtn);
+
+    // 选中单控件微调
     var selLabel = document.createElement('span');
     selLabel.id = 'acLsSelectedName';
     selLabel.className = 'ac-ls-sel';
@@ -903,37 +1426,31 @@
     var opSlider = document.createElement('input');
     opSlider.type = 'range';
     opSlider.id = 'acLsOpacity';
-    opSlider.min = '40';
-    opSlider.max = '100';
-    opSlider.value = '100';
+    opSlider.min = String(MIN_OPACITY);
+    opSlider.max = String(MAX_OPACITY);
+    opSlider.value = String(state.globalOpacity);
     opSlider.disabled = true;
-    opSlider.title = '选中控件透明度';
+    opSlider.title = '选中控件单控透明度微调';
     opSlider.className = 'ac-ls-opacity';
     opSlider.addEventListener('input', function () {
       if (!selectedWidgetId) return;
       var c = state.widgets[selectedWidgetId] || (state.widgets[selectedWidgetId] = {});
-      c.opacity = Math.min(Math.max(parseInt(opSlider.value, 10) || 100, 40), 100);
+      c.opacity = clampAlpha(opSlider.value, state.globalOpacity);
       var el = getWidgetEl(selectedWidgetId);
-      if (el) {
-        el.style.opacity = '';
-        if (c.opacity < 100) {
-          el.style.setProperty('--ac-widget-alpha', c.opacity + '%');
-          el.classList.add('ac-widget-translucent');
-        } else {
-          el.style.removeProperty('--ac-widget-alpha');
-          el.classList.remove('ac-widget-translucent');
-        }
-      }
+      if (el) applyWidgetAlpha(el, c, isMobile());
       var ov = document.getElementById('acLsOpacityVal');
       if (ov) ov.textContent = c.opacity + '%';
     });
-    opSlider.addEventListener('change', function () { persist(false); });
+    opSlider.addEventListener('change', function () {
+      syncSelectedControls();
+      persist(false);
+    });
     studioBar.appendChild(opSlider);
 
     var opVal = document.createElement('span');
     opVal.id = 'acLsOpacityVal';
     opVal.className = 'ac-ls-sel';
-    opVal.textContent = '100%';
+    opVal.textContent = state.globalOpacity + '%';
     studioBar.appendChild(opVal);
 
     var saveSlotBtn = document.createElement('button');
@@ -1073,6 +1590,24 @@
 
     if (!window._acLayoutKeysBound) {
       window._acLayoutKeysBound = true;
+      // 正常模式下点击浮动控件自动置前（仍在 30..69 安全层内）
+      document.addEventListener('pointerdown', function (e) {
+        if (isMobile()) return;
+        var el = e.target && e.target.closest ? e.target.closest('[data-ac-widget-id].ac-layout-floating') : null;
+        if (!el) return;
+        var id = el.dataset.acWidgetId;
+        if (!id || !state.widgets[id]) return;
+        if (editing) {
+          selectedWidgetId = id;
+          syncSelectedControls();
+          WIDGETS.forEach(function (m) {
+            var we = document.querySelector(m.selector);
+            if (we) we.classList.toggle('ac-layout-selected', m.id === id);
+          });
+        }
+        normalizeZOrder(id);
+      }, true);
+
       document.addEventListener('keydown', function (e) {
         if (e.altKey && (e.key === 'l' || e.key === 'L')) {
           e.preventDefault();
@@ -1090,6 +1625,17 @@
     toggleEditMode: toggleEditMode,
     isEditing: function () { return editing; },
     applyLayout: applyLayout,
-    getState: function () { return clone(state); }
+    getState: function () { return clone(state); },
+    getGlobalOpacity: function () { return state.globalOpacity; },
+    setGlobalOpacity: setGlobalOpacity,
+    autoArrange: autoArrange,
+    resolveCollisions: resolveCollisions,
+    _test: {
+      normalizeState: normalizeState,
+      buildPresetLayout: buildPresetLayout,
+      resolveRectOverlap: resolveRectOverlap,
+      clampRect: clampRect,
+      rectsOverlap: rectsOverlap
+    }
   };
 })();

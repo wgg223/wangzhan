@@ -271,9 +271,49 @@
     toggles.appendChild(makeToggle('wideChat', '宽屏聊天'));
     body.appendChild(toggles);
 
-    // 自由布局编辑开关（仅在 /ai-chat 页面嵌入外观菜单：点击打开并收起外观面板，再次点击关闭并保存）
+    // 统一控件透明度与自由布局编辑开关（仅在 /ai-chat 页面嵌入外观菜单）
     var layoutEditBtn = null;
+    var opacityRange = null;
+    var opacityOut = null;
     if (document.getElementById('ai-chat-data')) {
+      var opWrap = el('div', 'acui-slider-wrap');
+      opWrap.style.display = 'flex';
+      opWrap.style.alignItems = 'center';
+      opWrap.style.gap = '8px';
+      opacityRange = el('input');
+      opacityRange.type = 'range';
+      opacityRange.min = '40';
+      opacityRange.max = '100';
+      opacityRange.id = 'acuiGlobalOpacityRange';
+      opacityRange.value = String(window.AiChatLayout && typeof window.AiChatLayout.getGlobalOpacity === 'function' ? window.AiChatLayout.getGlobalOpacity() : 88);
+      opacityRange.style.flex = '1';
+      opacityOut = el('span', 'acui-range-val', opacityRange.value + '%');
+      opacityOut.style.minWidth = '38px';
+      opacityOut.style.fontVariantNumeric = 'tabular-nums';
+      var unifyBtn = el('button', 'acui-btn', '统一');
+      unifyBtn.type = 'button';
+      unifyBtn.id = 'acuiGlobalOpacitySync';
+      unifyBtn.title = '清除单控件差异，统一所有控件透明度';
+      unifyBtn.style.padding = '3px 8px';
+      unifyBtn.style.fontSize = '11px';
+      opacityRange.addEventListener('input', function () {
+        opacityOut.textContent = opacityRange.value + '%';
+        if (window.AiChatLayout && typeof window.AiChatLayout.setGlobalOpacity === 'function') {
+          window.AiChatLayout.setGlobalOpacity(parseInt(opacityRange.value, 10), true);
+        }
+      });
+      unifyBtn.addEventListener('click', function () {
+        var v = parseInt(opacityRange.value, 10) || 88;
+        if (window.AiChatLayout && typeof window.AiChatLayout.setGlobalOpacity === 'function') {
+          window.AiChatLayout.setGlobalOpacity(v, true);
+          if (typeof showToast === 'function') showToast('已统一全部控件透明度为 ' + v + '%', 'success');
+        }
+      });
+      opWrap.appendChild(opacityRange);
+      opWrap.appendChild(opacityOut);
+      opWrap.appendChild(unifyBtn);
+      body.appendChild(row('控件透明度', opWrap));
+
       layoutEditBtn = el('button', 'acui-btn', '🧩 开启自由布局编辑');
       layoutEditBtn.type = 'button';
       layoutEditBtn.id = 'acLayoutEditBtn';
@@ -323,7 +363,8 @@
       primaryColor: primaryColor, primaryHex: primaryHex,
       accentColor: accentColor, accentHex: accentHex,
       fontRange: fontRange, fontOut: fontOut, lhRange: lhRange, lhOut: lhOut,
-      layoutEditBtn: layoutEditBtn
+      layoutEditBtn: layoutEditBtn,
+      opacityRange: opacityRange, opacityOut: opacityOut
     };
     return overlay;
   }
@@ -371,6 +412,11 @@
     panelEl.querySelectorAll('input[data-toggle]').forEach(function (cb) {
       cb.checked = Boolean(current[cb.getAttribute('data-toggle')]);
     });
+    if (refs.opacityRange && window.AiChatLayout && typeof window.AiChatLayout.getGlobalOpacity === 'function') {
+      var ga = window.AiChatLayout.getGlobalOpacity();
+      refs.opacityRange.value = String(ga);
+      if (refs.opacityOut) refs.opacityOut.textContent = ga + '%';
+    }
     syncLayoutEditBtn();
   }
 
@@ -412,6 +458,12 @@
   }
   window.addEventListener('ac-layout-editing-change', function (e) {
     syncLayoutEditBtn(Boolean(e && e.detail && e.detail.editing));
+  });
+  window.addEventListener('ac-layout-opacity-change', function (e) {
+    if (!panelEl || !panelEl._refs || !panelEl._refs.opacityRange) return;
+    var val = e && e.detail ? e.detail.globalOpacity : 88;
+    panelEl._refs.opacityRange.value = String(val);
+    if (panelEl._refs.opacityOut) panelEl._refs.opacityOut.textContent = val + '%';
   });
 
   // 脚本置于 </body> 前：documentElement 与 body 均已就绪，立即应用避免首屏闪烁，

@@ -55,6 +55,9 @@
   --gray-800: #2b2b36;
   --gray-900: #1b1b23;
 
+  /* 统一控件透明度基准（可通过外观面板或布局编辑条统一调整） */
+  --ac-global-widget-alpha: 88%;
+
   /* 表面 */
   --bg-primary: #f6f6f9;
   --bg-secondary: #f0f0f5;
@@ -914,7 +917,7 @@ a:hover { text-decoration: underline; }
   transition: width var(--dur-3) var(--ease-out), flex-basis var(--dur-3) var(--ease-out), opacity var(--dur-2) ease;
 }
 .ac-panel.collapsed { width: 0; flex-basis: 0; opacity: 0; pointer-events: none; border-left: none; }
-.ac-panel-tabs { display: flex; border-bottom: 1px solid var(--glass-border); background: var(--bg-card); flex-shrink: 0; }
+.ac-panel-tabs { display: flex; border-bottom: 1px solid var(--glass-border); background: transparent; flex-shrink: 0; }
 .ac-panel-tab {
   flex: 1; padding: 11px 4px; border: none; background: none;
   color: var(--text-muted); font-size: 11px; cursor: pointer; font-family: inherit;
@@ -1413,7 +1416,7 @@ a:hover { text-decoration: underline; }
 
 /* ---- 极简顶栏（52px） ---- */
 .ac-topbar {
-  height: 52px; padding: 0 14px; gap: 8px;
+  height: 52px; padding: 0 12px; gap: 6px;
   background: var(--header-bg);
   border-bottom: 1px solid var(--glass-border);
   -webkit-backdrop-filter: blur(12px);
@@ -1426,11 +1429,11 @@ a:hover { text-decoration: underline; }
 
 .ac-pill-btn {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 11px; border-radius: 999px;
+  padding: 5px 10px; border-radius: 999px;
   border: 1px solid var(--glass-border); background: var(--bg-card);
   color: var(--text-primary); font-size: 12.5px; font-weight: 500;
   font-family: inherit; cursor: pointer; white-space: nowrap;
-  max-width: 190px; overflow: hidden;
+  max-width: 150px; min-width: 0; overflow: hidden; flex-shrink: 1;
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 .ac-pill-btn span { overflow: hidden; text-overflow: ellipsis; }
@@ -1438,13 +1441,14 @@ a:hover { text-decoration: underline; }
 .ac-model-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex: 0 0 7px; }
 .ac-role-pill { color: var(--text-secondary); font-weight: 400; }
 
-.ac-topbar-center { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.ac-topbar-center { flex: 1 1 80px; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; overflow: hidden; }
 .ac-topbar-center .ac-conv-title {
-  flex: 0 1 auto; font-family: var(--font-sans); font-size: 13.5px; font-weight: 500;
-  color: var(--text-secondary); max-width: 340px; cursor: pointer;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-sans); font-size: 13.5px; font-weight: 500;
+  color: var(--text-secondary); max-width: 320px; cursor: pointer;
 }
 .ac-tool-icon { padding: 6px 8px; border-radius: 8px; }
-.ac-toolbar { gap: 2px; }
+.ac-toolbar { gap: 3px; flex-shrink: 0; }
 
 /* ---- 会话内搜索浮动条 ---- */
 .ac-inchat-search {
@@ -2148,14 +2152,24 @@ body.ac-has-chat-bg .ac-messages {
 body.ac-has-chat-bg .ac-sidebar,
 body.ac-has-chat-bg .ac-panel,
 body.ac-has-chat-bg .ac-topbar,
-body.ac-has-chat-bg .ac-composer-wrap,
-body.ac-has-chat-bg .ac-input-bar {
-  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, 82%), transparent) !important;
+body.ac-has-chat-bg .ac-status-hud,
+body.ac-has-chat-bg .ac-group-bar,
+body.ac-has-chat-bg .ac-inchat-search,
+body.ac-has-chat-bg .ac-tts-player-bar,
+body.ac-has-chat-bg .ac-composer-wrap .ac-input-bar {
+  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, var(--ac-global-widget-alpha, 88%)), transparent) !important;
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
 }
+/* 消除输入栏外层包裹器与内层胶囊的双层叠加不透明问题 */
+body.ac-has-chat-bg .ac-composer-wrap,
+.ac-composer-wrap.ac-widget-translucent {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
 body.ac-has-chat-bg .ac-msg.assistant .ac-msg-content {
-  background: color-mix(in srgb, var(--bg-card) 84%, transparent);
+  background: color-mix(in srgb, var(--bg-card) var(--ac-global-widget-alpha, 88%), transparent);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   border-radius: 12px;
@@ -2221,22 +2235,111 @@ body.ac-has-chat-bg .ac-msg.assistant .ac-msg-content {
   margin: 0 !important;
   border-radius: 12px;
   border: 1px solid var(--ac-border, var(--glass-border));
-  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, 92%), transparent);
+  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, var(--ac-global-widget-alpha, 88%)), transparent);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
-  overflow: auto;
+  overflow: hidden;
 }
-/* 仅降低控件底色不透明度，不连带淡化头像、生图与文字 */
-.ac-widget-translucent {
-  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, 100%), transparent) !important;
+/* 统一所有半透明控件走单一玻璃表面（含内层胶囊） */
+.ac-widget-translucent:not(.ac-composer-wrap),
+.ac-composer-wrap.ac-widget-translucent .ac-input-bar {
+  background: color-mix(in srgb, var(--bg-card) var(--ac-widget-alpha, var(--ac-global-widget-alpha, 88%)), transparent) !important;
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
 }
-/* 在有背景图且消息列表区浮动时，仍允许背景图透过消息区清晰呈现 */
-body.ac-has-chat-bg .ac-messages-wrap.ac-layout-floating {
-  background: color-mix(in srgb, var(--bg-card) min(var(--ac-widget-alpha, 38%), 45%), transparent) !important;
+/* 浮动控件各司其职的可用性布局规则 */
+.ac-topbar.ac-layout-floating {
+  overflow: visible !important;
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
 }
+.ac-composer-wrap.ac-layout-floating {
+  overflow: visible !important;
+  display: flex !important;
+  flex-direction: column;
+  padding: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.ac-composer-wrap.ac-layout-floating .ac-input-bar {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+.ac-composer-wrap.ac-layout-floating textarea {
+  flex: 1;
+  min-height: 44px;
+  max-height: none;
+  overflow-y: auto;
+}
+.ac-composer-wrap.ac-layout-floating .ac-composer-disclaimer {
+  display: none;
+}
+/* 浮动输入栏打开斜杠菜单/更多菜单时临时抬高至安全交互层（85），避免被其他浮动控件遮挡 */
+.ac-composer-wrap.ac-layout-floating:has(#acSlashMenu:not([hidden]), #acMorePopover:not([hidden])) {
+  z-index: 85 !important;
+}
+.ac-messages-wrap.ac-layout-floating {
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column;
+}
+.ac-messages-wrap.ac-layout-floating #acMessages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+#acSidebar.ac-layout-floating,
+#acPanel.ac-layout-floating {
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+#acStatusHud.ac-layout-floating,
+#acGroupBar.ac-layout-floating,
+#acInChatSearch.ac-layout-floating,
+#acTtsPlayerBar.ac-layout-floating {
+  overflow-x: auto;
+  overflow-y: hidden;
+  display: flex !important;
+  align-items: center;
+  padding: 6px 12px;
+}
+/* 停靠态消息区自动为顶部/底部浮动控件让出安全滚动内边距 */
+.ac-messages-wrap:not(.ac-layout-floating) #acMessages {
+  padding-top: calc(18px + var(--ac-dock-safe-top, 0px));
+  padding-bottom: calc(20px + var(--ac-dock-safe-bottom, 0px));
+}
+/* 顶栏被隐藏时的应急恢复胶囊 */
+.ac-layout-recovery-btn {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 95;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-border);
+  background: var(--bg-card);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+}
+.ac-layout-recovery-btn[hidden] { display: none !important; }
 
 .ac-layout-handle, .ac-resize-h { display: none; }
 body.ac-layout-editing [data-ac-widget-id] {
@@ -2247,12 +2350,13 @@ body.ac-layout-editing [data-ac-widget-id] {
 body.ac-layout-editing [data-ac-widget-id].ac-layout-selected {
   outline: 2px solid var(--primary, #5a6ff0);
 }
+/* 改为绝对定位覆盖顶部，不再推挤横向 flex 工具条与按钮 */
 body.ac-layout-editing .ac-layout-handle {
-  position: sticky; top: 0; left: 0; z-index: 95;
+  position: absolute; top: 0; left: 0; right: 0; height: 22px; z-index: 95;
   display: flex; align-items: center; gap: 4px;
-  padding: 3px 6px; font-size: 11px; font-weight: 600;
+  padding: 2px 6px; font-size: 11px; font-weight: 600;
   color: #fff; background: rgba(90, 111, 240, 0.92);
-  border-radius: 6px 6px 0 0; cursor: grab; user-select: none;
+  border-radius: 8px 8px 0 0; cursor: grab; user-select: none;
   pointer-events: auto;
 }
 body.ac-layout-editing .ac-layout-handle:active { cursor: grabbing; }

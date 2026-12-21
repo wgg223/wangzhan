@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.21-5** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.21-6** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -200,6 +200,14 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.21-6 (2026-12-21)
+
+**AI 聊天控件统一透明度、浮动可用性修复与防遮挡引擎**
+
+- **统一全局控件透明度**：[ai-chat-layout.js](public/js/ai-chat-layout.js) 新增 `globalOpacity`（默认 `88%`，范围 `40%–100%`）并同步写入 `:root` 变量 `--ac-global-widget-alpha`，布局编辑条与 [ai-appearance.js](public/js/ai-appearance.js) 外观面板均提供滑块与「统一全部」按钮；[ai-chat.css](public/css/ai-chat.css) 消除输入栏外层包裹器与内层胶囊的双层背景叠加、移除 `.ac-panel-tabs` 不透明实色条，确保内部头像与图片 100% 清晰不透明。
+- **浮动控件可用性修复**：抬高全部 9 个控件安全最小宽高；按控件类型配置独立 `overflow` 与 flex 布局（顶栏/输入栏下拉菜单不裁剪，消息/侧栏/面板内部独立滚动，浮动输入栏自适应撑满）；右侧面板浮动时自动取消 `collapsed`；顶栏隐藏时显示应急恢复胶囊 `#acLayoutRecoveryBtn`；`.ac-layout-handle` 改为 `position: absolute` 不再推挤按钮；修复宽屏顶栏标题与工具栏碰撞。
+- **防遮挡与安全层级引擎**：浮动层 `z-index` 严格限制于 `30..69`（正常模式点击自动置前，打开输入栏菜单时临时抬升至 `85`）；新增 `resolveRectOverlap` 碰撞避让、「自动整理」一键零重叠排布、停靠态消息区安全留白（`--ac-dock-safe-top` / `--ac-dock-safe-bottom`）；`vn` 与 `floating` 预设改为视口动态计算（`1280×720` / `1440×900` / `1920×1080` 零重叠），刷新静态资源版本至 `v=20261221f`。
 
 ### v2026.12.21-5 (2026-12-21)
 
