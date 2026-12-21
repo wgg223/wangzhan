@@ -337,6 +337,7 @@
   function bindProjectUI() {
     var select = document.getElementById('canvasProjectSelect');
     var createBtn = document.getElementById('canvasNewProject');
+    var renameBtn = document.getElementById('canvasRenameProject');
     var shareBtn = document.getElementById('canvasShare');
     var memberBtn = document.getElementById('canvasMembers');
     var keysBtn = document.getElementById('canvasKeys');
@@ -347,6 +348,32 @@
 
     if (keysBtn) {
       keysBtn.addEventListener('click', function () { openKeysDialog(); });
+    }
+    if (renameBtn) {
+      renameBtn.addEventListener('click', function () {
+        if (!current || !current.id) return toast('请先新建或选择一个画布', 'error');
+        if (!canEdit) return toast('只读成员无法重命名画布', 'error');
+        var nextName = window.prompt('请输入新的画布名称（1-60 字）', current.name || '');
+        if (nextName === null) return;
+        nextName = String(nextName).trim().slice(0, 60);
+        if (!nextName) return toast('画布名称不能为空', 'error');
+        request('/projects/' + current.id, {
+          method: 'PUT',
+          body: { name: nextName }
+        }).then(function (res) {
+          if (res.ok && res.json && res.json.success) {
+            current.name = nextName;
+            if (select) {
+              var opt = select.querySelector('option[value="' + current.id + '"]');
+              if (opt) opt.textContent = nextName;
+            }
+            if (info) info.textContent = '当前：' + nextName;
+            toast('画布已重命名为「' + nextName + '」', 'success');
+          } else {
+            toast((res.json && res.json.error) || '重命名失败', 'error');
+          }
+        }).catch(function () { toast('重命名请求失败', 'error'); });
+      });
     }
     if (historyBtn) {
       historyBtn.addEventListener('click', function () { openHistoryDialog(); });
@@ -860,6 +887,79 @@
     load();
   }
 
+  // 供画布节点右键菜单调用：一键设为 AI 聊天背景
+  window.aiCanvasSetChatBg = function (imageUrl) {
+    if (!imageUrl) return toast('图片地址无效', 'error');
+    var headers = { 'Content-Type': 'application/json' };
+    var token = csrfToken();
+    if (token) headers['X-CSRF-Token'] = token;
+    fetch('/ai-image/api/set-chat-bg', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: headers,
+      body: JSON.stringify({ image_url: imageUrl })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; });
+    }).then(function (json) {
+      if (json && json.success) toast('已设为 AI 聊天背景', 'success');
+      else toast((json && json.error) || '设置失败', 'error');
+    }).catch(function () { toast('设置聊天背景请求失败', 'error'); });
+  };
+
+  // ============ 跨页导入（/ai-canvas?stay=1&import=<recordId>） ============
+  function handleImportFromQuery(canvas) {
+    var params;
+    try {
+      params = new URLSearchParams(location.search);
+    } catch (e) {
+      return;
+    }
+    var importId = parseInt(params.get('import'), 10);
+    if (!importId || importId < 1) return;
+    if (!canvas || typeof canvas.addImageNode !== 'function') return;
+
+    var headers = {};
+    var token = csrfToken();
+    if (token) headers['X-CSRF-Token'] = token;
+
+    fetch('/ai-image/api/records/' + importId, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: headers
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; });
+    }).then(function (json) {
+      if (!json || !json.success || !json.data || !json.data.image_path) {
+        toast((json && json.error) || '未找到要导入的图片记录', 'error');
+        return;
+      }
+      var rec = json.data;
+      var nodeId = canvas.addImageNode({
+        recordId: rec.id,
+        url: rec.image_path,
+        path: rec.image_path,
+        prompt: rec.prompt || '',
+        provider: rec.provider || '',
+        model: rec.model || '',
+        size: rec.size || ''
+      });
+      if (nodeId) {
+        toast('已将标准工作台作品导入画布', 'success');
+      } else {
+        toast('导入画布节点失败', 'error');
+      }
+      try {
+        params.delete('import');
+        var nextQs = params.toString();
+        history.replaceState(null, '', location.pathname + (nextQs ? '?' + nextQs : ''));
+      } catch (e) {
+        // 忽略 history 不可用场景
+      }
+    }).catch(function () {
+      toast('导入请求失败', 'error');
+    });
+  }
+
   // ============ 初始化 ============
   function boot() {
     var canvas = null;
@@ -873,6 +973,7 @@
       canvas.applyState(initial);
     }
     bindProjectUI();
+    handleImportFromQuery(canvas);
     if (!window.__AI_CANVAS_PROJECT__) {
       toast('还没有画布，点左上角「新建」开始', 'info');
     }

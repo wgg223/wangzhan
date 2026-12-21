@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI 创作画布 - <%= settings.site_name || '我的网站' %></title>
+  <title>AI 创作画布 - <%= settings.site_name || 'this web' %></title>
   <meta name="csrf-token" content="<%= csrfToken %>">
   <meta name="theme-color" content="#0c0d12">
   <link rel="stylesheet" href="/css/smooth-controls.css">
   <link rel="stylesheet" href="/css/security-challenge.css">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/ai-image-studio.css') : '/css/ai-image-studio.css' %>?v=20261221a">
   <script src="/js/captcha-widget.js" defer></script>
   <script src="/js/security-challenge.js" defer></script>
   <style>
@@ -38,8 +39,11 @@
 </head>
 <body>
 <div class="cv-bar">
-  <a href="/ai-image" title="返回基础生图页">← 基础生图</a>
-  <span class="cv-title">AI 创作画布</span>
+  <nav class="aiws-switcher" aria-label="生图工作区切换">
+    <a class="aiws-switch-item" href="/ai-image?stay=1" title="切换到标准生图工作台">🎨 标准工作台</a>
+    <a class="aiws-switch-item is-active" href="/ai-canvas?stay=1" aria-current="page">🧩 创作画布</a>
+  </nav>
+  <button type="button" class="aiws-prefs-btn" id="aiwsPrefsBtn" title="设置下次默认进入的生图页面">⚙ 默认入口</button>
   <select id="canvasProjectSelect" aria-label="切换画布项目">
     <% if (!canvasData.projects || !canvasData.projects.length) { %>
     <option value="">暂无画布</option>
@@ -51,6 +55,9 @@
     <% }) %>
   </select>
   <button type="button" id="canvasNewProject">新建画布</button>
+  <button type="button" id="canvasRenameProject" title="重命名当前画布">重命名</button>
+  <button type="button" id="canvasTemplatesBtn" title="套用主流 AI 工作流模板">🧩 模板库</button>
+  <button type="button" id="canvasCmdBtn" title="快速搜索节点与执行命令 (Ctrl+K)">⌘K 搜索</button>
   <button type="button" id="canvasKeys">API 密钥</button>
   <button type="button" id="canvasHistory">生成历史</button>
   <button type="button" id="canvasShare">分享</button>
@@ -83,7 +90,9 @@
     }
   };
 </script>
-<script defer src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/ai-image-canvas.js') : '/js/ai-image-canvas.js' %>"></script>
-<script defer src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/ai-canvas-boot.js') : '/js/ai-canvas-boot.js' %>"></script>
+<script defer src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/ai-image-canvas.js') : '/js/ai-image-canvas.js' %>?v=20261221b"></script>
+<script defer src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/ai-canvas-pro.js') : '/js/ai-canvas-pro.js' %>?v=20261221b"></script>
+<script defer src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/ai-image-workspace-nav.js') : '/js/ai-image-workspace-nav.js' %>?v=20261221b"></script>
+<script defer src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/ai-canvas-boot.js') : '/js/ai-canvas-boot.js' %>?v=20261221b"></script>
 </body>
 </html>

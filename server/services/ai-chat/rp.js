@@ -96,6 +96,22 @@ function ensureRpTables(db) {
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_layout_prefs (
+    user_id INTEGER PRIMARY KEY,
+    layout_json TEXT DEFAULT '{}',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_image_prefs (
+    user_id INTEGER PRIMARY KEY,
+    provider_key TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    size TEXT DEFAULT '1024x1024',
+    style TEXT DEFAULT '',
+    negative_prompt TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
   ensuredDbs.add(db);
 }
 
@@ -595,11 +611,98 @@ function saveUserVisualPrefs(db, userId, patch = {}) {
   return getUserVisualPrefs(db, userId);
 }
 
+// ============ 用户自定义布局偏好（Layout Studio） ============
+
+function getUserLayoutPrefs(db, userId) {
+  ensureRpTables(db);
+  const row = queryOne(db, 'SELECT layout_json FROM ai_user_layout_prefs WHERE user_id = ?', [userId]);
+  if (!row || !row.layout_json) return {};
+  try {
+    const parsed = JSON.parse(row.layout_json);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveUserLayoutPrefs(db, userId, layoutObj) {
+  ensureRpTables(db);
+  if (!layoutObj || typeof layoutObj !== 'object' || Array.isArray(layoutObj)) {
+    throw Object.assign(new Error('布局数据格式无效'), { status: 400 });
+  }
+  const serialized = JSON.stringify(layoutObj);
+  if (serialized.length > 65536) {
+    throw Object.assign(new Error('布局配置超出 64KB 上限'), { status: 400 });
+  }
+  db.run(
+    `INSERT INTO ai_user_layout_prefs (user_id, layout_json, updated_at)
+     VALUES (?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id) DO UPDATE SET
+       layout_json = excluded.layout_json,
+       updated_at = CURRENT_TIMESTAMP`,
+    [userId, serialized]
+  );
+  saveDatabase();
+  return getUserLayoutPrefs(db, userId);
+}
+
+// ============ 用户聊天内联生图偏好（与 /ai-image 共享服务商与 Key） ============
+
+function getUserImagePrefs(db, userId) {
+  ensureRpTables(db);
+  const row = queryOne(
+    db,
+    'SELECT provider_key, model, size, style, negative_prompt FROM ai_user_image_prefs WHERE user_id = ?',
+    [userId]
+  );
+  if (!row) {
+    return { provider_key: '', model: '', size: '1024x1024', style: '', negative_prompt: '' };
+  }
+  const sz = /^\d{1,4}[x*]\d{1,4}$/.test(String(row.size || '').trim()) ? String(row.size).trim() : '1024x1024';
+  return {
+    provider_key: String(row.provider_key || '').trim().slice(0, 80),
+    model: String(row.model || '').trim().slice(0, 200),
+    size: sz,
+    style: String(row.style || '').trim().slice(0, 80),
+    negative_prompt: String(row.negative_prompt || '').trim().slice(0, 500)
+  };
+}
+
+function saveUserImagePrefs(db, userId, patch = {}) {
+  ensureRpTables(db);
+  const cur = getUserImagePrefs(db, userId);
+  const providerKey = patch.provider_key !== undefined ? String(patch.provider_key || '').trim().slice(0, 80) : cur.provider_key;
+  const model = patch.model !== undefined ? String(patch.model || '').trim().slice(0, 200) : cur.model;
+  const rawSize = patch.size !== undefined ? String(patch.size || '').trim() : cur.size;
+  const size = /^\d{1,4}[x*]\d{1,4}$/.test(rawSize) ? rawSize : '1024x1024';
+  const style = patch.style !== undefined ? String(patch.style || '').trim().slice(0, 80) : cur.style;
+  const negativePrompt = patch.negative_prompt !== undefined ? String(patch.negative_prompt || '').trim().slice(0, 500) : cur.negative_prompt;
+
+  db.run(
+    `INSERT INTO ai_user_image_prefs (user_id, provider_key, model, size, style, negative_prompt, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id) DO UPDATE SET
+       provider_key = excluded.provider_key,
+       model = excluded.model,
+       size = excluded.size,
+       style = excluded.style,
+       negative_prompt = excluded.negative_prompt,
+       updated_at = CURRENT_TIMESTAMP`,
+    [userId, providerKey, model, size, style, negativePrompt]
+  );
+  saveDatabase();
+  return getUserImagePrefs(db, userId);
+}
+
 module.exports = {
   ensureRpTables,
   sanitizeMediaUrl,
   getUserVisualPrefs,
   saveUserVisualPrefs,
+  getUserLayoutPrefs,
+  saveUserLayoutPrefs,
+  getUserImagePrefs,
+  saveUserImagePrefs,
   listPersonas,
   savePersona,
   deletePersona,

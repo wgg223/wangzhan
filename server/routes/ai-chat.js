@@ -180,6 +180,7 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
       conversations, roles, models, globalModels, providers, presets, promptTemplates, regexScripts,
       personas: rpService.listPersonas(db, user.id),
       visualPrefs: rpService.getUserVisualPrefs(db, user.id),
+      layoutPrefs: rpService.getUserLayoutPrefs(db, user.id),
       ...(() => {
         const fd = rpService.listConvFolders(db, user.id);
         return { folders: fd.folders, folderMap: fd.map };
@@ -907,6 +908,22 @@ router.post('/ai-chat/api/visual-prefs', isAuthenticated, hasFrontendPermission(
   }
 });
 
+// ============ 用户自定义页面布局偏好（Layout Studio） ============
+
+router.get('/ai-chat/api/layout-prefs', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  res.json({ success: true, data: rpService.getUserLayoutPrefs(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/layout-prefs', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const layout = (req.body && req.body.layout && typeof req.body.layout === 'object') ? req.body.layout : req.body;
+    const saved = rpService.saveUserLayoutPrefs(req.db, req.session.user.id, layout);
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 router.post('/ai-chat/api/conversations/rp-config', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.body.conversation_id || req.body.id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
@@ -1600,15 +1617,144 @@ ${historyText}
   });
 });
 
-// 根据对话上下文生成图片
+// ============ 聊天生图设置与 /ai-image 共享服务商/Key ============
+
+router.get('/ai-chat/api/image/config', isAuthenticated, hasFrontendPermission('aichat.use'), hasFrontendPermission('imagegen.use'), (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const { getUserProviderKeys, getDefaultImageProviderKey, isKeylessProvider } = require('../services/image-gen');
+  const { SIZE_PRESETS } = require('../services/image-gen/sizes');
+
+  const userKeys = getUserProviderKeys(db, user.id);
+  const userKeySet = new Set(userKeys);
+  const defaultProvider = getDefaultImageProviderKey(db) || '';
+  const rows = queryAll(
+    db,
+    `SELECT provider_key, name, enabled, default_model, models, api_key_url, supports_negative
+     FROM ai_image_providers ORDER BY sort_order ASC, id ASC`
+  ) || [];
+  const providers = rows.map(p => {
+    let models = [];
+    try { models = JSON.parse(p.models || '[]'); } catch (e) { models = []; }
+    return {
+      provider_key: p.provider_key,
+      name: p.name,
+      enabled: Boolean(p.enabled),
+      default_model: p.default_model || '',
+      models: Array.isArray(models) ? models : [],
+      api_key_url: p.api_key_url || '',
+      requires_key: !isKeylessProvider(p.provider_key),
+      supports_negative: Boolean(p.supports_negative),
+      has_user_key: userKeySet.has(p.provider_key)
+    };
+  });
+  res.json({
+    success: true,
+    data: {
+      providers,
+      userKeys,
+      defaultProvider,
+      sizePresets: SIZE_PRESETS,
+      prefs: rpService.getUserImagePrefs(db, user.id)
+    }
+  });
+});
+
+router.post('/ai-chat/api/image/prefs', isAuthenticated, hasFrontendPermission('aichat.use'), hasFrontendPermission('imagegen.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const saved = rpService.saveUserImagePrefs(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/image/keys/save', isAuthenticated, hasFrontendPermission('aichat.use'), hasFrontendPermission('imagegen.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const providerKey = String((req.body && req.body.provider_key) || '').trim();
+  const apiKey = typeof (req.body && req.body.api_key) === 'string' ? req.body.api_key.trim() : '';
+  if (!providerKey || !apiKey) return res.status(400).json({ error: '服务商和 API Key 不能为空' });
+  const provider = queryOne(db, 'SELECT provider_key, name FROM ai_image_providers WHERE provider_key = ?', [providerKey]);
+  if (!provider) return res.status(400).json({ error: '所选生图服务商不存在' });
+  const { saveUserProviderKey, getUserProviderKeys } = require('../services/image-gen');
+  saveUserProviderKey(db, userId, providerKey, apiKey);
+  logActivity(db, {
+    user_id: userId,
+    username: req.session.user.username,
+    action: 'update',
+    target_type: 'ai_image_user_key',
+    target_title: provider.name || providerKey,
+    detail: `在 AI 聊天中保存生图 API Key：${provider.name || providerKey}`,
+    ip: req.ip
+  });
+  res.json({ success: true, data: { userKeys: getUserProviderKeys(db, userId) } });
+});
+
+router.post('/ai-chat/api/image/keys/delete', isAuthenticated, hasFrontendPermission('aichat.use'), hasFrontendPermission('imagegen.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const providerKey = String((req.body && req.body.provider_key) || '').trim();
+  if (!providerKey) return res.status(400).json({ error: '缺少服务商标识' });
+  const { deleteUserProviderKey, getUserProviderKeys } = require('../services/image-gen');
+  deleteUserProviderKey(db, userId, providerKey);
+  logActivity(db, {
+    user_id: userId,
+    username: req.session.user.username,
+    action: 'delete',
+    target_type: 'ai_image_user_key',
+    target_title: providerKey,
+    detail: `在 AI 聊天中删除生图 API Key：${providerKey}`,
+    ip: req.ip
+  });
+  res.json({ success: true, data: { userKeys: getUserProviderKeys(db, userId) } });
+});
+
+// 根据对话上下文生成图片（与 /ai-image 完全对齐：共享服务商、用户 Key 与生成偏好）
 router.post('/ai-chat/api/image/generate', isAuthenticated, hasFrontendPermission('aichat.use'), hasFrontendPermission('imagegen.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const conv = aiChatService.getOwnConversation(db, user, parseInt(req.body.conversation_id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
 
+  const {
+    checkImageTaskQuota,
+    startImageTask,
+    getDefaultImageProviderKey,
+    getUserProviderKeys,
+    getProviderConfig,
+    isKeylessProvider
+  } = require('../services/image-gen');
+
+  // 在调用 LLM 前先解析并校验生图服务商与 Key，避免白白消耗对话 Token
+  const imgPrefs = rpService.getUserImagePrefs(db, user.id);
+  const providerKey = String(req.body.provider || imgPrefs.provider_key || getDefaultImageProviderKey(db) || '').trim();
+  if (!providerKey) {
+    return res.status(503).json({ error: '暂无已启用的生图服务商，请点击「生图设置」填写 API Key 或联系管理员配置' });
+  }
+  const provider = queryOne(db, 'SELECT * FROM ai_image_providers WHERE provider_key = ?', [providerKey]);
+  if (!provider) {
+    return res.status(400).json({ error: '所选生图服务商不存在，请重新配置' });
+  }
+  const userKeys = getUserProviderKeys(db, user.id);
+  if (!provider.enabled && userKeys.indexOf(providerKey) === -1) {
+    return res.status(400).json({ error: '所选生图服务商未启用，请先填写「我的 API Key」或切换其他服务商' });
+  }
+  const providerConfig = getProviderConfig(db, providerKey, user.id);
+  if (!isKeylessProvider(providerKey) && (!providerConfig || !providerConfig.api_key)) {
+    return res.status(400).json({
+      error: `生图服务商「${provider.name || providerKey}」未配置 API Key：请在「生图设置」填写我的 API Key，或由管理员配置全局 Key`
+    });
+  }
+
+  const rawModel = req.body.model !== undefined ? req.body.model : (imgPrefs.model || '');
+  const model = String(rawModel || '').trim().slice(0, 200);
+  const rawSize = String(req.body.size || imgPrefs.size || '1024x1024').trim();
+  const size = /^\d{1,4}[x*]\d{1,4}$/.test(rawSize) ? rawSize : '1024x1024';
+  const style = String(req.body.style !== undefined ? req.body.style : (imgPrefs.style || '')).trim().slice(0, 80);
+  const negativePrompt = String(req.body.negative_prompt !== undefined ? req.body.negative_prompt : (imgPrefs.negative_prompt || '')).trim().slice(0, 500);
+
   // 在调用 LLM 前检查生图额度；任务启动时还会复查并预留，防止并发穿透。
-  const { checkImageTaskQuota } = require('../services/image-gen');
   const quota = checkImageTaskQuota(db, { userId: user.id, n: 1 });
   if (!quota.ok) {
     return res.status(429).json({ error: `今日生成次数已达上限（${quota.limit} 次），明天再来吧` });
@@ -1645,32 +1791,28 @@ ${contextSummary}
     return res.status(500).json({ error: '生成图片描述失败：' + (err.message || '') });
   }
 
-  // 使用 AI 生图系统生成图片（支持多服务商、异步任务）
+  // 使用 AI 生图系统生成图片（支持多服务商、用户 Key、异步任务）
   try {
-    const { startImageTask, getDefaultImageProviderKey } = require('../services/image-gen');
-
-    // 默认使用后台指定的 ComfyUI；不可用时由生成服务按现有顺序自动兜底。
-    const providerKey = getDefaultImageProviderKey(db);
-    if (!providerKey) {
-      return res.status(503).json({ error: '暂无已启用的生图服务商，请联系管理员配置' });
-    }
-
     const taskId = startImageTask(db, {
       userId: user.id,
       providerKey,
+      model,
       prompt: imagePrompt,
-      negativePrompt: '',
-      size: '1024x1024',
+      negativePrompt,
+      size,
       n: 1,
       seed: 0,
-      style: ''
+      style
     });
 
     res.json({
       success: true,
       data: {
         taskId,
-        prompt: imagePrompt
+        prompt: imagePrompt,
+        provider: providerKey,
+        model,
+        size
       }
     });
   } catch (err) {

@@ -49,7 +49,7 @@ try {
 
 module.exports = {
   apps: [{
-    name: 'website-admin',
+    name: 'this-web',
     script: 'server/app.js',
     cwd: __dirname,
     instances: 1,
@@ -89,7 +89,7 @@ module.exports = {
     // 独立进程/端口，承载 /ai-chat、/ai-image、/ai-canvas、/characters。
     // 与主站共享 database.sqlite、SESSION_SECRET、sessions 表，账号仍是主站账号。
     // 端口/监听地址/对外 URL 由服务器 .env.ai 提供（deploy.py 自动生成）。
-    name: 'website-ai',
+    name: 'this-web-ai',
     script: 'server/ai-service.js',
     cwd: __dirname,
     instances: 1,

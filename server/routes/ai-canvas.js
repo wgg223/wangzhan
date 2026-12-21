@@ -33,6 +33,7 @@ const {
   SIZE_GROUPS, SIZE_PRESETS, RATIOS, QUALITY_TIERS, resolveSizeForProvider, normalizeCustomSize,
   sizeFromRatioQuality, ratioQualityMatrix
 } = require('../services/image-gen/sizes');
+const { getUserImageUiPrefs, resolveWorkspaceRedirect } = require('../services/image-gen/ui-prefs');
 const { enhancePrompt } = require('../services/prompt-enhance');
 
 const MAX_REFERENCES = 4;
@@ -139,7 +140,8 @@ function canvasBootstrap(db, userData, userPerms) {
       memberCount: (p.member_count || 0) + 1
     })),
     limits: { maxReferences: MAX_REFERENCES, maxNodes: 500, minSide: 64, maxSide: 4096 },
-    formats: ALLOWED_IMAGE_MIMES
+    formats: ALLOWED_IMAGE_MIMES,
+    uiPrefs: getUserImageUiPrefs(db, userData.id)
   };
 }
 
@@ -186,6 +188,10 @@ function touchPresence(db, projectId, userId, name) {
 router.get('/', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
+  const uiPrefs = getUserImageUiPrefs(db, user.id);
+  const redirectTarget = resolveWorkspaceRedirect(uiPrefs, 'canvas', req.query);
+  if (redirectTarget) return res.redirect(302, redirectTarget);
+
   const data = canvasBootstrap(db, user, res.locals.userPermissions);
   const shareToken = String(req.query.share || '').trim();
   let activeProject = null;
@@ -226,6 +232,7 @@ router.get('/', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, re
     user,
     settings: res.locals.settings || {},
     canvasData: data,
+    uiPrefs,
     shareToken: shareToken,
     activeProject: activeProject ? {
       id: activeProject.id,

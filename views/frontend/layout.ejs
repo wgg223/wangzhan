@@ -5,7 +5,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title><%= settings.site_name || '我的网站' %></title>
+  <title><%= settings.site_name || 'this web' %></title>
   <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
   <meta name="theme-color" content="#ec4899">
   <link rel="manifest" href="/pwa/manifest.json">
@@ -57,9 +57,9 @@
         <div class="logo">
           <a href="/home">
             <% if (settings.logo) { %>
-              <img src="<%= settings.logo %>" alt="<%= settings.site_name || '我的网站' %>" class="site-logo">
+              <img src="<%= settings.logo %>" alt="<%= settings.site_name || 'this web' %>" class="site-logo">
             <% } else { %>
-              <%= settings.site_name || '我的网站' %>
+              <%= settings.site_name || 'this web' %>
             <% } %>
           </a>
         </div>
@@ -229,7 +229,7 @@
     <%- body %>
   </main>
   <footer>
-    <p>&copy; <%= new Date().getFullYear() %> <%= settings.site_name || '我的网站' %></p>
+    <p>&copy; <%= new Date().getFullYear() %> <%= settings.site_name || 'this web' %></p>
     <% if (settings.footer_text) { %>
       <p><%= settings.footer_text %></p>
     <% } %>

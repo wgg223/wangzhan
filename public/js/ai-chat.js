@@ -1,4 +1,4 @@
-/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatWorkspace, AiChatHelp, AiAppearance */
+/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatWorkspace, AiChatLayout, AiChatHelp, AiAppearance */
 /**
  * AI 聊天前端逻辑：会话管理、SSE 流式对话、消息操作、世界书/记忆/分支/角色/模型
  * 依赖 views/frontend/layout 的 utils.js（csrfFetch/showToast/escapeHtml/copyToClipboard）
@@ -244,6 +244,12 @@
         applyChatBackground();
         renderBgRolePicker();
         if (window.AiChatRP) AiChatRP.syncPersonaLabel();
+        if (window.AiChatLayout) {
+          AiChatLayout.init({
+            getCsrfToken: function () { return csrfToken; },
+            getInitialLayout: function () { return d.layoutPrefs || null; }
+          });
+        }
         if (window.AiChatWorkspace) {
           AiChatWorkspace.initGlobalSearch({
             onJump: function (convId) {
@@ -3018,6 +3024,10 @@
   // 场景生图是独立权限，未授权时隐藏入口（服务端接口仍会强制校验）。
   function applyImageGenVisibility() {
     if (els.acImageGenBtn) els.acImageGenBtn.style.display = canGenerateImage ? '' : 'none';
+    var cfgBtn = document.getElementById('acImageGenCfgBtn');
+    var pCfgBtn = document.getElementById('acPanelImgCfgBtn');
+    if (cfgBtn) cfgBtn.style.display = canGenerateImage ? '' : 'none';
+    if (pCfgBtn) pCfgBtn.style.display = canGenerateImage ? '' : 'none';
   }
   applyImageGenVisibility();
 
@@ -4230,7 +4240,7 @@
 
   function closeAllModals() {
     ['acRoleModal', 'acRoleCreateModal', 'acRoleUrlModal', 'acWorldEditModal', 'acBranchModal',
-      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal', 'acTokenModal', 'acPersonaModal',
+      'acShareModal', 'acPromptModal', 'acModelModal', 'acMyModelsModal', 'acPinnedModal', 'acTokenModal', 'acPersonaModal', 'acImageGenConfigModal',
       'acTemplateModal', 'acPresetSaveModal', 'acContextModal', 'acRegexModal', 'acHelpModal']
       .forEach(hideModal);
   }
@@ -5793,6 +5803,207 @@
       }
     });
   }
+
+  // ============ 聊天生图 API 设置弹窗（与 /ai-image 共享服务商与 Key） ============
+  (function bindImageGenConfigModal() {
+    var imgCfgData = null;
+
+    function syncModelSelect(providerKey, selectedModel) {
+      var mSel = document.getElementById('acImgCfgModelSelect');
+      var mInp = document.getElementById('acImgCfgModelInput');
+      if (!mSel || !imgCfgData) return;
+      var p = (imgCfgData.providers || []).filter(function (x) { return x.provider_key === providerKey; })[0];
+      mSel.textContent = '';
+      var defOpt = document.createElement('option');
+      defOpt.value = '';
+      defOpt.textContent = (p && p.default_model) ? ('默认：' + p.default_model) : '使用服务商默认模型';
+      mSel.appendChild(defOpt);
+      var models = (p && Array.isArray(p.models)) ? p.models : [];
+      models.forEach(function (md) {
+        var val = typeof md === 'string' ? md : (md.id || md.name || '');
+        if (!val) return;
+        var opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        mSel.appendChild(opt);
+      });
+      if (selectedModel && models.some(function (md) { return (typeof md === 'string' ? md : md.id) === selectedModel; })) {
+        mSel.value = selectedModel;
+        if (mInp) mInp.value = '';
+      } else {
+        mSel.value = '';
+        if (mInp && selectedModel !== undefined) mInp.value = selectedModel || '';
+      }
+    }
+
+    function syncKeyLink(providerKey) {
+      var link = document.getElementById('acImgKeyGetLink');
+      if (!link || !imgCfgData) return;
+      var p = (imgCfgData.providers || []).filter(function (x) { return x.provider_key === providerKey; })[0];
+      if (p && p.api_key_url) {
+        link.href = p.api_key_url;
+        link.hidden = false;
+      } else {
+        link.hidden = true;
+      }
+    }
+
+    function renderImgCfgUI(data) {
+      imgCfgData = data;
+      var pSel = document.getElementById('acImgCfgProvider');
+      var kSel = document.getElementById('acImgKeyProvider');
+      var sSel = document.getElementById('acImgCfgSize');
+      var chips = document.getElementById('acImgKeyChips');
+      var prefs = data.prefs || {};
+      var userKeySet = {};
+      (data.userKeys || []).forEach(function (k) { userKeySet[k] = true; });
+
+      if (pSel) {
+        pSel.textContent = '';
+        var autoOpt = document.createElement('option');
+        autoOpt.value = '';
+        autoOpt.textContent = '跟随后台默认' + (data.defaultProvider ? ('（' + data.defaultProvider + '）') : '');
+        pSel.appendChild(autoOpt);
+        (data.providers || []).forEach(function (p) {
+          var tags = [];
+          if (p.has_user_key) tags.push('自有Key');
+          if (!p.requires_key) tags.push('免Key');
+          else if (p.enabled) tags.push('已启用');
+          else tags.push('未启用');
+          var opt = document.createElement('option');
+          opt.value = p.provider_key;
+          opt.textContent = p.name + '（' + tags.join(' / ') + '）';
+          pSel.appendChild(opt);
+        });
+        pSel.value = prefs.provider_key || '';
+      }
+
+      if (kSel) {
+        kSel.textContent = '';
+        (data.providers || []).forEach(function (p) {
+          var opt = document.createElement('option');
+          opt.value = p.provider_key;
+          opt.textContent = p.name + (userKeySet[p.provider_key] ? ' ✓已存Key' : '');
+          kSel.appendChild(opt);
+        });
+        var pickKey = prefs.provider_key || data.defaultProvider || ((data.providers && data.providers[0] && data.providers[0].provider_key) || '');
+        kSel.value = pickKey;
+        syncKeyLink(pickKey);
+      }
+
+      if (sSel) {
+        sSel.textContent = '';
+        var presets = data.sizePresets || [{ size: '1024x1024', label: '1024×1024 正方形' }];
+        presets.forEach(function (sp) {
+          var val = typeof sp === 'string' ? sp : (sp.size || sp.value || '1024x1024');
+          var lab = typeof sp === 'string' ? sp : (sp.label || val);
+          var opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = lab;
+          sSel.appendChild(opt);
+        });
+        sSel.value = prefs.size || '1024x1024';
+      }
+
+      if (chips) {
+        chips.textContent = '';
+        var keys = data.userKeys || [];
+        if (!keys.length) {
+          var none = document.createElement('span');
+          none.className = 'ac-modal-hint';
+          none.textContent = '暂未保存自有生图 API Key（未填时自动使用站长全局配置）';
+          chips.appendChild(none);
+        } else {
+          keys.forEach(function (k) {
+            var ch = document.createElement('span');
+            ch.className = 'ac-img-key-chip';
+            ch.textContent = '✓ ' + k;
+            chips.appendChild(ch);
+          });
+        }
+      }
+
+      var styleEl = document.getElementById('acImgCfgStyle');
+      var negEl = document.getElementById('acImgCfgNeg');
+      if (styleEl) styleEl.value = prefs.style || '';
+      if (negEl) negEl.value = prefs.negative_prompt || '';
+      syncModelSelect(prefs.provider_key || data.defaultProvider || '', prefs.model || '');
+    }
+
+    function openImageGenConfigModal() {
+      if (!canGenerateImage) { showToast('无 AI 生图权限，请先申请 imagegen.use 权限', 'error'); return; }
+      fetch('/ai-chat/api/image/config', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        .then(function (r) { return r.json(); })
+        .then(function (json) {
+          if (!json.success || !json.data) throw new Error(json.error || '加载生图配置失败');
+          renderImgCfgUI(json.data);
+          showModal('acImageGenConfigModal');
+        })
+        .catch(function (err) { showToast((err && err.message) || '加载生图配置失败', 'error'); });
+    }
+
+    ['acImageGenCfgBtn', 'acPanelImgCfgBtn'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', openImageGenConfigModal);
+    });
+
+    var pSel = document.getElementById('acImgCfgProvider');
+    if (pSel) {
+      pSel.addEventListener('change', function () {
+        syncModelSelect(pSel.value || (imgCfgData && imgCfgData.defaultProvider) || '', '');
+      });
+    }
+
+    var kSel = document.getElementById('acImgKeyProvider');
+    if (kSel) {
+      kSel.addEventListener('change', function () { syncKeyLink(kSel.value); });
+    }
+
+    var saveKeyBtn = document.getElementById('acImgKeySave');
+    if (saveKeyBtn) {
+      saveKeyBtn.addEventListener('click', function () {
+        var pk = document.getElementById('acImgKeyProvider').value;
+        var ak = document.getElementById('acImgKeyInput').value.trim();
+        if (!pk || !ak) { showToast('请选择服务商并填入 API Key', 'warning'); return; }
+        api('/ai-chat/api/image/keys/save', { provider_key: pk, api_key: ak }).then(function () {
+          document.getElementById('acImgKeyInput').value = '';
+          showToast('生图 API Key 已保存（与 AI 生图工作台同步）', 'success');
+          openImageGenConfigModal();
+        }).catch(function (err) { showToast((err && err.message) || '保存失败', 'error'); });
+      });
+    }
+
+    var delKeyBtn = document.getElementById('acImgKeyDelete');
+    if (delKeyBtn) {
+      delKeyBtn.addEventListener('click', function () {
+        var pk = document.getElementById('acImgKeyProvider').value;
+        if (!pk) return;
+        if (!window.confirm('确定删除「' + pk + '」的自有生图 API Key？（AI 生图工作台也会同步删除）')) return;
+        api('/ai-chat/api/image/keys/delete', { provider_key: pk }).then(function () {
+          showToast('已删除生图 API Key', 'success');
+          openImageGenConfigModal();
+        }).catch(function (err) { showToast((err && err.message) || '删除失败', 'error'); });
+      });
+    }
+
+    var saveCfgBtn = document.getElementById('acImgCfgSave');
+    if (saveCfgBtn) {
+      saveCfgBtn.addEventListener('click', function () {
+        var mInp = document.getElementById('acImgCfgModelInput').value.trim();
+        var mSel = document.getElementById('acImgCfgModelSelect').value;
+        api('/ai-chat/api/image/prefs', {
+          provider_key: document.getElementById('acImgCfgProvider').value,
+          model: mInp || mSel || '',
+          size: document.getElementById('acImgCfgSize').value,
+          style: document.getElementById('acImgCfgStyle').value.trim(),
+          negative_prompt: document.getElementById('acImgCfgNeg').value.trim()
+        }).then(function () {
+          hideModal('acImageGenConfigModal');
+          showToast('聊天生图设置已保存', 'success');
+        }).catch(function (err) { showToast((err && err.message) || '保存失败', 'error'); });
+      });
+    }
+  })();
 
   // ============ 绑定用户头像与对话背景控件 ============
   (function bindVisualPrefControls() {

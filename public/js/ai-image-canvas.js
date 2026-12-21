@@ -18,8 +18,9 @@
   var DB_NAME = 'ai-image-canvas-assets';
   var DB_STORE = 'uploads';
   var DB_VERSION = 1;
-  var NODE_WIDTH = { upload: 252, text: 296, image: 288 };
-  var NODE_HEIGHT = { upload: 220, text: 220, image: 372 };
+  var NODE_WIDTH = { upload: 252, text: 296, image: 288, note: 240, group: 520 };
+  var NODE_HEIGHT = { upload: 220, text: 220, image: 372, note: 180, group: 340 };
+  var NOTE_COLORS = ['amber', 'blue', 'green', 'purple', 'pink'];
   var PORT_Y = 37;
   var MAX_FILE_SIZE = 100 * 1024 * 1024;
   var MAX_NODES = 200;
@@ -254,16 +255,24 @@
 
   function validNode(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    if (['upload', 'text', 'image'].indexOf(raw.type) === -1) return null;
+    if (['upload', 'text', 'image', 'note', 'group'].indexOf(raw.type) === -1) return null;
     if (typeof raw.id !== 'string' || !/^aic-[a-z0-9-]{1,90}$/i.test(raw.id)) return null;
     if (typeof raw.x !== 'number' || !isFinite(raw.x) || typeof raw.y !== 'number' || !isFinite(raw.y)) return null;
+    var defaultName = raw.type === 'text' ? 'Text 提示词' : raw.type === 'upload' ? '参考图片'
+      : raw.type === 'note' ? '评审便签' : raw.type === 'group' ? '分组区域' : 'Image 结果';
+    var cleanColor = typeof raw.color === 'string' && NOTE_COLORS.indexOf(raw.color) !== -1
+      ? raw.color : (raw.type === 'note' ? 'amber' : raw.type === 'group' ? 'purple' : '');
     return {
       id: raw.id,
       type: raw.type,
       x: clamp(raw.x, -100000, 100000),
       y: clamp(raw.y, -100000, 100000),
+      width: typeof raw.width === 'number' && isFinite(raw.width) && raw.width > 0 ? clamp(Math.round(raw.width), 180, 4000) : 0,
+      height: typeof raw.height === 'number' && isFinite(raw.height) && raw.height > 0 ? clamp(Math.round(raw.height), 120, 4000) : 0,
+      color: cleanColor,
+      recordId: parseInt(raw.recordId, 10) || 0,
       text: safeText(raw.text, '', 12000),
-      name: safeText(raw.name, raw.type === 'text' ? 'Text 提示词' : raw.type === 'upload' ? '参考图片' : 'Image 结果', 180),
+      name: safeText(raw.name, defaultName, 180),
       url: safeImageUrl(raw.url),
       path: safeText(raw.path, '', 2000),
       blobId: typeof raw.blobId === 'string' && /^aic-[a-z0-9-]{1,90}$/i.test(raw.blobId) ? raw.blobId : '',
@@ -434,9 +443,50 @@
       '.aic-peer{position:absolute;display:flex;align-items:center;gap:4px;font-size:11px;color:#fff;',
       'background:var(--aic-accent);padding:1px 6px;border-radius:9px;white-space:nowrap;',
       'box-shadow:0 2px 8px rgba(0,0,0,.3);will-change:transform}',
-      '.aic-peer-dot{width:5px;height:5px;border-radius:50%;background:#fff;opacity:.9}'
+      '.aic-peer-dot{width:5px;height:5px;border-radius:50%;background:#fff;opacity:.9}',
+      // 层级：分组框置底，普通节点在其上，选中节点置顶
+      '.aic-node{z-index:3}.aic-node.selected{z-index:4}.aic-node.type-group{z-index:1}.aic-node.type-group.selected{z-index:1}',
+      // 独立页精简顶栏，释放垂直创作视野
+      '.aic.aic-standalone .aic-top{height:40px;padding:4px 14px}',
+      '.aic.aic-standalone .aic-brand{display:none}',
+      '.aic.aic-standalone .aic-viewport{inset:40px 0 0}',
+      '.aic.aic-standalone .aic-toolbar{top:52px}',
+      '.aic.aic-standalone .aic-align{top:50px}',
+      '.aic.aic-standalone .aic-minimap{top:52px}',
+      // 便签节点（5 色主题）
+      '.aic-node.type-note{width:240px;border-radius:12px;--note-bg:#fef3c7;--note-bd:#f59e0b;--note-fg:#451a03}',
+      '.aic-node.type-note[data-color="blue"]{--note-bg:#dbeafe;--note-bd:#3b82f6;--note-fg:#172554}',
+      '.aic-node.type-note[data-color="green"]{--note-bg:#dcfce7;--note-bd:#22c55e;--note-fg:#052e16}',
+      '.aic-node.type-note[data-color="purple"]{--note-bg:#ede9fe;--note-bd:#8b5cf6;--note-fg:#2e1065}',
+      '.aic-node.type-note[data-color="pink"]{--note-bg:#fce7f3;--note-bd:#ec4899;--note-fg:#500724}',
+      '.aic-node.type-note{background:var(--note-bg);border-color:var(--note-bd);color:var(--note-fg)}',
+      '.aic-node.type-note .aic-node-head{height:34px;border-bottom-color:rgba(0,0,0,.1);padding:0 10px;gap:6px}',
+      '.aic-node.type-note .aic-node-title{color:var(--note-fg);font-size:11px}',
+      '.aic-node.type-note .aic-node-menu{color:var(--note-fg);opacity:.75}',
+      '.aic-note-edit{display:block;width:100%;height:122px;padding:4px;border:0;background:transparent;color:var(--note-fg);resize:none;font-size:12px;line-height:1.6;cursor:text;user-select:text}',
+      '.aic-note-edit::placeholder{color:var(--note-fg);opacity:.5}',
+      '.aic-note-edit:focus{outline:none}',
+      '.aic-color-dots{display:flex;align-items:center;gap:4px;margin-left:auto}',
+      '.aic-color-dot{width:11px;height:11px;border-radius:50%;border:1px solid rgba(0,0,0,.22);padding:0;cursor:pointer}',
+      '.aic-color-dot[data-c="amber"]{background:#f59e0b}.aic-color-dot[data-c="blue"]{background:#3b82f6}',
+      '.aic-color-dot[data-c="green"]{background:#22c55e}.aic-color-dot[data-c="purple"]{background:#8b5cf6}.aic-color-dot[data-c="pink"]{background:#ec4899}',
+      '.aic-color-dot.is-active{box-shadow:0 0 0 2px #fff,0 0 0 3px #111}',
+      // 分组框节点（Frame / Group）
+      '.aic-node.type-group{--grp-rgb:139,92,246;background:rgba(var(--grp-rgb),.07);border:1.5px dashed rgba(var(--grp-rgb),.55);border-radius:14px;box-shadow:none}',
+      '.aic-node.type-group[data-color="amber"]{--grp-rgb:245,158,11}',
+      '.aic-node.type-group[data-color="blue"]{--grp-rgb:59,130,246}',
+      '.aic-node.type-group[data-color="green"]{--grp-rgb:34,197,94}',
+      '.aic-node.type-group[data-color="pink"]{--grp-rgb:236,72,153}',
+      '.aic-node.type-group.selected{border-style:solid;border-color:rgb(var(--grp-rgb))}',
+      '.aic-node.type-group .aic-node-head{height:34px;border-bottom:1px dashed rgba(var(--grp-rgb),.3);padding:0 10px;gap:6px;background:rgba(var(--grp-rgb),.1);border-radius:12px 12px 0 0}',
+      '.aic-group-title-input{flex:1;min-width:60px;background:transparent;border:0;color:var(--aic-text);font-size:12px;font-weight:650;padding:2px 4px;cursor:text;user-select:text}',
+      '.aic-group-title-input:focus{outline:1px solid rgba(var(--grp-rgb),.7);border-radius:4px;background:rgba(0,0,0,.15)}',
+      '.aic-group-resize{position:absolute;right:4px;bottom:4px;width:16px;height:16px;cursor:nwse-resize;opacity:.65;',
+      'background:linear-gradient(135deg,transparent 50%,rgb(var(--grp-rgb)) 50%,rgb(var(--grp-rgb)) 65%,transparent 65%,transparent 78%,rgb(var(--grp-rgb)) 78%)}',
+      '.aic-group-resize:hover{opacity:1}'
     ].join('');
     root.appendChild(extraStyle);
+    if (STANDALONE) root.classList.add('aic-standalone');
 
     var top = make('header', 'aic-top');
     var brand = make('div', 'aic-brand');
@@ -514,6 +564,12 @@
     var addTextButton = iconButton('text', '添加 Text 提示词节点');
     var addUploadButton = iconButton('upload', '上传参考图片');
     var addImageButton = iconButton('image', '添加空白 Image 节点');
+    var addNoteButton = iconButton('spark', '添加评审便签（Note）');
+    addNoteButton.textContent = '✎';
+    bind(addNoteButton, 'click', function () { addNode('note'); });
+    var addGroupButton = iconButton('grid', '添加分组框（Group / Frame）');
+    addGroupButton.textContent = '▭';
+    bind(addGroupButton, 'click', function () { addNode('group'); });
     var toolSep2 = make('div', 'aic-tool-sep');
     var fitButton = iconButton('fit', '适应视图');
     var undoButton = iconButton('undo', '撤销');
@@ -525,7 +581,7 @@
     var minimapButton = iconButton('minimap', '显示 / 隐藏小地图');
     minimapButton.classList.toggle('active', minimapVisible);
     minimapButton.setAttribute('aria-pressed', minimapVisible ? 'true' : 'false');
-    [handButton, cursorButton, toolSep1, addTextButton, addUploadButton, addImageButton, toolSep2, fitButton, undoButton, redoButton, toolSep3, snapButton, minimapButton].forEach(function (el) { toolbar.appendChild(el); });
+    [handButton, cursorButton, toolSep1, addTextButton, addUploadButton, addImageButton, addNoteButton, addGroupButton, toolSep2, fitButton, undoButton, redoButton, toolSep3, snapButton, minimapButton].forEach(function (el) { toolbar.appendChild(el); });
     root.appendChild(toolbar);
 
     var alignBar = make('div', 'aic-align');
@@ -555,6 +611,17 @@
     addAlignButton('distV', '垂直等距分布（至少 3 个）', function () { distributeSelection('v'); }, 3);
     addAlignButton('arrange', '整理为网格', arrangeSelection, 2);
     addAlignButton('zoomSelection', '缩放到选中节点', zoomToSelection, 2);
+    var wrapGroupBtn = addAlignButton('grid', '打包为分组框（Group）', wrapSelectionInGroup, 2);
+    wrapGroupBtn.textContent = '▭';
+    var compareAlignBtn = addAlignButton('distH', '双图滑动对比（选中 2 个图片节点）', function () {
+      var imgs = selectedIds.map(getNode).filter(function (n) { return n && hasImage(n); });
+      if (imgs.length !== 2) {
+        notify('请选择恰好 2 个包含图片的节点进行对比', 'error');
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('aic-open-compare', { detail: { nodes: imgs } }));
+    }, 2);
+    compareAlignBtn.textContent = '⇆';
     var alignDelete = addAlignButton('trash', '删除选中节点', deleteSelection, 1);
     alignDelete.classList.add('danger');
     root.appendChild(alignBar);
@@ -1403,7 +1470,9 @@
     }
 
     function nodeSize(node) {
-      return { width: NODE_WIDTH[node.type], height: NODE_HEIGHT[node.type] };
+      var w = node.width && node.width > 0 ? node.width : (NODE_WIDTH[node.type] || 280);
+      var h = node.height && node.height > 0 ? node.height : (NODE_HEIGHT[node.type] || 220);
+      return { width: w, height: h };
     }
 
     function nodeBounds(node) {
@@ -2273,11 +2342,126 @@
       el.dataset.nodeId = node.id;
       el.style.left = node.x + 'px';
       el.style.top = node.y + 'px';
+      if (node.type === 'note' || node.type === 'group') {
+        el.setAttribute('data-color', node.color || (node.type === 'note' ? 'amber' : 'purple'));
+      }
+      if (node.type === 'group') {
+        var gSize = nodeSize(node);
+        el.style.width = gSize.width + 'px';
+        el.style.height = gSize.height + 'px';
+      }
       el.setAttribute('role', 'group');
       el.setAttribute('aria-label', node.name + (node.locked ? '（已锁定）' : ''));
       el.classList.toggle('selected', isSelected(node.id));
       el.classList.toggle('generating', node.status === 'generating');
       el.classList.toggle('locked', Boolean(node.locked));
+
+      if (node.type === 'note') {
+        var nHead = make('div', 'aic-node-head');
+        nHead.appendChild(make('span', 'aic-node-title', '✎ ' + (node.name || '评审便签')));
+        var nDots = make('div', 'aic-color-dots');
+        NOTE_COLORS.forEach(function (c) {
+          var dot = make('button', 'aic-color-dot' + ((node.color || 'amber') === c ? ' is-active' : ''));
+          dot.type = 'button';
+          dot.setAttribute('data-c', c);
+          dot.title = '切换便签颜色';
+          bind(dot, 'pointerdown', function (ev) { ev.stopPropagation(); });
+          bind(dot, 'click', function (ev) {
+            ev.stopPropagation();
+            node.color = c;
+            el.setAttribute('data-color', c);
+            nDots.querySelectorAll('.aic-color-dot').forEach(function (d) { d.classList.toggle('is-active', d.getAttribute('data-c') === c); });
+            scheduleSave();
+          });
+          nDots.appendChild(dot);
+        });
+        nHead.appendChild(nDots);
+        var nMenuBtn = make('button', 'aic-node-menu', '⋯');
+        nMenuBtn.type = 'button';
+        nMenuBtn.title = '节点菜单';
+        nHead.appendChild(nMenuBtn);
+        el.appendChild(nHead);
+        var nBody = make('div', 'aic-node-body');
+        nBody.style.padding = '8px 10px';
+        var nArea = make('textarea', 'aic-note-edit');
+        nArea.value = node.text || '';
+        nArea.placeholder = '记录评审意见、修改要点或灵感…';
+        nArea.maxLength = 4000;
+        bind(nArea, 'input', function () { node.text = nArea.value; scheduleSave(); });
+        bind(nArea, 'pointerdown', function (ev) { ev.stopPropagation(); });
+        nBody.appendChild(nArea);
+        el.appendChild(nBody);
+        bind(nMenuBtn, 'click', function (ev) { ev.stopPropagation(); openMenuForNode(node.id, nMenuBtn.getBoundingClientRect()); });
+        bind(el, 'pointerdown', onNodePointerDown);
+        world.appendChild(el);
+        nodeElements[node.id] = el;
+        return el;
+      }
+
+      if (node.type === 'group') {
+        var gHead = make('div', 'aic-node-head');
+        var gTitle = make('input', 'aic-group-title-input');
+        gTitle.type = 'text';
+        gTitle.value = node.name || '分组区域';
+        gTitle.maxLength = 80;
+        gTitle.setAttribute('aria-label', '分组框名称');
+        bind(gTitle, 'pointerdown', function (ev) { ev.stopPropagation(); });
+        bind(gTitle, 'input', function () { node.name = gTitle.value; scheduleSave(); });
+        gHead.appendChild(gTitle);
+        var gDots = make('div', 'aic-color-dots');
+        NOTE_COLORS.forEach(function (c) {
+          var gDot = make('button', 'aic-color-dot' + ((node.color || 'purple') === c ? ' is-active' : ''));
+          gDot.type = 'button';
+          gDot.setAttribute('data-c', c);
+          gDot.title = '切换分组颜色';
+          bind(gDot, 'pointerdown', function (ev) { ev.stopPropagation(); });
+          bind(gDot, 'click', function (ev) {
+            ev.stopPropagation();
+            node.color = c;
+            el.setAttribute('data-color', c);
+            gDots.querySelectorAll('.aic-color-dot').forEach(function (d) { d.classList.toggle('is-active', d.getAttribute('data-c') === c); });
+            scheduleSave();
+          });
+          gDots.appendChild(gDot);
+        });
+        gHead.appendChild(gDots);
+        var gMenuBtn = make('button', 'aic-node-menu', '⋯');
+        gMenuBtn.type = 'button';
+        gMenuBtn.title = '分组菜单';
+        gHead.appendChild(gMenuBtn);
+        el.appendChild(gHead);
+        var resizeHandle = make('div', 'aic-group-resize');
+        resizeHandle.title = '拖拽调整分组框大小（按住 Alt 拖动框体可只移动框自身）';
+        bind(resizeHandle, 'pointerdown', function (ev) {
+          ev.stopPropagation();
+          ev.preventDefault();
+          var startW = nodeSize(node).width;
+          var startH = nodeSize(node).height;
+          var sx = ev.clientX;
+          var sy = ev.clientY;
+          checkpoint();
+          function onResizeMove(mv) {
+            node.width = Math.max(260, Math.round(startW + (mv.clientX - sx) / viewport.scale));
+            node.height = Math.max(180, Math.round(startH + (mv.clientY - sy) / viewport.scale));
+            el.style.width = node.width + 'px';
+            el.style.height = node.height + 'px';
+          }
+          function onResizeUp() {
+            window.removeEventListener('pointermove', onResizeMove);
+            window.removeEventListener('pointerup', onResizeUp);
+            scheduleSave();
+            scheduleMinimap();
+          }
+          window.addEventListener('pointermove', onResizeMove);
+          window.addEventListener('pointerup', onResizeUp);
+        });
+        el.appendChild(resizeHandle);
+        bind(gMenuBtn, 'click', function (ev) { ev.stopPropagation(); openMenuForNode(node.id, gMenuBtn.getBoundingClientRect()); });
+        bind(el, 'pointerdown', onNodePointerDown);
+        world.appendChild(el);
+        nodeElements[node.id] = el;
+        return el;
+      }
 
       var head = make('div', 'aic-node-head');
       head.appendChild(make('span', 'aic-node-mark', node.type === 'text' ? 'T' : node.type === 'upload' ? 'R' : 'I'));
@@ -2620,8 +2804,52 @@
       alignCount.textContent = '已选 ' + count + ' 个';
       alignBar.classList.toggle('show', count >= 2);
       alignButtons.forEach(function (button) {
-        button.disabled = generating || count < Number(button.dataset.minCount || 2);
+        if (button === compareAlignBtn) {
+          var imgCnt = selectedIds.map(getNode).filter(function (n) { return n && hasImage(n); }).length;
+          button.disabled = generating || imgCnt !== 2;
+        } else {
+          button.disabled = generating || count < Number(button.dataset.minCount || 2);
+        }
       });
+    }
+
+    function wrapSelectionInGroup() {
+      if (generating) return null;
+      var list = selectedIds.map(getNode).filter(function (n) { return n && n.type !== 'group'; });
+      if (list.length < 2) {
+        notify('请先框选至少 2 个普通节点再打包分组', 'error');
+        return null;
+      }
+      var minX = Infinity;
+      var minY = Infinity;
+      var maxX = -Infinity;
+      var maxY = -Infinity;
+      list.forEach(function (n) {
+        var s = nodeSize(n);
+        if (n.x < minX) minX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.x + s.width > maxX) maxX = n.x + s.width;
+        if (n.y + s.height > maxY) maxY = n.y + s.height;
+      });
+      var pad = 34;
+      var topPad = 56;
+      var grp = addNode('group', { x: minX - pad, y: minY - topPad }, {
+        x: Math.round(minX - pad),
+        y: Math.round(minY - topPad),
+        width: Math.max(280, Math.round(maxX - minX + pad * 2)),
+        height: Math.max(200, Math.round(maxY - minY + topPad + pad)),
+        name: '分组区域（' + list.length + ' 项）',
+        color: 'purple'
+      });
+      if (grp) {
+        // addNode 使用 center 偏移，这里精准覆盖回包围盒左上角
+        grp.x = Math.round(minX - pad);
+        grp.y = Math.round(minY - topPad);
+        renderAll();
+        scheduleSave();
+        setStatus('已打包为分组框');
+      }
+      return grp;
     }
 
     function addNode(type, position, options) {
@@ -2632,9 +2860,16 @@
       }
       checkpoint();
       var point = position || centerWorld();
+      var w = (options && options.width) || NODE_WIDTH[type] || 280;
+      var defaultName = type === 'text' ? 'Text 提示词' : type === 'upload' ? '参考图片'
+        : type === 'note' ? '评审便签' : type === 'group' ? '分组区域' : 'Image 结果';
       var node = {
-        id: uid('aic-node'), type: type, x: Math.round(point.x - NODE_WIDTH[type] / 2), y: Math.round(point.y - 45),
-        text: '', name: type === 'text' ? 'Text 提示词' : type === 'upload' ? '参考图片' : 'Image 结果',
+        id: uid('aic-node'), type: type, x: Math.round(point.x - w / 2), y: Math.round(point.y - 45),
+        width: type === 'group' ? NODE_WIDTH.group : 0,
+        height: type === 'group' ? NODE_HEIGHT.group : 0,
+        color: type === 'note' ? 'amber' : type === 'group' ? 'purple' : '',
+        recordId: 0,
+        text: '', name: defaultName,
         url: '', path: '', blobId: '', mime: '', provider: '', model: '', prompt: '', size: '', status: '', locked: false
       };
       Object.assign(node, options || {});
@@ -2887,6 +3122,26 @@
         return item && !item.locked;
       });
       if (ids.indexOf(node.id) === -1) ids = [node.id];
+      // 拖动 Group 分组框时（未按 Alt），自动联动框内全部非分组节点一起移动
+      if (!event.altKey) {
+        var extraIds = [];
+        ids.forEach(function (id) {
+          var grp = getNode(id);
+          if (!grp || grp.type !== 'group') return;
+          var gs = nodeSize(grp);
+          nodes.forEach(function (candidate) {
+            if (candidate.type === 'group' || candidate.locked) return;
+            if (ids.indexOf(candidate.id) !== -1 || extraIds.indexOf(candidate.id) !== -1) return;
+            var cs = nodeSize(candidate);
+            var cx = candidate.x + cs.width / 2;
+            var cy = candidate.y + cs.height / 2;
+            if (cx >= grp.x && cx <= grp.x + gs.width && cy >= grp.y && cy <= grp.y + gs.height) {
+              extraIds.push(candidate.id);
+            }
+          });
+        });
+        if (extraIds.length) ids = ids.concat(extraIds);
+      }
       var starts = {};
       ids.forEach(function (id) {
         var item = getNode(id);
@@ -3463,7 +3718,12 @@
       if (!node) return;
       var multi = selectedIds.length > 1 && isSelected(id);
       menu.textContent = '';
-      menu.appendChild(make('div', 'aic-menu-hint', multi ? '已选 ' + selectedIds.length + ' 个节点' : node.type === 'text' ? 'Text 提示词节点' : node.type === 'upload' ? '参考图片节点' : 'Image 结果节点'));
+      menu.appendChild(make('div', 'aic-menu-hint', multi ? '已选 ' + selectedIds.length + ' 个节点'
+        : node.type === 'text' ? 'Text 提示词节点'
+          : node.type === 'upload' ? '参考图片节点'
+            : node.type === 'note' ? '评审便签节点'
+              : node.type === 'group' ? '分组框（按 Alt 拖动仅移框）'
+                : 'Image 结果节点'));
       addMenuButton(node.locked ? '解锁节点位置' : '锁定节点位置', function () { toggleLock(id); }, false, generating);
       if (node.type === 'upload') addMenuButton('替换图片', function () { chooseUploads(false, id); }, false, generating);
       if (node.type === 'image') addMenuButton('上传图片到此节点', function () { chooseUploads(false, id); }, false, generating);
@@ -3477,7 +3737,29 @@
         if (text) connect(id, text.id);
       }, false, generating);
       if (node.type === 'image' && node.prompt) addMenuButton('按此参数重新生成', function () { regenerate(node); }, false, generating);
-      if (node.type !== 'text' && node.url) {
+      if (node.type === 'image' && hasImage(node)) {
+        addMenuButton('✨ 生成 2 个变体', function () {
+          window.dispatchEvent(new CustomEvent('aic-spawn-variations', { detail: { node: node } }));
+        }, false, generating);
+        addMenuButton('🎨 4 风格对比矩阵', function () {
+          window.dispatchEvent(new CustomEvent('aic-spawn-style-matrix', { detail: { node: node } }));
+        }, false, generating);
+        addMenuButton('↗ 发到标准工作台做同款', function () {
+          if (node.recordId) {
+            window.location.href = '/ai-image?stay=1&remix=' + encodeURIComponent(String(node.recordId));
+          } else {
+            window.location.href = '/ai-image?stay=1&prompt=' + encodeURIComponent(node.prompt || '');
+          }
+        }, false, false);
+        addMenuButton('💬 设为 AI 聊天背景', function () {
+          if (typeof window.aiCanvasSetChatBg === 'function') {
+            window.aiCanvasSetChatBg(node.path || node.url);
+          } else {
+            notify('设置聊天背景接口未就绪', 'error');
+          }
+        }, false, false);
+      }
+      if (node.type !== 'text' && node.type !== 'note' && node.type !== 'group' && node.url) {
         addMenuButton('查看大图', function () { openLightbox(node); }, false, generating);
         addMenuButton('下载图片', function () { downloadImage(node); }, false, generating);
         if (pageData.canShareLink) {
@@ -3491,6 +3773,8 @@
       addMenuButton('添加 Text', function () { addNode('text'); }, false, generating);
       addMenuButton('上传图片', function () { chooseUploads(false); }, false, generating);
       addMenuButton('添加空白 Image', function () { addNode('image'); }, false, generating);
+      addMenuButton('添加评审便签', function () { addNode('note'); }, false, generating);
+      addMenuButton('添加分组框', function () { addNode('group'); }, false, generating);
       menuSeparator();
       addMenuButton(multi ? '复制选中节点' : '复制节点', function () {
         duplicateNodes(multi ? selectedIds.slice() : [id]);
@@ -3529,6 +3813,8 @@
       addMenuButton('上传图片', function () { chooseUploads(true); }, false, generating);
       addMenuButton('添加 Text', function () { addNode('text', screenToWorld(clientX, clientY)); }, false, generating);
       addMenuButton('添加空白 Image', function () { addNode('image', screenToWorld(clientX, clientY)); }, false, generating);
+      addMenuButton('添加评审便签', function () { addNode('note', screenToWorld(clientX, clientY)); }, false, generating);
+      addMenuButton('添加分组框', function () { addNode('group', screenToWorld(clientX, clientY)); }, false, generating);
       menuSeparator();
       addMenuButton('全选节点', selectAllNodes, false, !nodes.length);
       addMenuButton('自动布局', autoLayout, false, generating || nodes.length < 2);
@@ -3874,6 +4160,39 @@
         return node.id;
       },
       fitView: fitView,
+      autoLayout: autoLayout,
+      getNodes: function () { return nodes.slice(); },
+      getSelectedNodes: function () { return selectedIds.map(getNode).filter(Boolean); },
+      getViewportCenter: function () { return centerWorld(); },
+      focusNode: function (id) {
+        var target = getNode(id);
+        if (!target) return false;
+        setSelection([id]);
+        var rect = viewportEl.getBoundingClientRect();
+        var s = nodeSize(target);
+        viewport.x = Math.round(rect.width / 2 - (target.x + s.width / 2) * viewport.scale);
+        viewport.y = Math.round(rect.height / 2 - (target.y + s.height / 2) * viewport.scale);
+        applyTransform();
+        scheduleMinimap();
+        setStatus('已定位到节点：' + (target.name || target.type));
+        return true;
+      },
+      addNodeExternal: function (type, pos, opts) {
+        return addNode(type, pos, opts);
+      },
+      connectExternal: function (fromId, toId) {
+        return connect(fromId, toId);
+      },
+      updateNodeExternal: function (id, patch) {
+        var n = getNode(id);
+        if (!n) return false;
+        Object.assign(n, patch || {});
+        renderNode(n);
+        drawEdges();
+        scheduleSave();
+        return true;
+      },
+      wrapSelectionInGroup: wrapSelectionInGroup,
       destroy: function () {
         if (destroyed) return;
         persistNow();

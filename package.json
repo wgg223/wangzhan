@@ -1,15 +1,22 @@
 {
-  "name": "website-with-admin",
-  "version": "2026.12.20-3",
-  "description": "网站前端和后台管理系统 ",
+  "name": "this-web",
+  "version": "2026.12.21",
+  "description": "this web — 网站前端和后台管理系统",
   "main": "server/app.js",
+  "license": "AGPL-3.0-or-later",
+  "author": "wgg223",
+  "homepage": "https://github.com/wgg223/wangzhan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wgg223/wangzhan.git"
+  },
   "scripts": {
     "start": "node --expose-gc --max-old-space-size=768 server/app.js",
     "dev": "node --expose-gc --max-old-space-size=768 server/app.js",
     "pm2": "pm2 start ecosystem.config.js",
     "pm2:restart": "pm2 restart ecosystem.config.js",
     "pm2:stop": "pm2 stop ecosystem.config.js",
-    "pm2:logs": "pm2 logs website-admin",
+    "pm2:logs": "pm2 logs this-web",
     "pm2:monit": "pm2 monit",
     "build:univer": "node scripts/build-univer.mjs",
     "start:prod": "npm run pm2",
@@ -25,7 +32,7 @@
     "security:check": "node -e \"const config = require('./security-config.json'); console.log('安全配置验证通过:', Object.keys(config).length, '个配置项');\"",
     "dev:ai": "node --expose-gc --max-old-space-size=512 server/ai-service.js",
     "start:ai": "node --expose-gc --max-old-space-size=512 server/ai-service.js",
-    "pm2:logs:ai": "pm2 logs website-ai",
+    "pm2:logs:ai": "pm2 logs this-web-ai",
     "health:ai": "node -e \"fetch('http://localhost:3100/health').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,2))).catch(e=>console.error('AI 健康检查失败:',e.message))\""
   },
   "dependencies": {

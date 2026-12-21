@@ -102,7 +102,7 @@ function insertDefaultDataIfNeeded(db) {
 
   // 插入默认设置
   const settings = [
-    ['site_name', '我的网站'],
+    ['site_name', 'this web'],
     ['site_description', '这是一个功能完整的网站管理系统'],
     ['icp_beian', ''],
     ['icp_number', ''],

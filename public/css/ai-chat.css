@@ -2171,3 +2171,128 @@ body.ac-has-chat-bg .ac-msg.assistant .ac-msg-content {
 .ac-bg-role-thumb.is-active { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(90, 111, 240, 0.25); }
 .ac-bg-role-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ac-bg-empty { grid-column: 1 / -1; font-size: 11px; color: var(--ac-muted); line-height: 1.5; }
+
+/* ============ Layout Studio 自由自定义布局样式 ============ */
+.ac-sub-hidden { display: none !important; }
+.ac-layout-hidden { display: none !important; }
+.ac-layout-hidden-preview { opacity: 0.35 !important; outline: 2px dashed #f59e0b !important; }
+
+.ac-layout-floating {
+  position: fixed !important;
+  right: auto !important;
+  bottom: auto !important;
+  flex: none !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 12px;
+  border: 1px solid var(--ac-border, var(--glass-border));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+  overflow: auto;
+}
+
+.ac-layout-handle, .ac-resize-h { display: none; }
+body.ac-layout-editing [data-ac-widget-id] {
+  position: relative;
+  outline: 1.5px dashed rgba(90, 111, 240, 0.65);
+  outline-offset: -1px;
+}
+body.ac-layout-editing [data-ac-widget-id].ac-layout-selected {
+  outline: 2px solid var(--primary, #5a6ff0);
+}
+body.ac-layout-editing .ac-layout-handle {
+  position: sticky; top: 0; left: 0; z-index: 95;
+  display: flex; align-items: center; gap: 4px;
+  padding: 3px 6px; font-size: 11px; font-weight: 600;
+  color: #fff; background: rgba(90, 111, 240, 0.92);
+  border-radius: 6px 6px 0 0; cursor: grab; user-select: none;
+  pointer-events: auto;
+}
+body.ac-layout-editing .ac-layout-handle:active { cursor: grabbing; }
+.ac-layout-handle-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-lh-btn {
+  border: 0; background: rgba(255, 255, 255, 0.2); color: #fff;
+  border-radius: 4px; padding: 1px 5px; font-size: 11px; cursor: pointer;
+}
+.ac-lh-btn:hover { background: rgba(255, 255, 255, 0.35); }
+
+body.ac-layout-editing .ac-resize-h { display: block; position: absolute; z-index: 96; }
+.ac-rh-n { top: -3px; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.ac-rh-s { bottom: -3px; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+.ac-rh-e { right: -3px; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.ac-rh-w { left: -3px; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+.ac-rh-ne { top: -4px; right: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
+.ac-rh-nw { top: -4px; left: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+.ac-rh-se { bottom: -4px; right: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+.ac-rh-sw { bottom: -4px; left: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
+
+.ac-layout-studio-bar {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1200;
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 96vw;
+  padding: 7px 12px; border-radius: 999px;
+  background: var(--bg-card); border: 1px solid var(--primary, #5a6ff0);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); font-size: 12px;
+}
+.ac-ls-select {
+  padding: 3px 6px; font-size: 11px; border-radius: 6px;
+  border: 1px solid var(--ac-border, var(--glass-border));
+  background: var(--bg-primary); color: var(--text-primary);
+}
+.ac-ls-sel { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ac-ls-opacity { width: 72px; vertical-align: middle; }
+
+.ac-layout-drawer {
+  position: fixed; top: 58px; right: 16px; z-index: 1190;
+  width: 280px; max-height: 76vh; overflow-y: auto;
+  padding: 12px; border-radius: 12px;
+  background: var(--bg-card); border: 1px solid var(--ac-border, var(--glass-border));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24); font-size: 12px;
+}
+.ac-ld-section { margin-bottom: 12px; }
+.ac-ld-section h4 { font-size: 11px; color: var(--text-muted); margin: 0 0 6px; }
+.ac-ld-row {
+  display: flex; align-items: center; gap: 6px; padding: 4px 2px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.ac-ld-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ac-layout-guide-v { position: fixed; top: 0; bottom: 0; width: 1px; background: #ec4899; z-index: 1180; pointer-events: none; }
+.ac-layout-guide-h { position: fixed; left: 0; right: 0; height: 1px; background: #ec4899; z-index: 1180; pointer-events: none; }
+.ac-layout-coord {
+  position: fixed; z-index: 1210; pointer-events: none;
+  padding: 2px 7px; border-radius: 6px; font-size: 11px;
+  background: #111827; color: #fff; font-variant-numeric: tabular-nums;
+}
+
+.ac-dock-splitter {
+  position: absolute; top: 0; bottom: 0; width: 5px; z-index: 40;
+  cursor: col-resize; background: transparent; transition: background 0.15s ease;
+}
+.ac-dock-splitter.is-right { right: -2px; }
+.ac-dock-splitter.is-left { left: -2px; }
+.ac-dock-splitter:hover { background: rgba(90, 111, 240, 0.45); }
+
+.ac-modal { position: relative; }
+.ac-modal-resizer {
+  position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px;
+  cursor: nwse-resize; z-index: 10;
+  background: linear-gradient(135deg, transparent 50%, rgba(148, 163, 184, 0.65) 50%);
+  border-radius: 0 0 6px 0;
+}
+
+/* ============ 聊天生图 API 设置弹窗样式 ============ */
+.ac-img-key-box {
+  margin-top: 14px; padding: 12px; border-radius: 10px;
+  border: 1px solid var(--ac-border, var(--glass-border));
+  background: var(--ac-surface-2, rgba(148, 163, 184, 0.06));
+}
+.ac-img-key-box h4 { font-size: 13px; margin: 0 0 8px; }
+.ac-img-key-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-img-key-chip {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14); color: #059669; font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .ac-layout-studio-bar, .ac-layout-drawer, .ac-dock-splitter, .ac-modal-resizer { display: none !important; }
+}

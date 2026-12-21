@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>AI 对话工作台 - <%= settings.site_name || '我的网站' %></title>
+  <title>AI 对话工作台 - <%= settings.site_name || 'this web' %></title>
   <meta name="csrf-token" content="<%= csrfToken %>">
   <meta name="theme-color" content="#5a6ff0">
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220g';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261220h';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -141,6 +141,9 @@
         <button type="button" class="ac-tool ac-tool-icon" id="acThemeBtn" title="切换深色/浅色" aria-label="切换主题">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
+        <button type="button" class="ac-tool ac-tool-icon" id="acLayoutEditBtn" title="自定义页面布局 (Alt+L)" aria-label="自定义布局">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        </button>
         <button type="button" class="ac-tool ac-tool-icon" id="acFullscreenBtn" title="全屏模式" aria-label="全屏">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
         </button>
@@ -236,6 +239,9 @@
             <button type="button" class="ac-comp-btn" id="acImageGenBtn" title="生成场景图片">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
               <span>生图</span>
+            </button>
+            <button type="button" class="ac-comp-btn" id="acImageGenCfgBtn" title="聊天生图 API 设置（与 AI 生图共享 Key）" aria-label="生图设置">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </button>
             <% } %>
             <button type="button" class="ac-comp-btn" id="acPickPrompt" style="display:none;" title="从提示词库选择">
@@ -347,6 +353,13 @@
           <div class="ac-slider-group"><label>背景透明度 <span id="acBgOpacityVal">24</span>%</label><input type="range" id="acBgOpacity" min="5" max="65" step="1" value="24"></div>
           <div class="ac-slider-group"><label>背景模糊度 <span id="acBgBlurVal">8</span>px</label><input type="range" id="acBgBlur" min="0" max="24" step="1" value="8"></div>
         </div>
+        <% if (canGenerateImage) { %>
+        <div class="ac-panel-section">
+          <h4>聊天生图 API</h4>
+          <p class="ac-modal-hint" style="margin:0 0 8px;">与「AI 生图」工作台共享服务商与 API Key，修改即时同步。</p>
+          <button type="button" class="ac-btn ac-btn-sm" id="acPanelImgCfgBtn" style="width:100%;">配置生图服务商 / Key / 尺寸</button>
+        </div>
+        <% } %>
       </div>
       <div class="ac-panel-page" id="panel-worldbook">
         <div class="ac-panel-section">
@@ -666,6 +679,51 @@
 
 <div class="ac-modal-overlay" id="acMemoryBackfillModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>记忆补录</h2><button class="ac-modal-close" data-ac-close="acMemoryBackfillModal">×</button></div><div class="ac-modal-body" style="max-height:65vh;overflow-y:auto;"><div id="acBackfillStatus" style="font-size:13px;line-height:1.8;color:var(--text-muted);">加载中…</div><div id="acBackfillEmbWarn" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(255,180,0,.14);color:#e0a800;font-size:12px;line-height:1.6;"></div><div id="acBackfillProgress" style="display:none;margin-top:12px;padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div id="acBackfillPhase" style="font-size:13px;font-weight:600;margin-bottom:6px;"></div><div style="height:8px;background:var(--border-color);border-radius:4px;overflow:hidden;"><div id="acBackfillBar" style="height:100%;width:0;background:var(--primary);transition:width .3s;"></div></div><div id="acBackfillMeta" style="font-size:12px;color:var(--text-muted);margin-top:6px;"></div></div><p class="ac-modal-hint" style="margin-top:12px;">后台补录会等待当前回复结束后再继续。增强（向量）补录需先在后台配置向量模型。</p></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-danger ac-btn-sm" id="acBackfillCancel" style="display:none;">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-sm" id="acBackfillSummaries">逐轮总结</button><button class="ac-btn ac-btn-sm" id="acBackfillVectors">向量坐标</button><button class="ac-btn ac-btn-sm" id="acBackfillGroups">二次压缩</button><button class="ac-btn ac-btn-primary ac-btn-sm" id="acBackfillAll">全部补录</button></div></div></div>
 
+<!-- 弹窗：聊天生图 API 设置（与 /ai-image 完全共享服务商与 Key） -->
+<div class="ac-modal-overlay" id="acImageGenConfigModal" hidden>
+  <div class="ac-modal ac-modal-lg">
+    <div class="ac-modal-head">
+      <h2>聊天生图 API 设置</h2>
+      <button class="ac-modal-close" data-ac-close="acImageGenConfigModal">×</button>
+    </div>
+    <div class="ac-modal-body" style="max-height:68vh;overflow-y:auto;">
+      <p class="ac-modal-hint" style="margin-top:0;">与 <a href="/ai-image" target="_blank" rel="noopener">AI 生图工作台</a> 共享同一套服务商与加密 API Key，在此保存后两边即时互通。</p>
+      <div class="ac-field-row">
+        <label class="ac-field">默认生图服务商<select id="acImgCfgProvider"></select></label>
+        <label class="ac-field">默认出图尺寸<select id="acImgCfgSize"></select></label>
+      </div>
+      <div class="ac-field-row">
+        <label class="ac-field">可选模型列表<select id="acImgCfgModelSelect"><option value="">使用服务商默认模型</option></select></label>
+        <label class="ac-field">自定义模型标识（优先）<input id="acImgCfgModelInput" maxlength="200" placeholder="留空使用左侧所选或默认模型"></label>
+      </div>
+      <div class="ac-field-row">
+        <label class="ac-field">默认风格后缀（可选）<input id="acImgCfgStyle" maxlength="80" placeholder="如：anime, cinematic lighting"></label>
+        <label class="ac-field">默认负向提示词（可选）<input id="acImgCfgNeg" maxlength="500" placeholder="如：blurry, low quality, watermark"></label>
+      </div>
+
+      <div class="ac-img-key-box">
+        <h4>我的生图 API Key（与 /ai-image 互通）</h4>
+        <div class="ac-img-key-chips" id="acImgKeyChips"></div>
+        <div class="ac-field-row" style="margin-top:8px;">
+          <label class="ac-field">服务商<select id="acImgKeyProvider"></select></label>
+          <label class="ac-field">API Key<input type="password" id="acImgKeyInput" maxlength="300" placeholder="填入并保存（加密存储）" autocomplete="new-password"></label>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+          <button type="button" class="ac-btn ac-btn-sm ac-btn-primary" id="acImgKeySave">保存 Key</button>
+          <button type="button" class="ac-btn ac-btn-sm ac-btn-danger" id="acImgKeyDelete">删除所选 Key</button>
+          <a id="acImgKeyGetLink" href="#" target="_blank" rel="noopener" style="font-size:12px;" hidden>前往获取 Key →</a>
+        </div>
+      </div>
+    </div>
+    <div class="ac-modal-foot">
+      <a class="ac-btn ac-btn-sm" href="/ai-image" target="_blank" rel="noopener">前往 AI 生图工作台 →</a>
+      <span style="flex:1"></span>
+      <button type="button" class="ac-btn ac-btn-sm" data-ac-close="acImageGenConfigModal">取消</button>
+      <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acImgCfgSave">保存生图设置</button>
+    </div>
+  </div>
+</div>
+
 <div class="ac-tts-player-bar" id="acTtsPlayerBar" hidden>
   <span class="ac-tts-bar-icon">🔊</span>
   <span class="ac-tts-bar-progress" id="acTtsBarProgress">0 / 0 句</span>
@@ -693,6 +751,7 @@
 <script src="<%= acBust('/js/ai-chat-enhance.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-rp.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-workspace.js') %>" defer></script>
+<script src="<%= acBust('/js/ai-chat-layout.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-help.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat.js') %>" defer></script>
 </body>

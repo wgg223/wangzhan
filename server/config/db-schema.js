@@ -947,6 +947,26 @@ function createTables(db) {
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
 
+  // 用户 AI 聊天自定义布局偏好（全控件位置/大小/显隐/排序/透明度/预设；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_layout_prefs (
+    user_id INTEGER PRIMARY KEY,
+    layout_json TEXT DEFAULT '{}',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // 用户聊天内联生图偏好（与 /ai-image 共享服务商与 Key，仅存聊天默认参数；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_image_prefs (
+    user_id INTEGER PRIMARY KEY,
+    provider_key TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    size TEXT DEFAULT '1024x1024',
+    style TEXT DEFAULT '',
+    negative_prompt TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
   // AI 模型配置表
   db.run(`CREATE TABLE IF NOT EXISTS ai_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1237,6 +1257,47 @@ function createTables(db) {
     UNIQUE (user_id, provider_key)
   )`);
   db.run('CREATE INDEX IF NOT EXISTS idx_aiimg_user_keys_user ON ai_image_user_keys(user_id)');
+
+  // AI 生图用户工作区偏好（伴生表：默认入口、自动直达、首次引导、画廊视图）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_image_ui_prefs (
+    user_id INTEGER PRIMARY KEY,
+    default_workspace TEXT NOT NULL DEFAULT 'standard',
+    auto_redirect INTEGER NOT NULL DEFAULT 1,
+    onboarded INTEGER NOT NULL DEFAULT 0,
+    gallery_view TEXT NOT NULL DEFAULT 'grid',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // AI 生图历史记录标记（伴生表：收藏 / 备注，避免 ALTER ai_image_records）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_image_record_flags (
+    user_id INTEGER NOT NULL,
+    record_id INTEGER NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    note TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, record_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (record_id) REFERENCES ai_image_records(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_aiimg_flags_user_fav ON ai_image_record_flags(user_id, favorite)');
+
+  // AI 生图常用配方模板（伴生表）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_image_presets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    prompt TEXT DEFAULT '',
+    negative_prompt TEXT DEFAULT '',
+    provider TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    size TEXT DEFAULT '',
+    style TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_aiimg_presets_user ON ai_user_image_presets(user_id, updated_at DESC)');
 
   // ============ AI 创作画布（独立通道，与基础生图页分离） ============
   // 画布项目：state_json 保存节点/连线/视口；version 用于协作乐观锁

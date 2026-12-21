@@ -10,6 +10,7 @@
  * 从 frontend.js 拆分而出，保持原有代码风格与注释规范。
  */
 const express = require('express');
+const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
 const router = express.Router();
@@ -21,10 +22,13 @@ const { getSettings, getImageConfigs } = require('../utils/settings');
 const { createRateLimiter } = require('../middlewares/rate-limiter');
 const { countDailyUsage, checkImageTaskQuota, getUserProviderKeys, getProviderConfig, saveUserProviderKey, deleteUserProviderKey, verifyProviderKey, syncProviderModels, startImageTask, getImageTask, cancelImageTask, getDefaultImageProviderKey, isKeylessProvider, fetchProviderBalance } = require('../services/image-gen');
 const { saveReferenceImage, normalizeError, MAX_IMAGE_SIZE } = require('../services/image-gen/utils');
-const { SIZE_GROUPS, SIZE_PRESETS } = require('../services/image-gen/sizes');
+const { SIZE_GROUPS, SIZE_PRESETS, RATIOS, QUALITY_TIERS, ratioQualityMatrix } = require('../services/image-gen/sizes');
+const { getUserImageUiPrefs, saveUserImageUiPrefs, resolveWorkspaceRedirect, resolveSafeLocalUploadPath } = require('../services/image-gen/ui-prefs');
 const { enhancePrompt } = require('../services/prompt-enhance');
 const { validateMagicBytes } = require('../utils/file-validator');
 const { cachedQuery } = require('../utils/common');
+
+const PUBLIC_ROOT = path.join(__dirname, '../..', 'public');
 
 // ============ AI 图片生成 ============
 
@@ -52,6 +56,10 @@ const aiImageLimiter = createRateLimiter({
 router.get('/ai-image', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
   const db = req.db;
   const user = req.session.user;
+  const uiPrefs = getUserImageUiPrefs(db, user.id);
+  const redirectTarget = resolveWorkspaceRedirect(uiPrefs, 'standard', req.query);
+  if (redirectTarget) return res.redirect(302, redirectTarget);
+
   const settings = getSettings(db);
 
   const userKeys = getUserProviderKeys(db, user.id);
@@ -105,8 +113,29 @@ router.get('/ai-image', isAuthenticated, hasFrontendPermission('imagegen.use'), 
     userKeys,
     prompts,
     sizeGroups: SIZE_GROUPS,
-    sizePresets: SIZE_PRESETS
+    sizePresets: SIZE_PRESETS,
+    ratios: RATIOS,
+    qualities: QUALITY_TIERS,
+    sizeMatrix: ratioQualityMatrix(),
+    uiPrefs
   });
+});
+
+// 工作区偏好（默认入口 / 自动跳转 / 首次引导 / 画廊视图）
+router.get('/ai-image/api/ui-prefs', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+  const uiPrefs = getUserImageUiPrefs(req.db, req.session.user.id);
+  res.json({ success: true, data: uiPrefs });
+});
+
+router.post('/ai-image/api/ui-prefs', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
+  const body = req.body || {};
+  const patch = {};
+  if (body.default_workspace !== undefined) patch.default_workspace = String(body.default_workspace).trim();
+  if (body.auto_redirect !== undefined) patch.auto_redirect = Boolean(body.auto_redirect);
+  if (body.onboarded !== undefined) patch.onboarded = Boolean(body.onboarded);
+  if (body.gallery_view !== undefined) patch.gallery_view = String(body.gallery_view).trim();
+  const updated = saveUserImageUiPrefs(req.db, req.session.user.id, patch);
+  res.json({ success: true, data: updated });
 });
 
 // 保存用户自填的服务商 Key（加密存储；用户 Key 优先于后台全局 Key）
@@ -285,13 +314,21 @@ router.post('/ai-image/api/generate', isAuthenticated, hasFrontendPermission('im
     }
     const n = provider.supports_n ? Math.min(Math.max(rawN, 1), 4) : 1;
 
-    // 图生图模式校验：服务商需支持且必须上传参考图
+    // 图生图模式校验：服务商需支持且必须上传参考图或指定站内已有图片 URL
+    const referenceUrlRaw = typeof req.body.reference_url === 'string' ? req.body.reference_url.trim() : '';
+    let resolvedLocalRef = null;
     if (mode === 'i2i') {
       if (!provider.supports_img2img) {
         return res.status(400).json({ error: '所选服务商不支持图生图，请切换服务商或回到文生图模式' });
       }
-      if (!req.file) {
+      if (!req.file && !referenceUrlRaw) {
         return res.status(400).json({ error: '图生图模式请先上传参考图' });
+      }
+      if (!req.file && referenceUrlRaw) {
+        resolvedLocalRef = resolveSafeLocalUploadPath(PUBLIC_ROOT, referenceUrlRaw);
+        if (!resolvedLocalRef.ok) {
+          return res.status(400).json({ error: resolvedLocalRef.error || '参考图路径无效' });
+        }
       }
     }
 
@@ -313,7 +350,19 @@ router.post('/ai-image/api/generate', isAuthenticated, hasFrontendPermission('im
         return res.status(400).json({ error: '参考图文件校验失败，请更换图片' });
       }
       referenceImageWebPath = saveReferenceImage(req.file.buffer);
-      referenceImagePath = path.join(__dirname, '../..', 'public', referenceImageWebPath);
+      referenceImagePath = path.join(PUBLIC_ROOT, referenceImageWebPath);
+    } else if (resolvedLocalRef && resolvedLocalRef.ok) {
+      // 校验站内图魔数，并将副本写入参考图目录或直接读取有效绝对路径
+      try {
+        const buf = fs.readFileSync(resolvedLocalRef.absPath);
+        if (!buf.length || buf.length > MAX_IMAGE_SIZE) {
+          return res.status(400).json({ error: '参考图大小超出限制' });
+        }
+        referenceImageWebPath = resolvedLocalRef.relUrl;
+        referenceImagePath = resolvedLocalRef.absPath;
+      } catch (e) {
+        return res.status(400).json({ error: '读取参考图失败，请重新上传' });
+      }
     }
 
     try {
@@ -363,20 +412,232 @@ router.post('/ai-image/api/cancel', isAuthenticated, hasFrontendPermission('imag
   res.json({ success: true, message: r.message });
 });
 
-// 生成历史（分页，含失败记录）
+// 生成历史（分页 + 搜索 / 状态 / 服务商 / 收藏筛选）
 router.get('/ai-image/api/history', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-  const pageSize = Math.min(Math.max(parseInt(req.query.pageSize, 10) || 12, 1), 50);
+  const rawSize = parseInt(req.query.limit || req.query.pageSize, 10) || 12;
+  const pageSize = Math.min(Math.max(rawSize, 1), 48);
   const offset = (page - 1) * pageSize;
 
-  const totalRows = queryAll(db, 'SELECT COUNT(*) AS cnt FROM ai_image_records WHERE user_id = ?', [userId]);
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+  const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+  const provider = typeof req.query.provider === 'string' ? req.query.provider.trim().slice(0, 80) : '';
+  const favoriteOnly = String(req.query.favorite || '') === '1';
+
+  const where = ['r.user_id = ?'];
+  const params = [userId];
+  if (q) {
+    where.push('(r.prompt LIKE ? OR r.model LIKE ?)');
+    params.push(`%${q}%`, `%${q}%`);
+  }
+  if (status && ['success', 'failed', 'cancelled'].includes(status)) {
+    where.push('r.status = ?');
+    params.push(status);
+  }
+  if (provider) {
+    where.push('r.provider = ?');
+    params.push(provider);
+  }
+  if (favoriteOnly) {
+    where.push('COALESCE(f.favorite, 0) = 1');
+  }
+  const whereSql = where.join(' AND ');
+  const joinSql = 'LEFT JOIN ai_image_record_flags f ON f.record_id = r.id AND f.user_id = r.user_id';
+
+  const totalRows = queryAll(db,
+    `SELECT COUNT(*) AS cnt FROM ai_image_records r ${joinSql} WHERE ${whereSql}`,
+    params);
   const total = (totalRows && totalRows[0] && totalRows[0].cnt) || 0;
-  const records = queryAll(db,
-    'SELECT id, prompt, provider, model, size, status, image_path, error, shared, created_at FROM ai_image_records WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
-    [userId, pageSize, offset]);
+  const rows = queryAll(db,
+    `SELECT r.id, r.prompt, r.provider, r.model, r.size, r.seed, r.style, r.reference_image,
+            r.status, r.image_path, r.error, r.shared, r.created_at,
+            COALESCE(f.favorite, 0) AS favorite
+     FROM ai_image_records r ${joinSql}
+     WHERE ${whereSql}
+     ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, offset]);
+  const records = rows.map(r => ({
+    ...r,
+    favorite: Boolean(r.favorite)
+  }));
   res.json({ success: true, data: { records, total, page, pageSize } });
+});
+
+// 单条生成记录详情（供创作画布 ?import=<id> 载入）
+router.get('/ai-image/api/records/:id', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const id = parseInt(req.params.id, 10);
+  if (!id || id < 1) return res.status(400).json({ success: false, error: '记录 ID 不合法' });
+
+  const row = queryOne(db,
+    `SELECT r.id, r.user_id, r.prompt, r.provider, r.model, r.size, r.seed, r.style,
+            r.reference_image, r.status, r.image_path, r.error, r.shared, r.created_at,
+            COALESCE(f.favorite, 0) AS favorite
+     FROM ai_image_records r
+     LEFT JOIN ai_image_record_flags f ON f.record_id = r.id AND f.user_id = ?
+     WHERE r.id = ?`,
+    [user.id, id]);
+  if (!row) return res.status(404).json({ success: false, error: '记录不存在' });
+  if (row.user_id !== user.id && !isAdminRole(user)) {
+    return res.status(403).json({ success: false, error: '无权访问该生成记录' });
+  }
+  res.json({
+    success: true,
+    data: {
+      id: row.id,
+      prompt: row.prompt,
+      provider: row.provider,
+      model: row.model,
+      size: row.size,
+      seed: row.seed,
+      style: row.style,
+      reference_image: row.reference_image,
+      status: row.status,
+      image_path: row.image_path,
+      error: row.error,
+      shared: row.shared,
+      created_at: row.created_at,
+      favorite: Boolean(row.favorite)
+    }
+  });
+});
+
+// 收藏 / 取消收藏历史记录
+router.post('/ai-image/api/history/favorite', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const id = parseInt(req.body && req.body.id, 10);
+  const favorite = Boolean(req.body && req.body.favorite);
+  if (!id || id < 1) return res.status(400).json({ success: false, error: '记录 ID 不合法' });
+
+  const record = queryOne(db, 'SELECT id FROM ai_image_records WHERE id = ? AND user_id = ?', [id, userId]);
+  if (!record) return res.status(404).json({ success: false, error: '记录不存在' });
+
+  db.run(
+    `INSERT INTO ai_image_record_flags (user_id, record_id, favorite, updated_at)
+     VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id, record_id) DO UPDATE SET
+       favorite = excluded.favorite,
+       updated_at = CURRENT_TIMESTAMP`,
+    [userId, id, favorite ? 1 : 0]
+  );
+  saveDatabase();
+  res.json({ success: true, data: { id, favorite } });
+});
+
+// 删除单条 / 批量删除历史记录（上限 50 条，仅限本人）
+router.post('/ai-image/api/history/delete', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const rawIds = Array.isArray(req.body && req.body.ids) ? req.body.ids : [];
+  const ids = Array.from(new Set(rawIds.map(v => parseInt(v, 10)).filter(n => n > 0))).slice(0, 50);
+  if (!ids.length) return res.status(400).json({ success: false, error: '请先选择要删除的记录' });
+
+  const placeholders = ids.map(() => '?').join(',');
+  const owned = queryAll(db,
+    `SELECT id FROM ai_image_records WHERE user_id = ? AND id IN (${placeholders})`,
+    [userId, ...ids]);
+  const ownedIds = owned.map(r => r.id);
+  if (!ownedIds.length) return res.status(404).json({ success: false, error: '未找到可删除的记录' });
+
+  const ownedPh = ownedIds.map(() => '?').join(',');
+  db.run(`DELETE FROM ai_image_record_flags WHERE user_id = ? AND record_id IN (${ownedPh})`, [userId, ...ownedIds]);
+  db.run(`DELETE FROM ai_image_records WHERE user_id = ? AND id IN (${ownedPh})`, [userId, ...ownedIds]);
+  saveDatabase();
+  res.json({ success: true, deleted: ownedIds.length, ids: ownedIds });
+});
+
+// 生图配方模板 CRUD（每用户上限 30 条）
+const MAX_USER_PRESETS = 30;
+
+router.get('/ai-image/api/presets', isAuthenticated, hasFrontendPermission('imagegen.use'), (req, res) => {
+  const rows = queryAll(req.db,
+    `SELECT id, name, prompt, negative_prompt, provider, model, size, style, created_at, updated_at
+     FROM ai_user_image_presets WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?`,
+    [req.session.user.id, MAX_USER_PRESETS]);
+  res.json({ success: true, data: rows });
+});
+
+router.post('/ai-image/api/presets', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const body = req.body || {};
+  const id = parseInt(body.id, 10) || 0;
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 40) : '';
+  if (!name) return res.status(400).json({ success: false, error: '模板名称不能为空（1-40 字）' });
+
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 1000) : '';
+  const negativePrompt = typeof body.negative_prompt === 'string' ? body.negative_prompt.trim().slice(0, 500) : '';
+  const provider = typeof body.provider === 'string' ? body.provider.trim().slice(0, 80) : '';
+  const model = typeof body.model === 'string' ? body.model.trim().slice(0, 200) : '';
+  const size = typeof body.size === 'string' ? body.size.trim().slice(0, 20) : '';
+  const style = typeof body.style === 'string' ? body.style.trim().slice(0, 40) : '';
+
+  if (id > 0) {
+    const existing = queryOne(db, 'SELECT id FROM ai_user_image_presets WHERE id = ? AND user_id = ?', [id, userId]);
+    if (!existing) return res.status(404).json({ success: false, error: '模板不存在' });
+    db.run(
+      `UPDATE ai_user_image_presets
+       SET name = ?, prompt = ?, negative_prompt = ?, provider = ?, model = ?, size = ?, style = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND user_id = ?`,
+      [name, prompt, negativePrompt, provider, model, size, style, id, userId]
+    );
+    saveDatabase();
+    const updated = queryOne(db, 'SELECT id, name, prompt, negative_prompt, provider, model, size, style, created_at, updated_at FROM ai_user_image_presets WHERE id = ?', [id]);
+    return res.json({ success: true, data: updated });
+  }
+
+  const cntRow = queryOne(db, 'SELECT COUNT(*) AS cnt FROM ai_user_image_presets WHERE user_id = ?', [userId]);
+  if (cntRow && cntRow.cnt >= MAX_USER_PRESETS) {
+    return res.status(400).json({ success: false, error: `最多保存 ${MAX_USER_PRESETS} 个配方模板，请先删除旧模板` });
+  }
+  db.run(
+    `INSERT INTO ai_user_image_presets (user_id, name, prompt, negative_prompt, provider, model, size, style)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [userId, name, prompt, negativePrompt, provider, model, size, style]
+  );
+  saveDatabase();
+  const created = queryOne(db,
+    'SELECT id, name, prompt, negative_prompt, provider, model, size, style, created_at, updated_at FROM ai_user_image_presets WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+    [userId]);
+  res.json({ success: true, data: created });
+});
+
+router.post('/ai-image/api/presets/delete', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const id = parseInt(req.body && req.body.id, 10);
+  if (!id || id < 1) return res.status(400).json({ success: false, error: '模板 ID 不合法' });
+
+  const existing = queryOne(db, 'SELECT id FROM ai_user_image_presets WHERE id = ? AND user_id = ?', [id, userId]);
+  if (!existing) return res.status(404).json({ success: false, error: '模板不存在' });
+  db.run('DELETE FROM ai_user_image_presets WHERE id = ? AND user_id = ?', [id, userId]);
+  saveDatabase();
+  res.json({ success: true, deleted: id });
+});
+
+// 跨模块联动：一键设为 AI 聊天背景（写入既有 ai_user_visual_prefs 表）
+router.post('/ai-image/api/set-chat-bg', isAuthenticated, hasFrontendPermission('imagegen.use'), doubleSubmitCookie, (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const imageUrl = typeof (req.body && req.body.image_url) === 'string' ? req.body.image_url.trim() : '';
+  const safe = resolveSafeLocalUploadPath(PUBLIC_ROOT, imageUrl);
+  if (!safe.ok) return res.status(400).json({ success: false, error: safe.error || '图片路径不合法' });
+
+  db.run(
+    `INSERT INTO ai_user_visual_prefs (user_id, bg_mode, bg_url, updated_at)
+     VALUES (?, 'custom', ?, CURRENT_TIMESTAMP)
+     ON CONFLICT(user_id) DO UPDATE SET
+       bg_mode = 'custom',
+       bg_url = excluded.bg_url,
+       updated_at = CURRENT_TIMESTAMP`,
+    [userId, safe.relUrl]
+  );
+  saveDatabase();
+  res.json({ success: true, bg_mode: 'custom', bg_url: safe.relUrl, message: '已设为 AI 聊天背景' });
 });
 
 // 分享到图片分享模块（复用 images 表与审核流程）

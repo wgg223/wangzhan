@@ -1,8 +1,8 @@
-# Website with Admin（网站管理系统）
+# this web
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.20-3** ｜ 许可证：[GPL v3](./LICENSE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.21** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -201,6 +201,16 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 
 ## 版本历史
 
+### v2026.12.21 (2026-12-21)
+
+**`this web` 品牌焕新、AGPL-3.0 规范化、AI 生图双工作区与创作画布全面对标主流升级**
+
+- **品牌更名与开源协议**：项目整体更名为 **`this web`**（包名 / PM2 进程名 `this-web`、`this-web-ai`）；[LICENSE](./LICENSE) 升级为 FSF 官方纯净版 **AGPL-3.0 (`AGPL-3.0-or-later`)**，新增 [NOTICE](./NOTICE) 集中声明版权与 18 个核心第三方依赖协议。
+- **AI 聊天自由布局与生图设置互通**：新增 [ai-chat-layout.js](public/js/ai-chat-layout.js)（9 控件自由拖拽/缩放/显隐、17 子控件显隐排序、12px 网格对齐线、4 套预设/自定义槽位/JSON 导入导出）；聊天生图 API 设置弹窗与 `/ai-image` 100% 共享服务商与加密 Key。
+- **AI 生图双入口引导与标准工作台 (`/ai-image`)**：首次进入双卡片引导与默认页自动直达（`?stay=1` 防循环）、21 家 API Key 收纳弹窗、可视化比例×清晰度、提示词积木/草稿/AI 优化撤回、拖拽与 `Ctrl+V` 参考图、3 任务并发队列、配方模板、原比例瀑布流/方形网格/列表三视图画廊、一键做同款/变体/设参考图/发画布/设聊天背景、复制图片与批量下载、增强灯箱（`←/→` 切图与 i2i 前后滑块对比）。
+- **AI 创作画布 (`/ai-canvas`) 对标主流**：新增 [ai-canvas-pro.js](public/js/ai-canvas-pro.js)（5 套工作流模板库、`Ctrl+K` 命令与节点定位面板、双图滑动对比、一键「生成变体」与「4 风格对比矩阵」）；引擎新增 `group` 分组框（联动拖动与缩放）与 `note` 5 色评审便签、精简独立顶栏视野、画布 ⇄ 标准工作台双向互通。
+- **零 `ALTER TABLE` 持久化**：新增伴生表 `ai_user_layout_prefs`、`ai_user_image_prefs`、`ai_user_image_ui_prefs`、`ai_image_record_flags`、`ai_user_image_presets`。
+
 ### v2026.12.20-1 (2026-12-20)
 
 **Token 消耗优化、双维度配额与 Q&A 使用指南全面升级**
@@ -254,3 +264,12 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ### v8.36.2 – v8.36.3 (2026-12-02)
 
 - 全站 XSS/CSRF/SSRF/越权与备份恢复完整性加固，修复 AI 独立域名分享并上线 AI 创作画布分享能力。
+
+---
+
+## 开源协议
+
+本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0-or-later)](./LICENSE)** 开源协议，版权与第三方依赖声明详见 **[NOTICE](./NOTICE)**。
+
+- **自由使用、学习与修改**：你可以自由复制、修改和分发本项目代码，前提是衍生作品同样以 AGPL-3.0 协议开源。
+- **网络服务开源义务（第 13 条）**：如果你修改本项目并将其部署为对外提供访问的在线服务，必须向所有交互用户提供获取对应修改后完整源代码的方式。

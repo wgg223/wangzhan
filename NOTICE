@@ -1,0 +1,38 @@
+this web（网站前后台管理系统）
+Copyright (C) 2026 wgg223
+Repository: https://github.com/wgg223/wangzhan
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+本项目基于 GNU Affero General Public License v3.0 或更高版本（AGPL-3.0-or-later）发布，
+完整协议原文请参阅仓库根目录下的 LICENSE 文件。
+
+特别说明（AGPL-3.0 第 13 条 — 远程网络交互）：
+如果您修改本程序并通过计算机网络向用户提供在线服务，您必须以显著方式向所有
+交互用户提供获取对应修改后完整源代码的途径（遵循 AGPL-3.0 条款）。
+
+========================================================================
+核心第三方开源组件声明（Third-Party Notices）
+========================================================================
+
+本项目依赖并感谢以下开源项目（各组件保留其原有开源协议与版权声明）：
+
+- Express (MIT License) - https://expressjs.com/
+- better-sqlite3 (MIT License) - https://github.com/WiseLibs/better-sqlite3
+- sql.js (MIT License) - https://github.com/sql-js/sql.js
+- EJS (Apache-2.0 License) - https://ejs.co/
+- Univer (@univerjs/*) (Apache-2.0 License) - https://univer.ai/
+- Apache ECharts (Apache-2.0 License) - https://echarts.apache.org/
+- Quill (BSD-3-Clause License) - https://quilljs.com/
+- reveal.js (MIT License) - https://revealjs.com/
+- marked (MIT License) - https://github.com/markedjs/marked
+- mammoth.js (BSD-2-Clause License) - https://github.com/mwilliamson/mammoth.js
+- axios (MIT License) - https://axios-http.com/
+- multer (MIT License) - https://github.com/expressjs/multer
+- adm-zip (MIT License) - https://github.com/cthackers/adm-zip
+- bcryptjs (MIT License) - https://github.com/dcodeIO/bcrypt.js
+- jsonwebtoken (MIT License) - https://github.com/auth0/node-jsonwebtoken
+- node-cron (ISC License) - https://github.com/node-cron/node-cron
+- Nodemailer (MIT-0 License) - https://nodemailer.com/
+- dotenv (BSD-2-Clause License) - https://github.com/motdotla/dotenv
+
+完整依赖树与许可证清单可通过项目根目录执行 `npm ls --prod` 查看。
