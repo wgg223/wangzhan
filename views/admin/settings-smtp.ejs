@@ -3,9 +3,13 @@
 <% var active = 'settings-smtp' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>SMTP 邮件配置</h1>
-    <p class="page-desc">配置邮件发送功能，用于密码重置、注册验证等操作</p>
+    <div>
+      <h1>系统设置</h1>
+      <p class="page-desc">配置邮件发送功能，用于密码重置、注册验证等操作</p>
+    </div>
   </div>
+
+  <%- include('./_settings-tabs', { activeTab: 'smtp' }) %>
 
   <% if (typeof success !== 'undefined' && success) { %>
     <div class="alert alert-success">SMTP配置已保存</div>

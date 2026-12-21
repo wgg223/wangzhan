@@ -3,9 +3,13 @@
 <% var active = 'settings-popup' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>弹窗设置</h1>
-    <p class="page-desc">管理网站的各种弹窗通知功能</p>
+    <div>
+      <h1>系统设置</h1>
+      <p class="page-desc">管理网站的各种弹窗通知功能</p>
+    </div>
   </div>
+
+  <%- include('./_settings-tabs', { activeTab: 'popup' }) %>
 
   <% if (typeof success !== 'undefined' && success) { %>
     <div class="alert alert-success">弹窗设置已保存</div>

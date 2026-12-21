@@ -42,6 +42,8 @@ const cdnConfig = require('../cdn-config');
 // 设置读取工具（settings 表 → 键值对象）
 const { getSettings } = require('./utils/settings');
 const { resolveBeianInfo } = require('./utils/beian');
+const { getSiteThemeData, getUserThemePrefs, serializeForScript } = require('./utils/site-theme');
+const themePrefsRoutes = require('./routes/theme-prefs');
 const { resolveUserPermKeys, userCanAccess, hasPermKey } = require('./middlewares/auth');
 const securityChallengeRoutes = require('./routes/security-challenge');
 const { compressionMiddleware } = require('./middlewares/compression');
@@ -340,6 +342,23 @@ app.use((req, res, next) => {
   res.locals.user = req.session.user || null;   // 当前登录用户（模板可用）
   res.locals.settings = getSettings(req.db);    // 站点设置对象
   res.locals.beian = resolveBeianInfo(res.locals.settings); // 统一备案信息与合规跳转链接
+  const { siteTheme, siteCustomCss } = getSiteThemeData(res.locals.settings);
+  const userThemePrefs = res.locals.user ? getUserThemePrefs(req.db, res.locals.user.id) : null;
+  res.locals.siteTheme = siteTheme;
+  res.locals.siteCustomCss = siteCustomCss;
+  res.locals.userThemePrefs = userThemePrefs;
+  res.locals.userCustomCss = (res.locals.user && userThemePrefs && siteTheme.allowUserCustomize && siteTheme.allowUserCustomCss)
+    ? userThemePrefs.customCss
+    : '';
+  res.locals.themeBootstrapJson = serializeForScript({
+    site: siteTheme,
+    user: userThemePrefs ? {
+      theme: userThemePrefs.theme,
+      presets: userThemePrefs.presets,
+      adminNav: userThemePrefs.adminNav
+    } : null,
+    loggedIn: Boolean(res.locals.user)
+  });
   res.locals.navPages = getCachedNavPages(req.db); // 导航菜单页面
   res.locals.userPermKeys = resolveUserPermKeys(req);
   res.locals.canAccess = (permKey) => userCanAccess(req, permKey);
@@ -589,6 +608,7 @@ app.use('/oauth', globalLimiter, oauthRoutes);                             // �
 app.use('/', globalLimiter, accountRoutes);                                // 个人中心
 app.use('/admin', globalLimiter, adminRoutes);                             // 后台管理
 app.use('/', globalLimiter, permissionApplicationsRoutes);                 // 权限申请
+app.use('/api/theme-prefs', globalLimiter, themePrefsRoutes); // 用户主题偏好云端同步接口（置于维护模式之前）
 app.use('/api/v1', globalLimiter, apiLimiter, apiAccessLogger, apiRoutes); // API（额外 API 限流 + 访问日志）
 
 // Maintenance mode middleware - only affects frontend routes（维护模式开关，仅影响前台）

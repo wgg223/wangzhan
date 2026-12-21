@@ -3,9 +3,13 @@
 <% var active = 'settings' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>第三方登录设置</h1>
-    <p class="page-desc">配置第三方登录平台的API密钥，用户可使用第三方账号快速登录</p>
+    <div>
+      <h1>系统设置</h1>
+      <p class="page-desc">配置第三方登录平台的 API 密钥，用户可使用第三方账号快速登录</p>
+    </div>
   </div>
+
+  <%- include('./_settings-tabs', { activeTab: 'oauth' }) %>
   
   <% if (typeof success !== 'undefined' && success) { %>
     <div class="alert alert-success">设置已保存</div>

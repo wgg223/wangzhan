@@ -1,0 +1,22 @@
+<%# ===== 公共片段：admin/_settings-tabs.ejs ===== %>
+<%# 系统设置顶部统一 Tab 导航（合并原 6 项独立侧边栏设置与 CDN 设置，旧 URL 100% 保留兼容） %>
+<%
+  var _tab = typeof activeTab !== 'undefined' ? activeTab : '';
+  var _tabs = [
+    { key: 'basic', label: '基础与备案', href: '/admin/settings/basic', icon: '⚙️' },
+    { key: 'appearance', label: '外观与主题', href: '/admin/settings/appearance', icon: '🎨' },
+    { key: 'smtp', label: '邮件 SMTP', href: '/admin/settings/smtp', icon: '📧' },
+    { key: 'oauth', label: '第三方登录', href: '/admin/settings/oauth', icon: '🔗' },
+    { key: 'agreement', label: '协议与隐私', href: '/admin/settings/agreement', icon: '📄' },
+    { key: 'popup', label: '弹窗通知', href: '/admin/settings/popup', icon: '🪟' },
+    { key: 'cdn', label: 'CDN 与总览', href: '/admin/settings', icon: '🚀' }
+  ];
+%>
+<nav class="admin-settings-tabs" aria-label="系统设置分类">
+  <% _tabs.forEach(function(t) { %>
+    <a href="<%= t.href %>" class="admin-settings-tab<%= _tab === t.key ? ' is-active' : '' %>">
+      <span aria-hidden="true"><%= t.icon %></span>
+      <span><%= t.label %></span>
+    </a>
+  <% }); %>
+</nav>

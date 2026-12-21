@@ -138,7 +138,7 @@ textarea,
 }
 
 .beian-bar--inline .beian-link:hover {
-  color: var(--primary, #ec4899);
+  color: var(--primary, #2563eb);
 }
 
 .beian-police-icon {

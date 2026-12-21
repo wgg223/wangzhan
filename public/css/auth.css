@@ -42,33 +42,33 @@ html {
   --auth-warning: var(--warning);
   --auth-warning-bg: rgba(245, 158, 11, 0.08);
   --auth-gradient-start: var(--primary);
-  --auth-gradient-end: #8b5cf6;
-  /* 品牌面板使用更深的渐变端，保证白字对比度 >= 4.5:1 */
-  --auth-brand-start: #7c3aed;
-  --auth-brand-end: #5b21b6;
+  --auth-gradient-end: var(--accent, #4f46e5);
+  /* 品牌面板使用深邃科技感渐变，保证白字对比度 >= 7:1 */
+  --auth-brand-start: #0f172a;
+  --auth-brand-end: #1e293b;
   --auth-transition: var(--transition-base);
 }
 
-/* 图片分享主题 */
+/* 图片分享主题（跟随全站设计令牌） */
 .image-share-theme {
-  --auth-primary: #ec4899;
-  --auth-primary-dark: #be185d;
-  --auth-primary-bg: rgba(236, 72, 153, 0.08);
-  --auth-gradient-start: #ec4899;
-  --auth-gradient-end: #8b5cf6;
-  --auth-brand-start: #7c3aed;
-  --auth-brand-end: #5b21b6;
+  --auth-primary: var(--primary);
+  --auth-primary-dark: var(--primary-dark);
+  --auth-primary-bg: var(--primary-bg);
+  --auth-gradient-start: var(--primary);
+  --auth-gradient-end: var(--accent, #4f46e5);
+  --auth-brand-start: #0f172a;
+  --auth-brand-end: #1e293b;
 }
 
 /* 主站点主题 (frontend) */
 .frontend-theme {
-  --auth-primary: #8b5cf6;
-  --auth-primary-dark: #7c3aed;
-  --auth-primary-bg: rgba(139, 92, 246, 0.08);
-  --auth-gradient-start: #8b5cf6;
-  --auth-gradient-end: #ec4899;
-  --auth-brand-start: #7c3aed;
-  --auth-brand-end: #5b21b6;
+  --auth-primary: var(--primary);
+  --auth-primary-dark: var(--primary-dark);
+  --auth-primary-bg: var(--primary-bg);
+  --auth-gradient-start: var(--primary);
+  --auth-gradient-end: var(--accent, #4f46e5);
+  --auth-brand-start: #0f172a;
+  --auth-brand-end: #1e293b;
 }
 
 /* ========================================

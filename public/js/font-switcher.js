@@ -41,6 +41,7 @@
     for (var i = 0; i < sels.length; i++) sels[i].value = f.key;
   }
 
+  window.SITE_FONTS_LIST = FONTS;
   window.setSiteFont = apply;
 
   // 用 FONTS 数据源统一填充所有字体下拉框（单一数据源，避免各页面硬编码不同步）

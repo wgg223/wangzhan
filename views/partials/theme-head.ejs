@@ -1,0 +1,181 @@
+<%# ===== 公共片段：partials/theme-head.ejs ===== %>
+<%# 零闪烁首屏主题引导 + 全站/个人自定义 CSS 注入（请在 <head> 样式表之前引入） %>
+<script>
+window.__THEME_BOOTSTRAP__ = <%- typeof themeBootstrapJson !== 'undefined' && themeBootstrapJson ? themeBootstrapJson : '{}' %>;
+(function() {
+  try {
+    var root = document.documentElement;
+    var boot = window.__THEME_BOOTSTRAP__ || {};
+    var site = boot.site || {};
+    var userObj = boot.user || null;
+    var allowCustom = site.allowUserCustomize !== false;
+    var local = {};
+    var rawLocal = localStorage.getItem('site_theme_custom');
+    if (rawLocal) {
+      var parsed = JSON.parse(rawLocal);
+      if (parsed && typeof parsed === 'object') local = parsed;
+    }
+    var userTheme = (allowCustom && userObj && userObj.theme && typeof userObj.theme === 'object') ? userObj.theme : null;
+    var pick = function(key, fallback) {
+      if (allowCustom) {
+        if (userTheme && userTheme[key] !== undefined && userTheme[key] !== '') return userTheme[key];
+        if (!boot.loggedIn && local[key] !== undefined && local[key] !== '') return local[key];
+      }
+      if (site[key] !== undefined && site[key] !== '') return site[key];
+      return fallback;
+    };
+
+    // 模式优先级：用户覆盖 > 旧 site_theme > 站点默认 > system
+    var legacyMode = localStorage.getItem('site_theme') || localStorage.getItem('theme') || '';
+    var mode = 'system';
+    if (allowCustom && userTheme && (userTheme.mode === 'light' || userTheme.mode === 'dark' || userTheme.mode === 'system')) {
+      mode = userTheme.mode;
+    } else if (allowCustom && !boot.loggedIn && (local.mode === 'light' || local.mode === 'dark' || local.mode === 'system')) {
+      mode = local.mode;
+    } else if (allowCustom && !boot.loggedIn && (legacyMode === 'light' || legacyMode === 'dark' || legacyMode === 'system')) {
+      mode = legacyMode;
+    } else if (site.defaultMode === 'light' || site.defaultMode === 'dark' || site.defaultMode === 'system') {
+      mode = site.defaultMode;
+    }
+
+    var dark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (dark) {
+      root.setAttribute('data-theme', 'dark');
+    } else {
+      root.removeAttribute('data-theme');
+    }
+
+    var preset = pick('preset', 'enterprise');
+    var radius = pick('radius', 'default');
+    var density = pick('density', 'comfortable');
+    var fontScale = String(pick('fontScale', '100'));
+    var contentWidth = String(pick('contentWidth', '1200'));
+    var navStyle = pick('navStyle', 'glass');
+    var motion = pick('motion', 'full');
+    var adminSidebar = pick('adminSidebar', 'auto');
+    var bgType = pick('bgType', 'solid');
+    var bgValue = pick('bgValue', '');
+    var bgOpacity = Number(pick('bgOpacity', 18));
+    var bgBlur = Number(pick('bgBlur', 0));
+    var accent = pick('accent', preset === 'anime' ? '#ec4899' : '#2563eb');
+
+    root.setAttribute('data-style-preset', preset);
+    root.setAttribute('data-radius', radius);
+    root.setAttribute('data-density', density);
+    root.setAttribute('data-content-width', contentWidth);
+    root.setAttribute('data-nav-style', navStyle);
+    root.setAttribute('data-motion', motion);
+    root.setAttribute('data-admin-sidebar', adminSidebar);
+    root.setAttribute('data-bg-type', bgType);
+    if (bgType === 'gradient' && bgValue) {
+      root.setAttribute('data-bg-gradient', bgValue);
+    } else {
+      root.removeAttribute('data-bg-gradient');
+    }
+
+    // 主色 HEX 派生 CSS 变量（亮度按明暗模式自适应）
+    function hexToRgb(h) {
+      var m = /^#([0-9a-f]{6})$/i.exec(String(h || '').trim());
+      if (!m) return null;
+      var n = parseInt(m[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function mix(rgb, target, w) {
+      return [
+        Math.round(rgb[0] * (1 - w) + target[0] * w),
+        Math.round(rgb[1] * (1 - w) + target[1] * w),
+        Math.round(rgb[2] * (1 - w) + target[2] * w)
+      ];
+    }
+    function toHex(rgb) {
+      return '#' + rgb.map(function(c) { return ('0' + Math.max(0, Math.min(255, c)).toString(16)).slice(-2); }).join('');
+    }
+    // 仅在非默认色或自定义色时写入行内派生变量，确保 anime 预设默认粉紫与 enterprise 默认蓝均干净
+    var defaultAccentForPreset = preset === 'anime' ? '#ec4899' : '#2563eb';
+    var effectiveAccent = (accent && /^#[0-9a-f]{6}$/i.test(accent)) ? accent.toLowerCase() : defaultAccentForPreset;
+    var rgb = hexToRgb(effectiveAccent);
+    if (rgb && (effectiveAccent !== '#2563eb' || preset !== 'enterprise')) {
+      var pDark = toHex(mix(rgb, [0, 0, 0], dark ? 0.12 : 0.16));
+      var pLight = toHex(mix(rgb, [255, 255, 255], dark ? 0.34 : 0.28));
+      var pMain = dark ? toHex(mix(rgb, [255, 255, 255], 0.16)) : effectiveAccent;
+      var mainRgb = hexToRgb(pMain) || rgb;
+      var rgbStr = mainRgb.join(', ');
+      root.style.setProperty('--primary', pMain);
+      root.style.setProperty('--primary-dark', pDark);
+      root.style.setProperty('--primary-light', pLight);
+      root.style.setProperty('--primary-rgb', rgbStr);
+      root.style.setProperty('--primary-bg', dark ? 'rgba(' + rgbStr + ', 0.15)' : toHex(mix(rgb, [255, 255, 255], 0.92)));
+      root.style.setProperty('--primary-border', 'rgba(' + rgbStr + ', 0.26)');
+      root.style.setProperty('--primary-shadow', 'rgba(' + rgbStr + ', 0.25)');
+      root.style.setProperty('--primary-focus', 'rgba(' + rgbStr + ', 0.16)');
+      root.style.setProperty('--primary-glow', 'rgba(' + rgbStr + ', 0.34)');
+      root.style.setProperty('--focus-ring', 'rgba(' + rgbStr + ', 0.45)');
+      root.style.setProperty('--sidebar-active-bg', 'rgba(' + rgbStr + ', ' + (dark ? '0.16' : '0.10') + ')');
+      root.style.setProperty('--sidebar-active-text', dark ? pLight : pMain);
+    }
+
+    // 字号缩放
+    var scaleNum = Number(fontScale);
+    if (scaleNum && scaleNum !== 100) {
+      root.style.setProperty('--font-scale', (scaleNum / 100).toFixed(2));
+      root.style.fontSize = scaleNum + '%';
+    }
+
+    // 背景变量
+    if (bgType === 'image' && bgValue && !/['"()\\<>]/.test(bgValue)) {
+      root.style.setProperty('--site-bg-image', 'url("' + bgValue + '")');
+    }
+    if (isFinite(bgOpacity)) {
+      root.style.setProperty('--site-bg-opacity', (Math.min(85, Math.max(0, bgOpacity)) / 100).toFixed(2));
+    }
+    if (isFinite(bgBlur)) {
+      root.style.setProperty('--site-bg-blur', Math.min(24, Math.max(0, bgBlur)) + 'px');
+    }
+
+    // 字体（兼容旧 localStorage('site_font') 与全站默认 font）
+    var fontKey = pick('font', 'default');
+    var legacyFont = localStorage.getItem('site_font');
+    if (allowCustom && !boot.loggedIn && legacyFont && legacyFont !== 'default') {
+      fontKey = legacyFont;
+    }
+    if (fontKey && fontKey !== 'default') {
+      var fontMap = {
+        zysdmycy: "'子燕是动漫二次元', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+        bcmhtt: "'宝灿谋会停手写体2.0', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+        pingfang: "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
+        yahei: "'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif",
+        songti: "'SimSun', 'Songti SC', 'Noto Serif CJK SC', serif",
+        heiti: "'SimHei', 'Heiti SC', 'Noto Sans CJK SC', sans-serif",
+        kaiti: "'KaiTi', 'STKaiti', 'Kaiti SC', serif",
+        fangsong: "'FangSong', 'STFangsong', serif",
+        yuanti: "'DengXian', 'Yuanti SC', 'PingFang SC', sans-serif",
+        lishu: "'LiSu', 'STLiti', 'KaiTi', serif",
+        serif: "'Georgia', 'Times New Roman', 'Songti SC', serif",
+        mono: "'SFMono-Regular', 'Consolas', 'Menlo', monospace"
+      };
+      if (fontMap[fontKey]) root.style.setProperty('--font-sans', fontMap[fontKey]);
+    }
+
+    // 后台侧边栏折叠状态首屏恢复，避免闪烁跳动
+    var navState = (userObj && userObj.adminNav) ? userObj.adminNav : null;
+    var collapsedLocal = localStorage.getItem('admin_sidebar_collapsed');
+    var isCollapsed = collapsedLocal === '1' || (collapsedLocal === null && navState && navState.collapsed);
+    if (isCollapsed && window.location.pathname.indexOf('/admin') === 0) {
+      root.setAttribute('data-admin-collapsed', '1');
+    }
+
+    var metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', dark ? '#0b0f19' : effectiveAccent);
+  } catch (e) { /* ignore */ }
+})();
+</script>
+<% if (typeof siteCustomCss !== 'undefined' && siteCustomCss) { %>
+<style id="site-custom-css"><%- siteCustomCss %></style>
+<% } else { %>
+<style id="site-custom-css"></style>
+<% } %>
+<% if (typeof userCustomCss !== 'undefined' && userCustomCss) { %>
+<style id="user-custom-css"><%- userCustomCss %></style>
+<% } else { %>
+<style id="user-custom-css"></style>
+<% } %>

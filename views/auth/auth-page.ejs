@@ -7,20 +7,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title><%= modeTitle %> - <%= siteName %></title>
   <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
-  <script>
-    // 主题引导（三态：浅色/深色/跟随系统），与主站 site-settings.js 使用同一 localStorage key
-    (function() {
-      try {
-        var t = localStorage.getItem('site_theme');
-        if (!t || (t !== 'light' && t !== 'dark' && t !== 'system')) {
-          var legacy = localStorage.getItem('theme');
-          t = (legacy === 'light' || legacy === 'dark') ? legacy : 'system';
-        }
-        var dark = t === 'dark' || (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) document.documentElement.setAttribute('data-theme', 'dark');
-      } catch (e) {}
-    })();
-  </script>
+  <meta name="theme-color" content="#2563eb">
+  <%- include('../partials/theme-head') %>
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/fonts.css') : '/css/fonts.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/font-switcher.js') : '/js/font-switcher.js' %>"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/auth.css') : '/css/auth.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/site-settings.css') : '/css/site-settings.css' %>">
@@ -31,6 +21,7 @@
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>"></script>
 </head>
 <body class="auth-page <%= source %>-theme" data-mode="<%= mode %>">
+  <div class="site-bg-layer" aria-hidden="true"></div>
   <div class="auth-settings-wrap" style="position:fixed;top:16px;right:16px;z-index:300;">
     <button class="auth-settings-fab" data-settings-btn data-i18n-title="settings.title" aria-label="设置">⚙️</button>
     <div id="settingsPanel" class="settings-panel" hidden>

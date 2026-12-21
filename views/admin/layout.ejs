@@ -1,11 +1,13 @@
-<%# ===== 页面模板：admin/layout.ejs =====%>
-<%# 说明：后台公共布局：侧边栏+顶栏+权限菜单渲染（EJS 服务端模板，由 Express 渲染，变量与部分逻辑见对应路由） %>
+<%# ===== 页面模板：admin/layout.ejs ===== %>
+<%# 后台公共布局：可折叠侧边栏 + 常用收藏 + 统一系统设置入口 + Sticky 顶栏面包屑 + Ctrl+K 命令面板 + 明暗/外观抽屉 %>
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
+  <meta name="theme-color" content="#2563eb">
+  <%- include('../partials/theme-head') %>
   <script>
   // 全局 CSRF 拦截器：自动为所有非 GET fetch 请求注入 CSRF-Token 头
   (function() {
@@ -15,7 +17,6 @@
       var method = (opts.method || 'GET').toUpperCase();
       if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
         opts.headers = opts.headers || {};
-        // 兼容 Headers 对象和普通对象
         var hasCsrf = false;
         if (opts.headers instanceof Headers) {
           hasCsrf = opts.headers.has('CSRF-Token') || opts.headers.has('X-CSRF-Token');
@@ -43,31 +44,34 @@
     };
   })();
   </script>
-  <title>后台管理 - 网站管理系统</title>
+  <title>后台管理 - <%= (typeof settings !== 'undefined' && settings && settings.site_name) ? settings.site_name : 'this web' %></title>
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/fonts.css') : '/css/fonts.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/font-switcher.js') : '/js/font-switcher.js' %>"></script>
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/admin.css') : '/css/admin.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/site-settings.css') : '/css/site-settings.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/anime-theme.css') : '/css/anime-theme.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/site-settings.js') : '/js/site-settings.js' %>"></script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/utils.js') : '/js/utils.js' %>"></script>
   <!-- Quill rich text editor CSS + JS - 使用本地版本，备用 CDN -->
   <link href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/vendor/quill/quill.snow.css') : '/vendor/quill/quill.snow.css' %>" rel="stylesheet" id="quill-css">
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/vendor/quill/quill.js') : '/vendor/quill/quill.js' %>"></script>
-  <!-- 备用 CDN (如果本地加载失败) -->
   <script>
     if (typeof Quill === 'undefined') {
       var cssLink = document.createElement('link');
       cssLink.rel = 'stylesheet';
       cssLink.href = 'https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.0/quill.snow.css';
       document.head.appendChild(cssLink);
-      
       var scriptTag = document.createElement('script');
       scriptTag.src = 'https://cdnjs.cloudflare.com/ajax/libs/quill/2.0.0/quill.min.js';
       document.head.appendChild(scriptTag);
     }
   </script>
 </head>
-<body>
+<body class="admin-body">
+  <div class="site-bg-layer" aria-hidden="true"></div>
 <%
-  // 辅助函数：直接复用全局注入的 hasPermKey（支持精确 / 通配 / .manage / .all / 模块别名）
   var hasPerm = typeof hasPermKey === 'function'
     ? hasPermKey
     : function (permissions, permKey) {
@@ -77,7 +81,6 @@
   function hasAnyPerm(permissions, permKeys) {
     return (permKeys || []).some(function (k) { return hasPerm(permissions, k); });
   }
-  // 辅助函数：判断当前菜单是否处于激活状态
   var _cur = typeof currentPath !== 'undefined' ? currentPath : '';
   function isActive(path) {
     if (!_cur) return false;
@@ -97,152 +100,202 @@
   var _showApprovalsMenu = _isSuper || hasPerm(_permsList, 'permissions.approve');
   var _showSettingsMenu = _isSuper || hasPerm(_permsList, 'settings.manage');
   var _showBackupMenu = _isSuper || hasPerm(_permsList, 'data.manage');
+  var _siteName = (typeof settings !== 'undefined' && settings && settings.site_name) ? settings.site_name : 'this web';
+  var _siteLogo = (typeof settings !== 'undefined' && settings && settings.logo) ? settings.logo : '';
 %>
 <div class="admin-container">
-    <aside class="sidebar">
-      <div class="sidebar-header">
-        <h2>后台管理</h2>
+  <div class="admin-sidebar-backdrop" id="adminSidebarBackdrop" aria-hidden="true"></div>
+  <aside class="sidebar" id="adminSidebar" aria-label="后台导航">
+    <div class="sidebar-header">
+      <a href="/admin" class="sidebar-brand" title="<%= _siteName %>">
+        <% if (_siteLogo) { %>
+          <img src="<%= _siteLogo %>" alt="<%= _siteName %>" class="sidebar-brand-logo">
+        <% } else { %>
+          <span class="sidebar-brand-mark" aria-hidden="true"><%= (_siteName || 'W').charAt(0).toUpperCase() %></span>
+        <% } %>
+        <span class="sidebar-brand-text"><%= _siteName %></span>
+      </a>
+      <button type="button" class="sidebar-collapse-btn" id="adminSidebarCollapseBtn" title="收起/展开侧边栏" aria-label="收起或展开侧边栏">⇄</button>
+    </div>
+
+    <div class="sidebar-user">
+      <div class="sidebar-user-avatar"><%= _roleIcon %></div>
+      <div class="sidebar-user-info">
+        <span class="sidebar-user-name"><%= user.username %></span>
+        <span class="sidebar-user-role role-<%= user.role %>"><%= _roleName %></span>
       </div>
-      <div class="sidebar-user">
-        <div class="sidebar-user-avatar"><%= _roleIcon %></div>
-        <div class="sidebar-user-info">
-          <span class="sidebar-user-name"><%= user.username %></span>
-          <span class="sidebar-user-role role-<%= user.role %>"><%= _roleName %></span>
-        </div>
+    </div>
+
+    <nav class="sidebar-nav" id="adminSidebarNav">
+      <!-- 动态渲染：常用收藏夹 -->
+      <div class="nav-group nav-group-pinned" id="adminPinnedGroup" hidden>
+        <p class="nav-group-title" data-group-key="pinned">
+          <span>常用收藏</span>
+          <span class="nav-group-chevron" aria-hidden="true">▾</span>
+        </p>
+        <ul id="adminPinnedList"></ul>
       </div>
-      <nav class="sidebar-nav">
-        <% if (typeof userPermissions !== 'undefined' && (hasPerm(userPermissions, 'site_stats.view') || user.role === 'super_admin')) { %>
-        <div class="nav-group">
-          <p class="nav-group-title">概览</p>
-          <ul>
-            <% if (typeof userPermissions !== 'undefined' && hasPerm(userPermissions, 'site_stats.view')) { %>
-            <li><a href="/admin/site-stats" class="<%= isActive('/admin/site-stats') ? 'active' : '' %>">📈 站点统计</a></li>
-            <% } %>
-            <% if (user.role === 'super_admin') { %>
-            <li><a href="/admin" class="<%= isActive('/admin') ? 'active' : '' %>">📊 仪表盘</a></li>
-            <li><a href="/admin/activity-logs" class="<%= isActive('/admin/activity-logs') ? 'active' : '' %>">📋 操作日志</a></li>
-            <li><a href="/admin/server-logs" class="<%= isActive('/admin/server-logs') ? 'active' : '' %>">🖥️ 服务器日志</a></li>
-            <% } %>
-          </ul>
-        </div>
-        <% } %>
-        <% if (hasPerm(_permsList, 'pages.manage') || _showArticlesMenu || _showNovelsMenu || _showCommentsMenu || hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage') || hasPerm(_permsList, 'imagegen.manage') || hasPerm(_permsList, 'aichat.manage') || hasPerm(_permsList, 'spreadsheet.manage')) { %>
-        <div class="nav-group">
-          <p class="nav-group-title">内容管理</p>
-          <ul>
-            <% if (hasPerm(_permsList, 'pages.manage')) { %>
-            <li><a href="/admin/pages" class="<%= isActive('/admin/pages') ? 'active' : '' %>">📄 页面管理</a></li>
-            <% } %>
-            <% if (_showArticlesMenu) { %>
-            <li><a href="/admin/articles" class="<%= isActive('/admin/articles') ? 'active' : '' %>">📝 文章管理</a></li>
-            <% } %>
-            <% if (hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage')) { %>
-            <li><a href="/admin/prompts" class="<%= isActive('/admin/prompts') ? 'active' : '' %>">🤖 AI提示词</a></li>
-            <% } %>
-            <% if (hasPerm(_permsList, 'imagegen.manage')) { %>
-            <li><a href="/admin/ai-image" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>">🎨 AI生图</a></li>
-            <% } %>
-            <% if (hasPerm(_permsList, 'aichat.manage')) { %>
-            <li><a href="/admin/ai-chat" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>">🤖 AI聊天</a></li>
-            <% } %>
-            <% if (_showNovelsMenu) { %>
-            <li><a href="/admin/novels" class="<%= isActive('/admin/novels') ? 'active' : '' %>">📚 小说管理</a></li>
-            <% } %>
-            <% if (_showCommentsMenu) { %>
-            <li><a href="/admin/comments" class="<%= isActive('/admin/comments') ? 'active' : '' %>">💬 评论管理</a></li>
-            <% } %>
-            <% if (hasPerm(_permsList, 'spreadsheet.manage')) { %>
-            <li><a href="/admin/spreadsheets" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>">📂 在线Office</a></li>
-            <% } %>
-          </ul>
-        </div>
-        <% } %>
-        <% if (hasPerm(_permsList, 'messages.manage') || _showImageShareMenu || hasPerm(_permsList, 'shares.manage')) { %>
-        <div class="nav-group">
-          <p class="nav-group-title">社区互动</p>
-          <ul>
-            <% if (hasPerm(_permsList, 'messages.manage')) { %>
-            <li><a href="/admin/messages" class="<%= isActive('/admin/messages') ? 'active' : '' %>">📬 站内信</a></li>
-            <% } %>
-            <% if (_showImageShareMenu) { %>
-            <li><a href="/admin/image-share" class="<%= isActive('/admin/image-share') ? 'active' : '' %>">🖼️ 图片分享</a></li>
-            <% } %>
-            <% if (hasPerm(_permsList, 'shares.manage')) { %>
-            <li><a href="/admin/shares" class="<%= isActive('/admin/shares') ? 'active' : '' %>">🔗 分享管理</a></li>
-            <% } %>
-          </ul>
-        </div>
-        <% } %>
-        <div class="nav-group">
-          <p class="nav-group-title">用户与权限</p>
-          <ul>
-            <% if (_showUsersMenu) { %>
-            <li><a href="/admin/users" class="<%= isActive('/admin/users') ? 'active' : '' %>">👥 用户管理</a></li>
-            <% } %>
-            <% if (_showPermissionsMenu) { %>
-            <li><a href="/admin/permissions" class="<%= isActive('/admin/permissions') ? 'active' : '' %>">🔐 权限管理</a></li>
-            <% } %>
-            <% if (_showApprovalsMenu) { %>
-            <li><a href="/admin/my-approvals" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>">📝 我的审批</a></li>
-            <% } %>
-            <li><a href="/permissions/apply" class="<%= isActive('/permissions/apply') ? 'active' : '' %>">🔑 权限申请</a></li>
-          </ul>
-        </div>
-        <% if (_showSettingsMenu) { %>
-        <div class="nav-group">
-          <p class="nav-group-title">网站设置</p>
-          <ul>
-            <li><a href="/admin/settings/basic" class="<%= isActive('/admin/settings/basic') ? 'active' : '' %>">⚙️ 基础设置</a></li>
-            <li><a href="/admin/settings/smtp" class="<%= isActive('/admin/settings/smtp') ? 'active' : '' %>">📧 SMTP配置</a></li>
-            <li><a href="/admin/settings/oauth" class="<%= isActive('/admin/settings/oauth') ? 'active' : '' %>">🔗 第三方登录</a></li>
-            <li><a href="/admin/settings/agreement" class="<%= isActive('/admin/settings/agreement') ? 'active' : '' %>">📄 协议设置</a></li>
-            <li><a href="/admin/settings/popup" class="<%= isActive('/admin/settings/popup') ? 'active' : '' %>">🪟 弹窗设置</a></li>
-            <% if (_isSuper) { %>
-            <li><a href="/admin/music" class="<%= isActive('/admin/music') ? 'active' : '' %>">🎵 音乐播放</a></li>
-            <% } %>
-          </ul>
-        </div>
-        <% } %>
-        <% if (_showSettingsMenu || _showBackupMenu || _isSuper) { %>
-        <div class="nav-group">
-          <p class="nav-group-title">服务器设置</p>
-          <ul>
-            <% if (_showSettingsMenu) { %>
-            <li><a href="/admin/settings" class="<%= isActive('/admin/settings') && !isActive('/admin/settings/basic') && !isActive('/admin/settings/smtp') && !isActive('/admin/settings/oauth') && !isActive('/admin/settings/agreement') && !isActive('/admin/settings/popup') ? 'active' : '' %>">🚀 CDN设置</a></li>
-            <% } %>
-            <% if (_isSuper) { %>
-            <li><a href="/admin/system-update" class="<%= isActive('/admin/system-update') ? 'active' : '' %>">🔄 系统更新</a></li>
-            <% } %>
-            <% if (_showBackupMenu) { %>
-            <li><a href="/admin/backup" class="<%= isActive('/admin/backup') ? 'active' : '' %>">💾 备份管理</a></li>
-            <% } %>
-            <% if (_isSuper) { %>
-            <li><a href="/admin/maintenance" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>">🔧 服务器维护</a></li>
-            <li><a href="/admin/projects" class="<%= isActive('/admin/projects') ? 'active' : '' %>">📦 项目管理</a></li>
-            <li><a href="/admin/reset" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>">⚠️ 重置服务器</a></li>
-            <% } %>
-          </ul>
-        </div>
-        <% } %>
-      </nav>
-      <div class="sidebar-footer">
-        <p>当前用户：<%= user.username %></p>
-        <a href="/admin/profile">账户设置</a>
-        <%# 登出为 POST + CSRF（防跨站 GET 触发会话销毁），按钮样式沿用 .sidebar-footer a %>
-        <form method="POST" action="/auth/logout" style="margin:0;">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <button type="submit" style="display:flex;align-items:center;gap:var(--space-2);width:100%;background:none;border:none;cursor:pointer;color:rgba(255,255,255,0.6);margin:var(--space-1) 0;font-size:var(--text-sm);padding:var(--space-1) var(--space-2);border-radius:var(--radius-xs);font-family:inherit;text-align:left;">退出登录</button>
-        </form>
-        <a href="/" target="_blank">查看网站</a>
+
+      <% if (hasPerm(_permsList, 'site_stats.view') || _isSuper) { %>
+      <div class="nav-group" data-group="overview">
+        <p class="nav-group-title" data-group-key="overview">
+          <span>概览</span>
+          <span class="nav-group-chevron" aria-hidden="true">▾</span>
+        </p>
+        <ul>
+          <% if (_isSuper) { %>
+          <li><a href="/admin" data-nav-label="仪表盘" data-nav-icon="📊" class="<%= isActive('/admin') ? 'active' : '' %>"><span class="nav-ico">📊</span><span class="nav-txt">仪表盘</span></a></li>
+          <% } %>
+          <% if (hasPerm(_permsList, 'site_stats.view')) { %>
+          <li><a href="/admin/site-stats" data-nav-label="站点统计" data-nav-icon="📈" class="<%= isActive('/admin/site-stats') ? 'active' : '' %>"><span class="nav-ico">📈</span><span class="nav-txt">站点统计</span></a></li>
+          <% } %>
+          <% if (_isSuper) { %>
+          <li><a href="/admin/activity-logs" data-nav-label="操作日志" data-nav-icon="📋" class="<%= isActive('/admin/activity-logs') ? 'active' : '' %>"><span class="nav-ico">📋</span><span class="nav-txt">操作日志</span></a></li>
+          <li><a href="/admin/server-logs" data-nav-label="服务器日志" data-nav-icon="🖥️" class="<%= isActive('/admin/server-logs') ? 'active' : '' %>"><span class="nav-ico">🖥️</span><span class="nav-txt">服务器日志</span></a></li>
+          <% } %>
+        </ul>
       </div>
-    </aside>
-    <main class="admin-main">
-      <div class="admin-topbar">
+      <% } %>
+
+      <% if (hasPerm(_permsList, 'pages.manage') || _showArticlesMenu || _showNovelsMenu || _showCommentsMenu || hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage') || hasPerm(_permsList, 'imagegen.manage') || hasPerm(_permsList, 'aichat.manage') || hasPerm(_permsList, 'spreadsheet.manage') || _isSuper) { %>
+      <div class="nav-group" data-group="content">
+        <p class="nav-group-title" data-group-key="content">
+          <span>内容与 AI</span>
+          <span class="nav-group-chevron" aria-hidden="true">▾</span>
+        </p>
+        <ul>
+          <% if (hasPerm(_permsList, 'pages.manage')) { %>
+          <li><a href="/admin/pages" data-nav-label="页面管理" data-nav-icon="📄" class="<%= isActive('/admin/pages') ? 'active' : '' %>"><span class="nav-ico">📄</span><span class="nav-txt">页面管理</span></a></li>
+          <% } %>
+          <% if (_showArticlesMenu) { %>
+          <li><a href="/admin/articles" data-nav-label="文章管理" data-nav-icon="📝" class="<%= isActive('/admin/articles') ? 'active' : '' %>"><span class="nav-ico">📝</span><span class="nav-txt">文章管理</span></a></li>
+          <% } %>
+          <% if (_showNovelsMenu) { %>
+          <li><a href="/admin/novels" data-nav-label="小说管理" data-nav-icon="📚" class="<%= isActive('/admin/novels') ? 'active' : '' %>"><span class="nav-ico">📚</span><span class="nav-txt">小说管理</span></a></li>
+          <% } %>
+          <% if (_showCommentsMenu) { %>
+          <li><a href="/admin/comments" data-nav-label="评论管理" data-nav-icon="💬" class="<%= isActive('/admin/comments') ? 'active' : '' %>"><span class="nav-ico">💬</span><span class="nav-txt">评论管理</span></a></li>
+          <% } %>
+          <% if (hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage')) { %>
+          <li><a href="/admin/prompts" data-nav-label="AI 提示词" data-nav-icon="✨" class="<%= isActive('/admin/prompts') ? 'active' : '' %>"><span class="nav-ico">✨</span><span class="nav-txt">AI 提示词</span></a></li>
+          <% } %>
+          <% if (hasPerm(_permsList, 'imagegen.manage')) { %>
+          <li><a href="/admin/ai-image" data-nav-label="AI 生图" data-nav-icon="🎨" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>"><span class="nav-ico">🎨</span><span class="nav-txt">AI 生图</span></a></li>
+          <% } %>
+          <% if (hasPerm(_permsList, 'aichat.manage')) { %>
+          <li><a href="/admin/ai-chat" data-nav-label="AI 聊天" data-nav-icon="🤖" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>"><span class="nav-ico">🤖</span><span class="nav-txt">AI 聊天</span></a></li>
+          <% } %>
+          <% if (hasPerm(_permsList, 'spreadsheet.manage')) { %>
+          <li><a href="/admin/spreadsheets" data-nav-label="在线 Office" data-nav-icon="📂" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>"><span class="nav-ico">📂</span><span class="nav-txt">在线 Office</span></a></li>
+          <% } %>
+          <% if (_isSuper) { %>
+          <li><a href="/admin/music" data-nav-label="音乐播放" data-nav-icon="🎵" class="<%= isActive('/admin/music') ? 'active' : '' %>"><span class="nav-ico">🎵</span><span class="nav-txt">音乐播放</span></a></li>
+          <% } %>
+        </ul>
+      </div>
+      <% } %>
+
+      <% if (hasPerm(_permsList, 'messages.manage') || _showImageShareMenu || hasPerm(_permsList, 'shares.manage')) { %>
+      <div class="nav-group" data-group="community">
+        <p class="nav-group-title" data-group-key="community">
+          <span>社区与分享</span>
+          <span class="nav-group-chevron" aria-hidden="true">▾</span>
+        </p>
+        <ul>
+          <% if (hasPerm(_permsList, 'messages.manage')) { %>
+          <li><a href="/admin/messages" data-nav-label="站内信" data-nav-icon="📬" class="<%= isActive('/admin/messages') ? 'active' : '' %>"><span class="nav-ico">📬</span><span class="nav-txt">站内信</span></a></li>
+          <% } %>
+          <% if (_showImageShareMenu) { %>
+          <li><a href="/admin/image-share" data-nav-label="图片分享" data-nav-icon="🖼️" class="<%= isActive('/admin/image-share') ? 'active' : '' %>"><span class="nav-ico">🖼️</span><span class="nav-txt">图片分享</span></a></li>
+          <% } %>
+          <% if (hasPerm(_permsList, 'shares.manage')) { %>
+          <li><a href="/admin/shares" data-nav-label="分享管理" data-nav-icon="🔗" class="<%= isActive('/admin/shares') ? 'active' : '' %>"><span class="nav-ico">🔗</span><span class="nav-txt">分享管理</span></a></li>
+          <% } %>
+        </ul>
+      </div>
+      <% } %>
+
+      <div class="nav-group" data-group="users">
+        <p class="nav-group-title" data-group-key="users">
+          <span>用户与权限</span>
+          <span class="nav-group-chevron" aria-hidden="true">▾</span>
+        </p>
+        <ul>
+          <% if (_showUsersMenu) { %>
+          <li><a href="/admin/users" data-nav-label="用户管理" data-nav-icon="👥" class="<%= isActive('/admin/users') ? 'active' : '' %>"><span class="nav-ico">👥</span><span class="nav-txt">用户管理</span></a></li>
+          <% } %>
+          <% if (_showPermissionsMenu) { %>
+          <li><a href="/admin/permissions" data-nav-label="权限管理" data-nav-icon="🔐" class="<%= isActive('/admin/permissions') ? 'active' : '' %>"><span class="nav-ico">🔐</span><span class="nav-txt">权限管理</span></a></li>
+          <% } %>
+          <% if (_showApprovalsMenu) { %>
+          <li><a href="/admin/my-approvals" data-nav-label="我的审批" data-nav-icon="✅" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>"><span class="nav-ico">✅</span><span class="nav-txt">我的审批</span></a></li>
+          <% } %>
+          <li><a href="/permissions/apply" data-nav-label="权限申请" data-nav-icon="🔑" class="<%= isActive('/permissions/apply') ? 'active' : '' %>"><span class="nav-ico">🔑</span><span class="nav-txt">权限申请</span></a></li>
+        </ul>
+      </div>
+
+      <% if (_showSettingsMenu || _showBackupMenu || _isSuper) { %>
+      <div class="nav-group" data-group="system">
+        <p class="nav-group-title" data-group-key="system">
+          <span>系统与运维</span>
+          <span class="nav-group-chevron" aria-hidden="true">▾</span>
+        </p>
+        <ul>
+          <% if (_showSettingsMenu) { %>
+          <li><a href="/admin/settings/basic" data-nav-label="系统设置" data-nav-icon="⚙️" class="<%= isActive('/admin/settings') ? 'active' : '' %>"><span class="nav-ico">⚙️</span><span class="nav-txt">系统设置</span></a></li>
+          <li><a href="/admin/settings/appearance" data-nav-label="外观与主题" data-nav-icon="🎨" class="<%= isActive('/admin/settings/appearance') ? 'active' : '' %>"><span class="nav-ico">🎨</span><span class="nav-txt">外观与主题</span></a></li>
+          <% } %>
+          <% if (_isSuper) { %>
+          <li><a href="/admin/system-update" data-nav-label="系统更新" data-nav-icon="🔄" class="<%= isActive('/admin/system-update') ? 'active' : '' %>"><span class="nav-ico">🔄</span><span class="nav-txt">系统更新</span></a></li>
+          <% } %>
+          <% if (_showBackupMenu) { %>
+          <li><a href="/admin/backup" data-nav-label="备份管理" data-nav-icon="💾" class="<%= isActive('/admin/backup') ? 'active' : '' %>"><span class="nav-ico">💾</span><span class="nav-txt">备份管理</span></a></li>
+          <% } %>
+          <% if (_isSuper) { %>
+          <li><a href="/admin/maintenance" data-nav-label="服务器维护" data-nav-icon="🔧" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>"><span class="nav-ico">🔧</span><span class="nav-txt">服务器维护</span></a></li>
+          <li><a href="/admin/projects" data-nav-label="项目管理" data-nav-icon="📦" class="<%= isActive('/admin/projects') ? 'active' : '' %>"><span class="nav-ico">📦</span><span class="nav-txt">项目管理</span></a></li>
+          <li><a href="/admin/reset" data-nav-label="重置服务器" data-nav-icon="⚠️" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>"><span class="nav-ico">⚠️</span><span class="nav-txt">重置服务器</span></a></li>
+          <% } %>
+        </ul>
+      </div>
+      <% } %>
+    </nav>
+
+    <div class="sidebar-footer">
+      <a href="/admin/profile" title="账户设置"><span class="nav-ico">👤</span><span class="nav-txt">账户设置</span></a>
+      <a href="/" target="_blank" rel="noopener" title="查看网站"><span class="nav-ico">↗</span><span class="nav-txt">查看网站</span></a>
+      <form method="POST" action="/auth/logout" style="margin:0;">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button type="submit" class="sidebar-logout-btn" title="退出登录"><span class="nav-ico">⏻</span><span class="nav-txt">退出登录</span></button>
+      </form>
+    </div>
+  </aside>
+
+  <main class="admin-main">
+    <header class="admin-topbar">
+      <div class="admin-topbar-left">
+        <button type="button" class="topbar-icon-btn mobile-only" id="adminMobileMenuBtn" aria-label="打开菜单">☰</button>
+        <nav class="admin-breadcrumb" id="adminBreadcrumb" aria-label="面包屑">
+          <a href="/admin">后台管理</a>
+        </nav>
+      </div>
+
+      <div class="admin-topbar-right">
         <% if (typeof showBindEmailPrompt !== 'undefined' && showBindEmailPrompt) { %>
-          <a href="/account#bind-email" class="admin-bind-email-banner">📧 您尚未绑定邮箱，绑定后可接收审批待办与系统告警邮件 →</a>
+          <a href="/account#bind-email" class="admin-bind-email-banner">📧 绑定邮箱</a>
         <% } %>
+
+        <button type="button" class="admin-cmd-trigger" id="adminCmdTrigger" aria-label="快捷跳转 (Ctrl+K)">
+          <span aria-hidden="true">🔍</span>
+          <span class="cmd-trigger-text">快捷跳转…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        <button type="button" class="topbar-icon-btn" id="adminQuickThemeBtn" title="切换浅色/深色模式" aria-label="切换明暗模式">🌙</button>
+        <button type="button" class="topbar-icon-btn" data-settings-btn title="外观与自定义" aria-label="外观与自定义">🎨</button>
+
         <div class="admin-notify" id="admin-notify">
-          <button type="button" class="admin-notify-btn" id="admin-notify-btn" aria-label="通知中心" title="通知中心">
+          <button type="button" class="admin-notify-btn topbar-icon-btn" id="admin-notify-btn" aria-label="通知中心" title="通知中心">
             <span aria-hidden="true">🔔</span>
             <span class="admin-notify-badge" id="admin-notify-badge" hidden>0</span>
           </button>
@@ -259,164 +312,177 @@
             </div>
           </div>
         </div>
+
+        <a href="/" target="_blank" rel="noopener" class="topbar-site-link" title="打开前台网站">前台 ↗</a>
       </div>
+    </header>
+
+    <div class="admin-content-wrap">
       <%- body %>
-    </main>
+    </div>
+  </main>
+</div>
+
+<!-- 全局 Ctrl+K 命令面板 -->
+<div class="admin-cmd-modal" id="adminCmdModal" hidden role="dialog" aria-modal="true" aria-label="后台快捷跳转">
+  <div class="admin-cmd-backdrop" id="adminCmdBackdrop"></div>
+  <div class="admin-cmd-box">
+    <div class="admin-cmd-input-wrap">
+      <span aria-hidden="true">🔍</span>
+      <input type="text" id="adminCmdInput" placeholder="搜索页面、设置或快捷操作…" autocomplete="off">
+      <kbd>ESC</kbd>
+    </div>
+    <ul class="admin-cmd-list" id="adminCmdList"></ul>
+    <div class="admin-cmd-foot">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span>
+      <span><kbd>Enter</kbd> 跳转</span>
+      <span><kbd>Esc</kbd> 关闭</span>
+    </div>
   </div>
-  <script>
-  window.addEventListener('load', function() {
-    if (typeof Quill === 'undefined') {
-      console.warn('Quill编辑器CDN加载失败，编辑器功能将不可用');
-      document.querySelectorAll('#editor-container').forEach(function(el) {
-        el.innerHTML = '<div style="padding:20px;color:#999;text-align:center;">⚠️ 编辑器组件加载失败，请刷新页面重试</div>';
-      });
+</div>
+
+<script>
+window.addEventListener('load', function() {
+  if (typeof Quill === 'undefined') {
+    document.querySelectorAll('#editor-container').forEach(function(el) {
+      el.innerHTML = '<div style="padding:20px;color:var(--text-muted);text-align:center;">⚠️ 编辑器组件加载失败，请刷新页面重试</div>';
+    });
+  }
+});
+</script>
+<script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>" defer></script>
+<script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>" defer></script>
+<script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/admin.js') : '/js/admin.js' %>"></script>
+<script>
+// ============ 后台通知中心（铃铛） ============
+(function() {
+  var notifyRoot = document.getElementById('admin-notify');
+  if (!notifyRoot) return;
+  var btn = document.getElementById('admin-notify-btn');
+  var badge = document.getElementById('admin-notify-badge');
+  var panel = document.getElementById('admin-notify-panel');
+  var list = document.getElementById('admin-notify-list');
+  var readAllBtn = document.getElementById('admin-notify-readall');
+
+  function formatTime(value) {
+    if (!value) return '';
+    var str = String(value);
+    if (!/[zZ]$|[+\-]\d{2}:\d{2}$/.test(str)) str = str.replace(' ', 'T') + 'Z';
+    var date = new Date(str);
+    if (isNaN(date.getTime())) return '';
+    var diff = Date.now() - date.getTime();
+    if (diff < 60000) return '刚刚';
+    if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function updateBadge(count) {
+    var value = Number(count) || 0;
+    if (value > 0) {
+      badge.textContent = value > 99 ? '99+' : String(value);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
     }
-  });
-  </script>
-  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/utils.js') : '/js/utils.js' %>"></script>
-  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>" defer></script>
-  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>" defer></script>
-  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/admin.js') : '/js/admin.js' %>"></script>
-  <script>
-  // ============ 后台通知中心（铃铛） ============
-  (function() {
-    var notifyRoot = document.getElementById('admin-notify');
-    if (!notifyRoot) return;
-    var btn = document.getElementById('admin-notify-btn');
-    var badge = document.getElementById('admin-notify-badge');
-    var panel = document.getElementById('admin-notify-panel');
-    var list = document.getElementById('admin-notify-list');
-    var readAllBtn = document.getElementById('admin-notify-readall');
+  }
 
-    // SQLite CURRENT_TIMESTAMP 为 UTC，补 Z 后再本地化；列表内展示相对时间
-    function formatTime(value) {
-      if (!value) return '';
-      var str = String(value);
-      if (!/[zZ]$|[+\-]\d{2}:\d{2}$/.test(str)) str = str.replace(' ', 'T') + 'Z';
-      var date = new Date(str);
-      if (isNaN(date.getTime())) return '';
-      var diff = Date.now() - date.getTime();
-      if (diff < 60000) return '刚刚';
-      if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
-      if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
-      return date.toLocaleString('zh-CN', { hour12: false });
+  function refreshBadge() {
+    fetch('/api/notifications/unread-count', { headers: { Accept: 'application/json' } })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data && data.success && data.data) updateBadge(data.data.count);
+      })
+      .catch(function() {});
+  }
+
+  function markRead(id) {
+    fetch('/api/notifications/' + encodeURIComponent(id) + '/read', { method: 'PATCH', headers: { Accept: 'application/json' } })
+      .then(function() { refreshBadge(); })
+      .catch(function() {});
+  }
+
+  function renderList(items) {
+    list.innerHTML = '';
+    if (!items || items.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'admin-notify-empty';
+      empty.textContent = '暂无通知';
+      list.appendChild(empty);
+      return;
     }
-
-    function updateBadge(count) {
-      var value = Number(count) || 0;
-      if (value > 0) {
-        badge.textContent = value > 99 ? '99+' : String(value);
-        badge.hidden = false;
-      } else {
-        badge.hidden = true;
-      }
-    }
-
-    function refreshBadge() {
-      fetch('/api/notifications/unread-count', { headers: { Accept: 'application/json' } })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          if (data && data.success && data.data) updateBadge(data.data.count);
-        })
-        .catch(function() {});
-    }
-
-    function markRead(id) {
-      fetch('/api/notifications/' + encodeURIComponent(id) + '/read', { method: 'PATCH', headers: { Accept: 'application/json' } })
-        .then(function() { refreshBadge(); })
-        .catch(function() {});
-    }
-
-    function renderList(items) {
-      list.innerHTML = '';
-      if (!items || items.length === 0) {
-        var empty = document.createElement('div');
-        empty.className = 'admin-notify-empty';
-        empty.textContent = '暂无通知';
-        list.appendChild(empty);
-        return;
-      }
-      items.forEach(function(n) {
-        var item = document.createElement('div');
-        item.className = 'admin-notify-item' + (n.is_read ? '' : ' is-unread');
-
-        var title = document.createElement('div');
-        title.className = 'admin-notify-item-title';
-        title.textContent = n.title || '通知';
-
-        var content = document.createElement('div');
-        content.className = 'admin-notify-item-content';
-        content.textContent = n.content || '';
-
-        var time = document.createElement('div');
-        time.className = 'admin-notify-item-time';
-        time.textContent = formatTime(n.created_at);
-
-        item.appendChild(title);
-        item.appendChild(content);
-        item.appendChild(time);
-
-        if (n.link) {
-          item.classList.add('is-link');
-          item.addEventListener('click', function() {
-            if (!n.is_read) markRead(n.id);
-            window.location.href = n.link;
-          });
-        } else {
-          item.addEventListener('click', function() {
-            if (!n.is_read) {
-              markRead(n.id);
-              n.is_read = 1;
-              item.classList.remove('is-unread');
-            }
-          });
-        }
-        list.appendChild(item);
-      });
-    }
-
-    function loadNotifications() {
-      fetch('/api/notifications?limit=10', { headers: { Accept: 'application/json' } })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-          if (!data || !data.success || !data.data) return;
-          renderList(data.data.notifications || []);
-          updateBadge(data.data.unread_count);
-        })
-        .catch(function() {
-          list.innerHTML = '<div class="admin-notify-empty">通知加载失败</div>';
+    items.forEach(function(n) {
+      var item = document.createElement('div');
+      item.className = 'admin-notify-item' + (n.is_read ? '' : ' is-unread');
+      var title = document.createElement('div');
+      title.className = 'admin-notify-item-title';
+      title.textContent = n.title || '通知';
+      var content = document.createElement('div');
+      content.className = 'admin-notify-item-content';
+      content.textContent = n.content || '';
+      var time = document.createElement('div');
+      time.className = 'admin-notify-item-time';
+      time.textContent = formatTime(n.created_at);
+      item.appendChild(title);
+      item.appendChild(content);
+      item.appendChild(time);
+      if (n.link) {
+        item.classList.add('is-link');
+        item.addEventListener('click', function() {
+          if (!n.is_read) markRead(n.id);
+          window.location.href = n.link;
         });
-    }
-
-    btn.addEventListener('click', function(event) {
-      event.stopPropagation();
-      panel.hidden = !panel.hidden;
-      if (!panel.hidden) loadNotifications();
+      } else {
+        item.addEventListener('click', function() {
+          if (!n.is_read) {
+            markRead(n.id);
+            n.is_read = 1;
+            item.classList.remove('is-unread');
+          }
+        });
+      }
+      list.appendChild(item);
     });
+  }
 
-    readAllBtn.addEventListener('click', function(event) {
-      event.stopPropagation();
-      fetch('/api/notifications/read-all', { method: 'PATCH', headers: { Accept: 'application/json' } })
-        .then(function() {
-          updateBadge(0);
-          loadNotifications();
-        })
-        .catch(function() {});
-    });
+  function loadNotifications() {
+    fetch('/api/notifications?limit=10', { headers: { Accept: 'application/json' } })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (!data || !data.success || !data.data) return;
+        renderList(data.data.notifications || []);
+        updateBadge(data.data.unread_count);
+      })
+      .catch(function() {
+        list.innerHTML = '<div class="admin-notify-empty">通知加载失败</div>';
+      });
+  }
 
-    document.addEventListener('click', function(event) {
-      if (!panel.hidden && !notifyRoot.contains(event.target)) panel.hidden = true;
-    });
-    document.addEventListener('keydown', function(event) {
-      if (event.key === 'Escape') panel.hidden = true;
-    });
+  btn.addEventListener('click', function(event) {
+    event.stopPropagation();
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) loadNotifications();
+  });
 
-    refreshBadge();
-    // 每 60 秒刷新未读数（页面不可见时跳过，节省请求）
-    setInterval(function() {
-      if (document.visibilityState === 'visible') refreshBadge();
-    }, 60000);
-  })();
-  </script>
+  readAllBtn.addEventListener('click', function(event) {
+    event.stopPropagation();
+    fetch('/api/notifications/read-all', { method: 'PATCH', headers: { Accept: 'application/json' } })
+      .then(function() { updateBadge(0); loadNotifications(); })
+      .catch(function() {});
+  });
+
+  document.addEventListener('click', function(event) {
+    if (!panel.hidden && !notifyRoot.contains(event.target)) panel.hidden = true;
+  });
+  document.addEventListener('keydown', function(event) {
+    if (event.key === 'Escape') panel.hidden = true;
+  });
+
+  refreshBadge();
+  setInterval(function() {
+    if (document.visibilityState === 'visible') refreshBadge();
+  }, 60000);
+})();
+</script>
 </body>
 </html>

@@ -1522,6 +1522,17 @@ function createTables(db) {
     source_type TEXT NOT NULL DEFAULT 'url',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
+
+  // 用户个性化主题与后台导航偏好表（零 ALTER TABLE 伴生表，支持云端同步与跨设备生效）
+  db.run(`CREATE TABLE IF NOT EXISTS user_theme_prefs (
+    user_id INTEGER PRIMARY KEY,
+    theme_json TEXT DEFAULT '{}',
+    custom_css TEXT DEFAULT '',
+    presets_json TEXT DEFAULT '[]',
+    admin_nav_json TEXT DEFAULT '{}',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
 }
 
 module.exports = { createTables };

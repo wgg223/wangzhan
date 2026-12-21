@@ -1,0 +1,484 @@
+<%# ===== 页面模板：admin/settings-appearance.ejs ===== %>
+<%# 后台 - 外观与主题工坊（左右分栏实时预览 + 全站默认主题 + Logo/背景 + 访客开关 + 自定义 CSS） %>
+<%
+  var st = (typeof siteTheme !== 'undefined' && siteTheme) ? siteTheme : {};
+  var palette = (typeof accentPalette !== 'undefined' && accentPalette) ? accentPalette : [];
+  var cssVal = typeof siteCustomCss !== 'undefined' ? siteCustomCss : '';
+  var cssMax = typeof maxCssLen !== 'undefined' ? maxCssLen : 32768;
+  var _presets = [
+    { key: 'enterprise', name: '大厂极简', desc: 'Vercel / Linear 科技蓝' },
+    { key: 'editorial', name: '杂志人文', desc: '暖纸阅读风' },
+    { key: 'glass', name: '现代毛玻璃', desc: '通透磨砂层次' },
+    { key: 'anime', name: '樱花经典', desc: '原版粉紫星光' }
+  ];
+%>
+<div class="admin-page">
+  <div class="page-header">
+    <div>
+      <h1>系统设置</h1>
+      <p class="page-desc">配置全站默认视觉风格、品牌主色、Logo/背景图、用户自定义权限及全站自定义 CSS</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-small" onclick="if(window.SiteTheme) window.SiteTheme.openDrawer();">🎨 打开个人外观抽屉</button>
+      <a href="/" target="_blank" rel="noopener" class="btn btn-small">↗ 前台预览</a>
+    </div>
+  </div>
+
+  <%- include('./_settings-tabs', { activeTab: 'appearance' }) %>
+
+  <% if (typeof success !== 'undefined' && success) { %>
+    <div class="alert alert-success" role="status">✓ 全站外观与主题设置已保存并即时生效</div>
+  <% } %>
+
+  <form action="/admin/settings/appearance" method="POST" id="appearanceStudioForm" class="studio-grid">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+    <!-- 左栏：配置面板 -->
+    <div class="studio-controls">
+      <!-- 1. 风格预设与明暗默认 -->
+      <div class="settings-card">
+        <div class="settings-card-head">
+          <h2>🎨 全站默认视觉风格</h2>
+          <span class="settings-card-tag">游客与新用户首屏生效</span>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_preset">默认风格预设</label>
+            <select id="st_preset" name="preset">
+              <% _presets.forEach(function(p) { %>
+                <option value="<%= p.key %>" <%= st.preset === p.key ? 'selected' : '' %>><%= p.name %> — <%= p.desc %></option>
+              <% }); %>
+            </select>
+          </div>
+          <div class="form-group half">
+            <label for="st_defaultMode">默认明暗模式</label>
+            <select id="st_defaultMode" name="defaultMode">
+              <option value="system" <%= st.defaultMode === 'system' ? 'selected' : '' %>>跟随访客系统（推荐）</option>
+              <option value="light" <%= st.defaultMode === 'light' ? 'selected' : '' %>>默认浅色模式</option>
+              <option value="dark" <%= st.defaultMode === 'dark' ? 'selected' : '' %>>默认深色模式</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="st_accent">品牌强调色（HEX）</label>
+          <div class="studio-color-row">
+            <% palette.forEach(function(c) { %>
+              <button type="button" class="td-color-dot studio-accent-dot<%= (st.accent || '#2563eb').toLowerCase() === c.hex.toLowerCase() ? ' is-active' : '' %>" data-accent="<%= c.hex %>" title="<%= c.name %>" style="--dot-color:<%= c.hex %>"></button>
+            <% }); %>
+            <input type="color" id="st_accent_picker" value="<%= st.accent || '#2563eb' %>" aria-label="自定义主色">
+            <input type="text" id="st_accent" name="accent" value="<%= st.accent || '#2563eb' %>" pattern="^#[0-9a-fA-F]{6}$" maxlength="7" style="width:100px;font-family:var(--font-mono);">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_radius">默认圆角</label>
+            <select id="st_radius" name="radius">
+              <option value="sharp" <%= st.radius === 'sharp' ? 'selected' : '' %>>锐利（2–8px）</option>
+              <option value="default" <%= st.radius === 'default' ? 'selected' : '' %>>标准（4–14px）</option>
+              <option value="rounded" <%= st.radius === 'rounded' ? 'selected' : '' %>>圆润（8–22px）</option>
+            </select>
+          </div>
+          <div class="form-group half">
+            <label for="st_density">界面密度</label>
+            <select id="st_density" name="density">
+              <option value="compact" <%= st.density === 'compact' ? 'selected' : '' %>>紧凑（高效运维）</option>
+              <option value="comfortable" <%= st.density === 'comfortable' ? 'selected' : '' %>>舒适（默认推荐）</option>
+              <option value="spacious" <%= st.density === 'spacious' ? 'selected' : '' %>>宽松（大屏阅读）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_contentWidth">内容最大宽度</label>
+            <select id="st_contentWidth" name="contentWidth">
+              <option value="1200" <%= String(st.contentWidth) === '1200' ? 'selected' : '' %>>标准（1200px）</option>
+              <option value="1400" <%= String(st.contentWidth) === '1400' ? 'selected' : '' %>>宽屏（1400px）</option>
+              <option value="full" <%= String(st.contentWidth) === 'full' ? 'selected' : '' %>>自适应全宽（100%）</option>
+            </select>
+          </div>
+          <div class="form-group half">
+            <label for="st_navStyle">顶栏导航风格</label>
+            <select id="st_navStyle" name="navStyle">
+              <option value="glass" <%= st.navStyle === 'glass' ? 'selected' : '' %>>玻璃悬浮（磨砂透底）</option>
+              <option value="minimal" <%= st.navStyle === 'minimal' ? 'selected' : '' %>>极简顶栏（实色细线）</option>
+              <option value="compact" <%= st.navStyle === 'compact' ? 'selected' : '' %>>紧凑单行（50px）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_fontScale">默认字号缩放</label>
+            <select id="st_fontScale" name="fontScale">
+              <option value="90" <%= String(st.fontScale) === '90' ? 'selected' : '' %>>90%（紧凑）</option>
+              <option value="100" <%= String(st.fontScale) === '100' ? 'selected' : '' %>>100%（标准）</option>
+              <option value="108" <%= String(st.fontScale) === '108' ? 'selected' : '' %>>108%（舒适）</option>
+              <option value="115" <%= String(st.fontScale) === '115' ? 'selected' : '' %>>115%（大字）</option>
+            </select>
+          </div>
+          <div class="form-group half">
+            <label for="st_adminSidebar">后台侧边栏默认配色</label>
+            <select id="st_adminSidebar" name="adminSidebar">
+              <option value="auto" <%= st.adminSidebar === 'auto' ? 'selected' : '' %>>跟随明暗模式（推荐）</option>
+              <option value="light" <%= st.adminSidebar === 'light' ? 'selected' : '' %>>浅色极简</option>
+              <option value="dark" <%= st.adminSidebar === 'dark' ? 'selected' : '' %>>锁定深空炭黑</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_motion">全局动效强度</label>
+            <select id="st_motion" name="motion">
+              <option value="full" <%= st.motion === 'full' ? 'selected' : '' %>>完整丝滑动效</option>
+              <option value="reduced" <%= st.motion === 'reduced' ? 'selected' : '' %>>减弱动效</option>
+              <option value="none" <%= st.motion === 'none' ? 'selected' : '' %>>极速关闭动效</option>
+            </select>
+          </div>
+          <div class="form-group half">
+            <label for="st_font">默认字体</label>
+            <select id="st_font" name="font">
+              <option value="default" <%= st.font === 'default' ? 'selected' : '' %>>系统现代无衬线（Inter）</option>
+              <option value="pingfang" <%= st.font === 'pingfang' ? 'selected' : '' %>>苹方</option>
+              <option value="yahei" <%= st.font === 'yahei' ? 'selected' : '' %>>微软雅黑</option>
+              <option value="heiti" <%= st.font === 'heiti' ? 'selected' : '' %>>黑体</option>
+              <option value="songti" <%= st.font === 'songti' ? 'selected' : '' %>>宋体（衬线）</option>
+              <option value="serif" <%= st.font === 'serif' ? 'selected' : '' %>>Georgia 衬线</option>
+              <option value="mono" <%= st.font === 'mono' ? 'selected' : '' %>>等宽代码字体</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. 品牌 Logo 与背景 -->
+      <div class="settings-card">
+        <div class="settings-card-head">
+          <h2>🖼️ 品牌 Logo 与默认背景</h2>
+          <span class="settings-card-tag">纯色 / 渐变 / 自定义图</span>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label>网站 Logo</label>
+            <div class="studio-media-box">
+              <% if (settings.logo) { %>
+                <img src="<%= settings.logo %>" alt="网站Logo" id="logo-preview">
+              <% } else { %>
+                <div class="studio-media-empty" id="logo-preview">未设置 Logo</div>
+              <% } %>
+            </div>
+            <div class="input-with-action" style="margin-top:8px;">
+              <input type="file" id="logo-upload" accept="image/*">
+              <button type="button" class="btn btn-small" onclick="studioUploadLogo()">上传</button>
+              <button type="button" class="btn btn-small" onclick="studioClearLogo()">清除</button>
+            </div>
+            <input type="hidden" id="logo" name="logo" value="<%= settings.logo || '' %>">
+          </div>
+          <div class="form-group half">
+            <label>默认背景图片（上传或 URL）</label>
+            <div class="studio-media-box">
+              <% if (settings.background_image) { %>
+                <img src="<%= settings.background_image %>" alt="背景图片" id="bg-preview">
+              <% } else { %>
+                <div class="studio-media-empty" id="bg-preview">未设置背景图</div>
+              <% } %>
+            </div>
+            <div class="input-with-action" style="margin-top:8px;">
+              <input type="file" id="bg-upload" accept="image/*">
+              <button type="button" class="btn btn-small" onclick="studioUploadBg()">上传</button>
+              <button type="button" class="btn btn-small" onclick="studioClearBg()">清除</button>
+            </div>
+            <input type="hidden" id="background_image" name="background_image" value="<%= settings.background_image || '' %>">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_bgType">背景类型</label>
+            <select id="st_bgType" name="bgType">
+              <option value="solid" <%= st.bgType === 'solid' ? 'selected' : '' %>>纯净底色（推荐）</option>
+              <option value="gradient" <%= st.bgType === 'gradient' ? 'selected' : '' %>>柔和渐变</option>
+              <option value="image" <%= st.bgType === 'image' ? 'selected' : '' %>>自定义图片</option>
+            </select>
+          </div>
+          <div class="form-group half">
+            <label for="st_bgValue">渐变方案 / 背景图 URL</label>
+            <input type="text" id="st_bgValue" name="bgValue" value="<%= st.bgValue || '' %>" placeholder="slate|ocean|aurora|sunset|midnight 或图片 URL">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="st_bgOpacity">背景透明度：<strong id="stBgOpacityLabel"><%= st.bgOpacity %></strong>%</label>
+            <input type="range" id="st_bgOpacity" name="bgOpacity" min="0" max="85" value="<%= st.bgOpacity %>" style="width:100%;accent-color:var(--primary);">
+          </div>
+          <div class="form-group half">
+            <label for="st_bgBlur">毛玻璃模糊度：<strong id="stBgBlurLabel"><%= st.bgBlur %></strong>px</label>
+            <input type="range" id="st_bgBlur" name="bgBlur" min="0" max="24" value="<%= st.bgBlur %>" style="width:100%;accent-color:var(--primary);">
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. 用户自定义权限控制 -->
+      <div class="settings-card">
+        <div class="settings-card-head">
+          <h2>🔐 访客 / 用户自定义权限</h2>
+          <span class="settings-card-tag">双层主题控制</span>
+        </div>
+        <div class="security-switches-grid">
+          <label class="inline-check">
+            <input type="checkbox" name="allowUserCustomize" value="1" <%= st.allowUserCustomize !== false ? 'checked' : '' %>>
+            <span><strong>允许用户自定义外观</strong>（关闭后全站强制使用管理员默认风格，仅保留语言切换）</span>
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" name="allowUserCustomCss" value="1" <%= st.allowUserCustomCss !== false ? 'checked' : '' %>>
+            <span><strong>允许已登录用户编写个人自定义 CSS</strong>（仅对自己生效，服务端自动安全过滤危险指令）</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 4. 全站自定义 CSS -->
+      <div class="settings-card">
+        <div class="settings-card-head">
+          <h2>🧩 全站自定义 CSS</h2>
+          <span class="settings-card-tag" id="cssCharCount"><%= cssVal.length %> / <%= cssMax %></span>
+        </div>
+        <p class="field-hint" style="margin-bottom:8px;">
+          会注入全站所有页面（<code>&lt;style id="site-custom-css"&gt;</code>）。服务端保存时会自动拦截
+          <code>&lt;/style&gt;</code>、<code>@import</code>、<code>expression()</code>、<code>javascript:</code> 等高风险指令。
+        </p>
+        <textarea id="site_custom_css" name="site_custom_css" rows="10" class="studio-css-editor" maxlength="<%= cssMax %>" placeholder="/* 例如：微调卡片圆角或隐藏特定元素 */&#10;.article-card {&#10;  border-color: var(--border-color);&#10;}"><%= cssVal %></textarea>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="button" class="btn btn-small" id="studioClearCssBtn">清空 CSS</button>
+        </div>
+      </div>
+
+      <div class="form-actions" style="position:sticky;bottom:16px;z-index:10;background:var(--bg-card);border:1px solid var(--border-color);padding:12px 16px;border-radius:var(--radius-md);box-shadow:var(--shadow-md);display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:12px;color:var(--text-muted);">保存后立即对游客与未自定义的用户生效</span>
+        <button type="submit" class="btn btn-primary" id="studioSaveBtn">保存全站外观设置</button>
+      </div>
+    </div>
+
+    <!-- 右栏：实时交互预览舞台 -->
+    <aside class="studio-preview-col">
+      <div class="studio-preview-sticky">
+        <div class="studio-preview-head">
+          <span>实时效果预览</span>
+          <div class="td-segmented" style="width:120px;">
+            <button type="button" class="td-seg-btn is-active" data-pv-mode="light">浅色</button>
+            <button type="button" class="td-seg-btn" data-pv-mode="dark">深色</button>
+          </div>
+        </div>
+        <div class="studio-preview-stage" id="studioPreviewStage">
+          <div class="pv-nav">
+            <strong class="pv-logo"><%= settings.site_name || 'this web' %></strong>
+            <div class="pv-links">
+              <span class="pv-active">首页</span>
+              <span>文章</span>
+              <span>社区</span>
+            </div>
+            <span class="pv-avatar">A</span>
+          </div>
+          <div class="pv-body">
+            <div class="pv-kpi-row">
+              <div class="pv-kpi">
+                <span class="pv-kpi-label">日活跃用户</span>
+                <strong class="pv-kpi-num tabular-nums">12,480</strong>
+              </div>
+              <div class="pv-kpi">
+                <span class="pv-kpi-label">内容发布量</span>
+                <strong class="pv-kpi-num tabular-nums">3,296</strong>
+              </div>
+            </div>
+            <div class="pv-card">
+              <div class="pv-card-title">大厂级极简设计规范</div>
+              <p class="pv-card-desc">高对比 Slate 灰阶、1px 细线边框与克制微影，支持任意主色与圆角密度实时联动。</p>
+              <div class="pv-actions">
+                <button type="button" class="pv-btn-primary">主要按钮</button>
+                <button type="button" class="pv-btn-secondary">次要操作</button>
+                <span class="pv-badge">已发布</span>
+              </div>
+            </div>
+            <div class="pv-table">
+              <div class="pv-tr pv-th"><span>项目</span><span>状态</span><span>更新时间</span></div>
+              <div class="pv-tr"><span>前端设计系统</span><span class="pv-dot-ok">● 运行中</span><span class="tabular-nums">刚刚</span></div>
+              <div class="pv-tr"><span>管理后台升级</span><span class="pv-dot-ok">● 正常</span><span class="tabular-nums">2 分钟前</span></div>
+            </div>
+            <input type="text" class="pv-input" value="聚焦预览输入框状态" readonly>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </form>
+</div>
+
+<script>
+(function() {
+  var stage = document.getElementById('studioPreviewStage');
+  var form = document.getElementById('appearanceStudioForm');
+  if (!stage || !form) return;
+
+  var pvDark = false;
+  var accentInput = document.getElementById('st_accent');
+  var accentPicker = document.getElementById('st_accent_picker');
+  var presetSel = document.getElementById('st_preset');
+  var radiusSel = document.getElementById('st_radius');
+  var densitySel = document.getElementById('st_density');
+  var cssEditor = document.getElementById('site_custom_css');
+  var cssCount = document.getElementById('cssCharCount');
+  var maxLen = <%= cssMax %>;
+
+  function mixColor(hex, toWhite, ratio) {
+    var m = /^#([0-9a-f]{6})$/i.exec(hex);
+    if (!m) return hex;
+    var n = parseInt(m[1], 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    var t = toWhite ? 255 : 0;
+    var nr = Math.round(r * (1 - ratio) + t * ratio);
+    var ng = Math.round(g * (1 - ratio) + t * ratio);
+    var nb = Math.round(b * (1 - ratio) + t * ratio);
+    return '#' + [nr, ng, nb].map(function(c) { return ('0' + c.toString(16)).slice(-2); }).join('');
+  }
+
+  function updatePreview() {
+    var accent = /^#[0-9a-f]{6}$/i.test(accentInput.value) ? accentInput.value : '#2563eb';
+    var preset = presetSel.value;
+    var radiusMap = { sharp: '3px', default: '8px', rounded: '16px' };
+    var padMap = { compact: '10px', comfortable: '14px', spacious: '20px' };
+
+    stage.style.setProperty('--pv-primary', accent);
+    stage.style.setProperty('--pv-primary-bg', pvDark ? 'rgba(59,130,246,0.16)' : mixColor(accent, true, 0.9));
+    stage.style.setProperty('--pv-radius', radiusMap[radiusSel.value] || '8px');
+    stage.style.setProperty('--pv-pad', padMap[densitySel.value] || '14px');
+    stage.classList.toggle('is-dark', pvDark);
+    stage.setAttribute('data-pv-preset', preset);
+  }
+
+  document.querySelectorAll('.studio-accent-dot').forEach(function(dot) {
+    dot.addEventListener('click', function() {
+      var hex = dot.getAttribute('data-accent');
+      accentInput.value = hex;
+      accentPicker.value = hex;
+      document.querySelectorAll('.studio-accent-dot').forEach(function(d) { d.classList.remove('is-active'); });
+      dot.classList.add('is-active');
+      updatePreview();
+    });
+  });
+
+  accentPicker.addEventListener('input', function() {
+    accentInput.value = accentPicker.value;
+    document.querySelectorAll('.studio-accent-dot').forEach(function(d) {
+      d.classList.toggle('is-active', d.getAttribute('data-accent').toLowerCase() === accentPicker.value.toLowerCase());
+    });
+    updatePreview();
+  });
+
+  accentInput.addEventListener('input', function() {
+    if (/^#[0-9a-f]{6}$/i.test(accentInput.value)) {
+      accentPicker.value = accentInput.value;
+      updatePreview();
+    }
+  });
+
+  [presetSel, radiusSel, densitySel].forEach(function(el) {
+    if (el) el.addEventListener('change', updatePreview);
+  });
+
+  document.querySelectorAll('[data-pv-mode]').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      pvDark = btn.getAttribute('data-pv-mode') === 'dark';
+      document.querySelectorAll('[data-pv-mode]').forEach(function(b) {
+        b.classList.toggle('is-active', b === btn);
+      });
+      updatePreview();
+    });
+  });
+
+  var opRange = document.getElementById('st_bgOpacity');
+  var blRange = document.getElementById('st_bgBlur');
+  if (opRange) opRange.addEventListener('input', function() {
+    document.getElementById('stBgOpacityLabel').textContent = opRange.value;
+  });
+  if (blRange) blRange.addEventListener('input', function() {
+    document.getElementById('stBgBlurLabel').textContent = blRange.value;
+  });
+
+  if (cssEditor && cssCount) {
+    cssEditor.addEventListener('input', function() {
+      cssCount.textContent = cssEditor.value.length + ' / ' + maxLen;
+    });
+  }
+
+  var clearCssBtn = document.getElementById('studioClearCssBtn');
+  if (clearCssBtn && cssEditor) {
+    clearCssBtn.addEventListener('click', function() {
+      cssEditor.value = '';
+      if (cssCount) cssCount.textContent = '0 / ' + maxLen;
+    });
+  }
+
+  // Logo / 背景上传
+  function uploadAsset(fileInputId, url, hiddenId, previewId, emptyText) {
+    var input = document.getElementById(fileInputId);
+    if (!input || !input.files || !input.files[0]) {
+      if (window.showToast) showToast('请先选择图片文件', 'warning');
+      return;
+    }
+    var fd = new FormData();
+    fd.append(fileInputId === 'logo-upload' ? 'logo' : 'background', input.files[0]);
+    fetch(url, { method: 'POST', body: fd })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data && data.success) {
+          document.getElementById(hiddenId).value = data.url;
+          var prev = document.getElementById(previewId);
+          var img = document.createElement('img');
+          img.id = previewId;
+          img.src = data.url;
+          img.alt = emptyText;
+          if (prev && prev.parentNode) prev.parentNode.replaceChild(img, prev);
+          if (window.showToast) showToast('上传成功，记得保存设置', 'success');
+        } else if (window.showToast) {
+          showToast('上传失败: ' + ((data && data.error) || '未知错误'), 'error');
+        }
+      })
+      .catch(function(err) {
+        if (window.showToast) showToast('上传出错: ' + err.message, 'error');
+      });
+  }
+
+  window.studioUploadLogo = function() {
+    uploadAsset('logo-upload', '/admin/upload-logo', 'logo', 'logo-preview', '网站Logo');
+  };
+  window.studioUploadBg = function() {
+    uploadAsset('bg-upload', '/admin/upload-background', 'background_image', 'bg-preview', '背景图片');
+  };
+  window.studioClearLogo = function() {
+    document.getElementById('logo').value = '';
+    var prev = document.getElementById('logo-preview');
+    if (prev && prev.parentNode) {
+      var d = document.createElement('div');
+      d.id = 'logo-preview';
+      d.className = 'studio-media-empty';
+      d.textContent = '未设置 Logo';
+      prev.parentNode.replaceChild(d, prev);
+    }
+  };
+  window.studioClearBg = function() {
+    document.getElementById('background_image').value = '';
+    var prev = document.getElementById('bg-preview');
+    if (prev && prev.parentNode) {
+      var d = document.createElement('div');
+      d.id = 'bg-preview';
+      d.className = 'studio-media-empty';
+      d.textContent = '未设置背景图';
+      prev.parentNode.replaceChild(d, prev);
+    }
+  };
+
+  updatePreview();
+})();
+</script>

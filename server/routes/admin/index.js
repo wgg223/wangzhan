@@ -29,6 +29,7 @@ const imageShareRouter = require('./image-share');
 const mediaRouter = require('./media');
 const messagesRouter = require('./messages');
 const settingsBasicRouter = require('./settings-basic');
+const settingsAppearanceRouter = require('./settings-appearance');
 const settingsSmtpRouter = require('./settings-smtp');
 const settingsAgreementRouter = require('./settings-agreement');
 const settingsPopupRouter = require('./settings-popup');
@@ -119,6 +120,7 @@ router.use(settingsRouter);
 router.use(pagesRouter);
 // ---------- 设置模块子路由（需 settings.manage 权限，与主 settings.js 对齐） ----------
 router.use('/settings/basic', hasPermission('settings.manage'), settingsBasicRouter);
+router.use('/settings/appearance', hasPermission('settings.manage'), settingsAppearanceRouter);
 router.use('/settings/smtp', hasPermission('settings.manage'), settingsSmtpRouter);
 router.use('/settings/agreement', hasPermission('settings.manage'), settingsAgreementRouter);
 router.use('/settings/popup', hasPermission('settings.manage'), settingsPopupRouter);

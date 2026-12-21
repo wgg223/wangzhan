@@ -80,15 +80,11 @@ router.post('/', (req, res) => {
   // 显式规范复选框布尔值，解决取消勾选时无法保存为 '0' 的问题
   const asBoolFlag = (val) => (val === '1' || val === 'true' || val === true ? '1' : '0');
 
-  upsertSettings(db, {
+  const basicPatch = {
     site_name,
     site_description,
     site_keywords,
     site_url,
-    logo,
-    site_logo,
-    site_favicon,
-    background_image,
     icp_beian: icpVal,
     icp_number: icpVal,
     icp_link: icpLinkVal,
@@ -116,7 +112,13 @@ router.post('/', (req, res) => {
     date_format,
     posts_per_page,
     theme
-  });
+  };
+  if (logo !== undefined) basicPatch.logo = logo;
+  if (site_logo !== undefined) basicPatch.site_logo = site_logo;
+  if (site_favicon !== undefined) basicPatch.site_favicon = site_favicon;
+  if (background_image !== undefined) basicPatch.background_image = background_image;
+
+  upsertSettings(db, basicPatch);
 
   safeLogActivity(db, {
     user_id: req.session.user.id,

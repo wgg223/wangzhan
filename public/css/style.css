@@ -60,31 +60,31 @@ img {
    ============================================ */
 header {
   background: var(--header-bg);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
   contain: layout style;
-  box-shadow: var(--shadow-xs);
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  border-bottom: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--border-color);
   transition: var(--transition-base);
 }
 
 .nav-container {
-  max-width: 1200px;
+  max-width: var(--container-max-width, 1200px);
   margin: 0 auto;
   padding: 0 var(--space-6);
-  height: 64px;
+  height: var(--header-height, 60px);
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 16px;
 }
 
 .nav-left {
   display: flex;
   align-items: center;
-  gap: 32px;
+  gap: 28px;
 }
 
 .nav-right {
@@ -94,19 +94,20 @@ header {
 }
 
 .logo a {
-  font-size: var(--text-2xl);
-  font-weight: 800;
-  color: var(--primary);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--text-primary);
   text-decoration: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.025em;
 }
 
 .logo img.site-logo {
-  height: 32px;
+  height: 28px;
   width: auto;
+  border-radius: var(--radius-xs);
 }
 
 .nav-main {
@@ -123,19 +124,19 @@ header {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 6px 11px;
   color: var(--text-secondary);
-  font-size: var(--text-md);
+  font-size: var(--text-base);
   font-weight: 500;
   text-decoration: none;
-  border-radius: 8px;
-  transition: var(--transition-base);
+  border-radius: var(--radius-sm);
+  transition: var(--transition-fast);
   white-space: nowrap;
 }
 
 .nav-main li a:hover {
-  color: var(--primary);
-  background: var(--primary-bg);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
 }
 
 .nav-main li a.active {
@@ -145,15 +146,7 @@ header {
 }
 
 .nav-main li a.active::after {
-  content: '';
-  position: absolute;
-  bottom: 2px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 16px;
-  height: 2px;
-  background: var(--primary);
-  border-radius: 1px;
+  display: none;
 }
 
 /* 导航下拉菜单 */
@@ -417,7 +410,7 @@ header {
    ============================================ */
 main {
   flex: 1;
-  max-width: 1200px;
+  max-width: var(--container-max-width, 1200px);
   margin: 0 auto;
   padding: var(--space-8) var(--space-6);
   width: 100%;
@@ -2257,7 +2250,7 @@ pre code {
 /* 响应式容器 */
 .container-responsive {
   width: 100%;
-  max-width: 1200px;
+  max-width: var(--container-max-width, 1200px);
   margin: 0 auto;
   padding: 0 var(--space-4);
 }

@@ -3,9 +3,13 @@
 <% var active = 'settings-agreement' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>用户协议与隐私政策</h1>
-    <p class="page-desc">编辑注册页面的用户协议、隐私政策和账户注销协议内容</p>
+    <div>
+      <h1>系统设置</h1>
+      <p class="page-desc">编辑注册页面的用户协议、隐私政策和账户注销协议内容</p>
+    </div>
   </div>
+
+  <%- include('./_settings-tabs', { activeTab: 'agreement' }) %>
 
   <% if (typeof success !== 'undefined' && success) { %>
     <div class="alert alert-success">协议设置已保存</div>

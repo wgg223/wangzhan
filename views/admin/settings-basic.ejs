@@ -19,14 +19,16 @@
 <div class="admin-page">
   <div class="page-header">
     <div>
-      <h1>基础设置</h1>
-      <p class="page-desc">配置站点基本信息、外观样式、工信部/公安联网备案公示与安全验证策略</p>
+      <h1>系统设置</h1>
+      <p class="page-desc">配置站点基本信息、工信部/公安联网备案公示与安全验证策略</p>
     </div>
     <div class="actions">
-      <a href="/admin/settings" class="btn btn-small">🌐 网站总设置 / SMTP / CDN</a>
-      <a href="/" target="_blank" rel="noopener" class="btn btn-small">🏠 前台预览</a>
+      <a href="/admin/settings/appearance" class="btn btn-small">🎨 外观与主题工坊</a>
+      <a href="/" target="_blank" rel="noopener" class="btn btn-small">↗ 前台预览</a>
     </div>
   </div>
+
+  <%- include('./_settings-tabs', { activeTab: 'basic' }) %>
 
   <% if (typeof success !== 'undefined' && success) { %>
     <div class="alert alert-success" role="status">✓ 基础设置已保存并立即生效</div>

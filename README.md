@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.21-4** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.21-5** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -200,6 +200,14 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.21-5 (2026-12-21)
+
+**全站 CSS 大厂极简重构、双层云端主题自定义引擎与管理后台全面升级**
+
+- **大厂极简设计系统（Vercel / Linear 风格）**：重构 [variables.css](public/css/variables.css)（高对比 Slate 灰阶 + 科技蓝 `#2563eb` / 暗色 `#3b82f6` + 1px 细线边框 + 克制微影），完整覆盖暗色模式及圆角/密度/页宽/动效/背景/`editorial`/`glass` 等修饰符；原粉紫星光与糖果渐变完整收敛至 [anime-theme.css](public/css/anime-theme.css) 的 `:root[data-style-preset="anime"]` 下，可随时一键切回；精简前台顶栏（字体选择器收纳进外观抽屉）。
+- **双层云端主题自定义引擎（零 `ALTER TABLE`）**：新增伴生表 `user_theme_prefs`、[site-theme.js](server/utils/site-theme.js)（配置规范化与自定义 CSS XSS 安全清洗）及 [theme-prefs.js](server/routes/theme-prefs.js)（`GET/PUT/DELETE /api/theme-prefs`）；新增 [theme-head.ejs](views/partials/theme-head.ejs) 覆盖 12 个公共/独立模板实现零闪烁首屏注入（Zero-FOUC）；[site-settings.js](public/js/site-settings.js) 升级为右侧滑出外观工坊抽屉（明暗/4 套预设/8 色板+HEX/圆角/密度/页宽/导航/字体与缩放/纯色·渐变·图片背景/动效/多方案槽位与 JSON 导入导出/个人自定义 CSS/云端防抖同步/跨标签页联动）。
+- **管理后台全面升级与统一系统设置**：新增 [_settings-tabs.ejs](views/admin/_settings-tabs.ejs) 将 7 个设置子页收拢为顶部统一 Tab 栏（旧 URL 100% 兼容）；新增独立左右分栏实时预览「外观与主题工坊」（[settings-appearance.ejs](views/admin/settings-appearance.ejs)）；重构 [admin/layout.ejs](views/admin/layout.ejs)、[admin.js](public/js/admin.js) 与 [admin.css](public/css/admin.css)（可折叠侧边栏与分组、☆/★ 常用收藏云端同步、56px Sticky 顶栏面包屑 + `Ctrl+K` 权限感知全局模糊跳转、全后台暗色模式与 Quill 编辑器适配）；重构 [dashboard.ejs](views/admin/dashboard.ejs) KPI 卡片，清理 9 个后台页残留硬编码白底/粉紫背景，并将 `utils.js` 提前至 `<head>` 修复 `/admin/ai-chat` 的 `csrfFetch` 时序报错。
 
 ### v2026.12.21-4 (2026-12-21)
 

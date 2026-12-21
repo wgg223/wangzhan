@@ -7,7 +7,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title><%= settings.site_name || 'this web' %></title>
   <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
-  <meta name="theme-color" content="#ec4899">
+  <meta name="theme-color" content="#2563eb">
+  <%- include('../partials/theme-head') %>
   <link rel="manifest" href="/pwa/manifest.json">
   <link rel="apple-touch-icon" href="/pwa/icon-192.png">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/style.css') : '/css/style.css' %>">
@@ -20,37 +21,17 @@
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
   <style>
-    .site-bg-layer {
-      position: fixed;
-      inset: 0;
-      z-index: -2;
-      pointer-events: none;
-      background-size: cover;
-      background-position: center;
-      transform: translateZ(0);
-    }
-    .nav-font-switch select {
-      font-size: 12px; padding: 4px 6px; border-radius: 6px;
-      border: 1px solid var(--border-color, #e2e8f0);
-      background: var(--bg-primary, #fff); color: var(--text-primary, #1e293b);
-      cursor: pointer; max-width: 150px; outline: none;
-    }
-    .nav-font-switch select:hover { border-color: var(--primary); }
-    @media (max-width: 900px) { .nav-font-switch { display: none; } }
-    
     @media (max-width: 480px) {
       .nav-icon-btn {
-        width: 36px;
-        height: 36px;
-        font-size: 16px;
+        width: 34px;
+        height: 34px;
+        font-size: 15px;
       }
     }
   </style>
 </head>
 <body>
-  <% if (settings.background_image) { %>
-  <div class="site-bg-layer" aria-hidden="true" style="background-image: url('<%= settings.background_image %>');"></div>
-  <% } %>
+  <div class="site-bg-layer" aria-hidden="true"<% if (settings.background_image) { %> data-has-legacy-bg="1" style="background-image: url('<%= settings.background_image %>');"<% } %>></div>
   <header>
     <div class="nav-container">
       <div class="nav-left">
@@ -120,12 +101,8 @@
       <div class="nav-right">
         <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="菜单">☰</button>
 
-        <div class="nav-font-switch" title="切换字体">
-          <select class="site-font-select" onchange="setSiteFont(this.value)" aria-label="切换字体"></select>
-        </div>
-
         <div class="nav-settings">
-          <button class="nav-icon-btn" data-settings-btn data-i18n-title="settings.title" aria-label="设置">⚙️</button>
+          <button class="nav-icon-btn" data-settings-btn data-i18n-title="settings.title" aria-label="外观与设置">🎨</button>
           <div id="settingsPanel" class="settings-panel" hidden>
             <div class="settings-header" data-i18n="settings.title">设置</div>
             <div class="settings-section">
