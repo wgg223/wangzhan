@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同编辑）、细粒度 RBAC 权限审批以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.21-2** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.21-3** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -200,6 +200,14 @@ node --test tests/share-format.test.js          # 在线表格/文档/AI 分享�
 ---
 
 ## 版本历史
+
+### v2026.12.21-3 (2026-12-21)
+
+**修复系统更新 / 回滚 / 重启无法自动重启问题**
+
+- **PM2 托管可靠重启**：按 `pm_id` 精准执行 `pm2 restart <pm_id>`（Windows 使用 `pm2.cmd`，带 `cwd`），并增加 2 秒主动退出兜底交由 PM2 `autorestart` 拉起，彻底解决因进程改名或 `PATH` 缺失导致的重启死锁。
+- **裸 Node 消除 `EADDRINUSE`**：新增 `buildStandaloneRespawnScript`，通过 `detached` 延迟引导子进程等待旧 PID 完全退出并预留 300ms 释放端口后再拉起新进程；同步兼容 `systemd`（`INVOCATION_ID`）自动拉起。
+- **前端重连轮询修复**：移除 `waitForServerReconnect` 中过早刷新旧进程的 `attempts >= 5` 误判，确保真正检测到新进程 `startedAt` 变化或断连恢复后再刷新页面。
 
 ### v2026.12.21-2 (2026-12-21)
 

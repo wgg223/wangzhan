@@ -21,7 +21,7 @@
 const express = require('express');
 const router = express.Router();
 const { logActivity } = require('../../config/activity');
-const { queryAll } = require('../../config/database');
+const { queryAll, saveDatabase } = require('../../config/database');
 const fs = require('fs');
 const path = require('path');
 const { exec, execFile, spawn } = require('child_process');
@@ -595,10 +595,57 @@ function runNpmInstall(projectRoot) {
   });
 }
 
-// 重启服务器：优先按 PM2 应用名精准重启，回退到重启全部，再回退到直接启动
-function doRestart(projectRoot, delayMs) {
+// 识别当前进程托管方式：pm2 / systemd / standalone
+function detectProcessManager(env = process.env) {
+  const e = env || {};
+  if (e.PM2_HOME || (e.pm_id !== undefined && String(e.pm_id).trim() !== '')) {
+    return 'pm2';
+  }
+  if (e.INVOCATION_ID && String(e.INVOCATION_ID).trim() !== '') {
+    return 'systemd';
+  }
+  return 'standalone';
+}
+
+// 生成独立的延迟引导重启脚本：等待旧 PID 完全退出并多留 300ms 释放端口后再拉起新进程，彻底消除 EADDRINUSE
+function buildStandaloneRespawnScript(parentPid, execPath, args, cwd) {
+  const pid = Number(parentPid) || 0;
+  const payload = JSON.stringify({
+    parentPid: pid,
+    execPath: String(execPath || ''),
+    args: Array.isArray(args) ? args.map(String) : [],
+    cwd: String(cwd || '')
+  });
+  return [
+    `const { spawn } = require('child_process');`,
+    `const cfg = ${payload};`,
+    `const deadline = Date.now() + 8000;`,
+    `function alive(p) { if (!p) return false; try { process.kill(p, 0); return true; } catch (e) { return e && e.code === 'EPERM'; } }`,
+    `function launch() {`,
+    `  const child = spawn(cfg.execPath, cfg.args, { cwd: cfg.cwd, detached: true, stdio: 'ignore', windowsHide: true, env: process.env });`,
+    `  child.unref();`,
+    `  process.exit(0);`,
+    `}`,
+    `function wait() {`,
+    `  if (!alive(cfg.parentPid) || Date.now() >= deadline) { setTimeout(launch, 300); return; }`,
+    `  setTimeout(wait, 120);`,
+    `}`,
+    `wait();`
+  ].join('\n');
+}
+
+// 重启服务器：
+// - PM2 托管：优先精准重启当前 pm_id（带 cwd，规避项目更名导致的冲突）；2s 兜底主动退出由 PM2 autorestart 拉起
+// - systemd 托管：落盘后直接退出，交由 systemd Restart=always 拉起
+// - 裸 Node 进程：启动 detached 引导子进程等待旧 PID 退出释放端口后再拉起新进程，消除 EADDRINUSE 竞态
+function doRestart(projectRoot, delayMs = 3000) {
   setTimeout(() => {
     console.log('[system-update] 更新完成，正在重启服务器...');
+    try {
+      if (typeof saveDatabase === 'function') saveDatabase();
+    } catch (e) {
+      console.warn('[system-update] 重启前保存数据库失败:', e.message);
+    }
 
     const resolveStartArgs = () => {
       try {
@@ -612,60 +659,72 @@ function doRestart(projectRoot, delayMs) {
       return process.argv.slice(1);
     };
 
-    const spawnAndExit = () => {
-      const args = resolveStartArgs();
-      if (!args.length) {
-        console.error('[system-update] 无法解析启动参数，已跳过自动重启，请手动重启服务');
-        return;
-      }
-      console.log('[system-update] 使用 node 直接重启:', process.execPath, args.join(' '));
-      let child;
+    const manager = detectProcessManager(process.env);
+
+    if (manager === 'pm2') {
+      const pmId = process.env.pm_id !== undefined && String(process.env.pm_id).trim() !== ''
+        ? String(process.env.pm_id).trim()
+        : '';
+      const target = /^\d+$/.test(pmId) ? pmId : 'all';
+      const cmd = isWindows ? `pm2.cmd restart ${target}` : `pm2 restart ${target}`;
+      console.log(`[system-update] 检测到 PM2 托管，执行: ${cmd} (cwd=${projectRoot})`);
       try {
-        child = spawn(process.execPath, args, {
-          cwd: projectRoot,
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-          env: process.env
+        exec(cmd, { cwd: projectRoot, timeout: 10000 }, (error, stdout, stderr) => {
+          if (error) {
+            console.warn(`[system-update] ${cmd} 失败:`, error.message, (stderr || '').trim());
+            // 若 PM2 命令不可用或失败，立即退出由 PM2 autorestart 接管拉起
+            process.exit(0);
+          } else {
+            console.log('[system-update] PM2 重启命令已触发');
+          }
         });
       } catch (e) {
-        console.error('[system-update] 拉起新进程失败:', e.message, '请手动重启服务');
-        return;
+        console.warn('[system-update] 调用 PM2 命令异常:', e.message);
       }
-      let exiting = false;
-      const exitTimer = setTimeout(() => { exiting = true; process.exit(0); }, 500);
-      child.on('error', (err) => {
-        if (!exiting) clearTimeout(exitTimer);
-        console.error('[system-update] 新进程启动失败:', err.message, '当前进程继续提供服务，请手动重启');
-      });
-      child.unref();
-    };
-
-    if (process.env.PM2_HOME || process.env.pm_id) {
-      const attempts = [
-        'pm2 restart ecosystem.config.js',
-        'pm2 restart all',
-        'npx --no-install pm2 restart ecosystem.config.js'
-      ];
-      const tryNext = (i) => {
-        if (i >= attempts.length) {
-          console.error('[system-update] PM2 重启全部失败；为避免产生脱离 PM2 的孤儿进程，不再做裸进程兜底');
-          failTask('自动重启失败：PM2 重启命令全部失败，请手动执行 pm2 restart ecosystem.config.js');
-          return;
-        }
-        exec(attempts[i], (error, stdout, stderr) => {
-          if (!error) {
-            console.log('[system-update] 重启命令执行成功:', attempts[i]);
-            return;
-          }
-          console.error(`[system-update] ${attempts[i]} 失败:`, error.message, (stderr || '').trim());
-          tryNext(i + 1);
-        });
-      };
-      tryNext(0);
-    } else {
-      spawnAndExit();
+      // 双保险：若 2 秒后进程仍存活（例如 PM2 重启命令卡住或未命中），主动退出交由 PM2 autorestart 拉起
+      const exitFallback = setTimeout(() => {
+        console.log('[system-update] 2 秒兜底退出，交由 PM2 自动拉起');
+        process.exit(0);
+      }, 2000);
+      if (exitFallback.unref) exitFallback.unref();
+      return;
     }
+
+    if (manager === 'systemd') {
+      console.log('[system-update] 检测到 systemd 托管，退出以触发自动重启');
+      process.exit(0);
+      return;
+    }
+
+    const args = resolveStartArgs();
+    if (!args.length) {
+      console.error('[system-update] 无法解析启动参数，已跳过自动重启，请手动重启服务');
+      failTask('无法解析启动参数，请手动重启服务');
+      return;
+    }
+    console.log('[system-update] 裸进程模式，通过延迟引导子进程安全重启:', process.execPath, args.join(' '));
+    const script = buildStandaloneRespawnScript(process.pid, process.execPath, args, projectRoot);
+    let helper;
+    try {
+      helper = spawn(process.execPath, ['-e', script], {
+        cwd: projectRoot,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: process.env
+      });
+    } catch (e) {
+      console.error('[system-update] 启动重启引导进程失败:', e.message);
+      failTask('自动重启失败: ' + e.message);
+      return;
+    }
+    let exiting = false;
+    const exitTimer = setTimeout(() => { exiting = true; process.exit(0); }, 150);
+    helper.on('error', (err) => {
+      if (!exiting) clearTimeout(exitTimer);
+      console.error('[system-update] 重启引导进程异常:', err.message);
+    });
+    helper.unref();
   }, delayMs);
 }
 
@@ -1243,7 +1302,7 @@ router.get('/status', (req, res) => {
       nodeVersion: process.version,
       platform: process.platform,
       uptime: process.uptime(),
-      pm2Managed: Boolean(process.env.PM2_HOME || process.env.pm_id),
+      pm2Managed: detectProcessManager(process.env) === 'pm2',
       taskRunning: isTaskRunning(),
       backupCount,
       memoryRss: formatBytes(process.memoryUsage().rss),
@@ -1262,7 +1321,9 @@ router._internals = {
   pickDownloadSources,
   listBackups,
   SKIP_UPDATE_ITEMS,
-  BACKUP_ITEMS
+  BACKUP_ITEMS,
+  detectProcessManager,
+  buildStandaloneRespawnScript
 };
 
 module.exports = router;

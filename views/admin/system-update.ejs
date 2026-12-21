@@ -1176,11 +1176,15 @@ function waitForServerReconnect(prevStartedAt) {
       if (r.ok) {
         const j = await r.json().catch(() => ({}));
         const nextStartedAt = j && j.startedAt ? String(j.startedAt) : '';
-        if (sawDown || (prevStartedAt && nextStartedAt && nextStartedAt !== prevStartedAt) || attempts >= 5) {
+        const restarted = (prevStartedAt && nextStartedAt && nextStartedAt !== prevStartedAt)
+          || sawDown
+          || (!prevStartedAt && attempts >= 8);
+        if (restarted) {
           statusMsg.textContent = '服务器已恢复，正在刷新页面...';
           window.location.reload();
           return;
         }
+        statusMsg.textContent = `等待旧进程退出并重启中（${attempts}/${maxAttempts}）...`;
       } else {
         sawDown = true;
       }
