@@ -36,6 +36,9 @@ const {
   DEFAULT_HUD_INSTRUCTION
 } = require('./rp');
 const worldBookAuto = require('./world-book');
+const { getConvAdvancedConfig } = require('./advanced-config');
+const { buildUiTemplateSystemInstruction } = require('./ui-templates');
+const { buildAutoIllustInstruction } = require('./auto-illust');
 
 const HISTORY_TOKEN_WINDOW = 3000;
 // 世界书触发词扫描深度默认值：同时检查当前消息与最近 N 条消息，避免关键词出现在上一条就失配
@@ -580,6 +583,16 @@ function buildContext(db, conv, userMsg, opts = {}) {
     systemParts.push(macro(rpConfig.hud_prompt || DEFAULT_HUD_INSTRUCTION));
   }
 
+  // 会话高级功能配置（动态 UI 状态卡 + 段间自动剧情插图）
+  const advConfig = getConvAdvancedConfig(db, conv.id);
+  if (advConfig.ui_template_enabled && advConfig.ui_template_ids.length) {
+    const uiInst = buildUiTemplateSystemInstruction(db, conv, conv.user_id, advConfig.ui_template_ids);
+    if (uiInst) systemParts.push(uiInst);
+  }
+  if (advConfig.auto_illust_enabled && opts.canGenerateImage !== false) {
+    systemParts.push(buildAutoIllustInstruction(advConfig.auto_illust_count, advConfig.auto_illust_style));
+  }
+
   // 群聊框架：扮演当前说话人，其余成员卡摘要注入（SillyTavern Group Chats 语义）
   if (isGroup && members.length) {
     const groupLines = ['【群聊设定】这是多角色群聊。你现在扮演「' + (role ? role.name : '未知角色') + '」，只以该角色的身份回复，不要替其他角色或用户发言，回复不要带名字前缀。'];
@@ -751,7 +764,7 @@ function buildContext(db, conv, userMsg, opts = {}) {
     const vecMode = conv.memory_mode === 'vector' || conv.memory_mode === 'both';
     if (memoryOn && vecMode && embCfg && queryEmbedding) {
       const recalled = recallRounds(db, conv.id, queryEmbedding, embCfg.model_key, memSettings.recallMinScore, memSettings.recallMax);
-      const recallBlock = buildRecallBlock(recalled);
+      const recallBlock = buildRecallBlock(recalled, { citationEnabled: advConfig.memory_citation_enabled !== 0 });
       if (recallBlock) messages.push({ role: 'user', content: recallBlock });
     }
   }

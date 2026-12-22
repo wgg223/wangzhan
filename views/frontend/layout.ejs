@@ -20,6 +20,7 @@
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/anime-theme.css') : '/css/anime-theme.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/mobile-polish.css') : '/css/mobile-polish.css' %>">
   <style>
     @media (max-width: 480px) {
       .nav-icon-btn {
@@ -30,7 +31,13 @@
     }
   </style>
 </head>
-<body>
+<%
+  var _mPath = typeof currentPath !== 'undefined' ? String(currentPath || '') : '';
+  var _hideTabbar = /^\/(ai-chat|ai-image|auth)/.test(_mPath);
+  var _myHref = (typeof user !== 'undefined' && user) ? '/account' : '/auth/frontend/login';
+%>
+<body class="<%= _hideTabbar ? '' : 'has-mobile-tabbar' %>">
+  <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" aria-hidden="true"></div>
   <div class="site-bg-layer" aria-hidden="true"<% if (settings.background_image) { %> data-has-legacy-bg="1" style="background-image: url('<%= settings.background_image %>');"<% } %>></div>
   <header>
     <div class="nav-container">
@@ -212,6 +219,27 @@
     <% } %>
     <%- include('../partials/beian-footer', { variant: 'inline' }) %>
   </footer>
+
+  <% if (!_hideTabbar) { %>
+  <nav class="mobile-tabbar" id="mobileTabbar" aria-label="移动端快捷导航">
+    <a href="/home" class="mobile-tabbar-item<%= (_mPath === '/' || _mPath.indexOf('/home') === 0) ? ' is-active' : '' %>">
+      <span class="mt-ico" aria-hidden="true">🏠</span>
+      <span>首页</span>
+    </a>
+    <a href="/community" class="mobile-tabbar-item<%= _mPath.indexOf('/community') === 0 ? ' is-active' : '' %>">
+      <span class="mt-ico" aria-hidden="true">💬</span>
+      <span>社区</span>
+    </a>
+    <a href="/ai-chat" class="mobile-tabbar-item<%= _mPath.indexOf('/ai-chat') === 0 ? ' is-active' : '' %>">
+      <span class="mt-ico" aria-hidden="true">🤖</span>
+      <span>AI 聊天</span>
+    </a>
+    <a href="<%= _myHref %>" class="mobile-tabbar-item<%= (_mPath.indexOf('/account') === 0 || _mPath.indexOf('/permissions') === 0) ? ' is-active' : '' %>">
+      <span class="mt-ico" aria-hidden="true">👤</span>
+      <span>我的</span>
+    </a>
+  </nav>
+  <% } %>
 
   <% if (typeof user !== 'undefined' && user && settings.message_popup_enabled === '1') { %>
   <div id="message-popup" style="display:none;position:fixed;z-index:99999;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
@@ -614,5 +642,6 @@
       });
     }
   </script>
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/mobile-nav.js') : '/js/mobile-nav.js' %>" defer></script>
 </body>
 </html>

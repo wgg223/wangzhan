@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="<%= acBust('/css/characters.css') %>">
   <link rel="stylesheet" href="<%= acBust('/css/smooth-controls.css') %>">
   <link rel="stylesheet" href="<%= acBust('/css/security-challenge.css') %>">
+  <link rel="stylesheet" href="<%= acBust('/css/mobile-polish.css') %>">
   <script src="<%= acBust('/js/captcha-widget.js') %>" defer></script>
   <script src="<%= acBust('/js/security-challenge.js') %>" defer></script>
 </head>
@@ -34,6 +35,7 @@
       <div class="ch-topbar-actions">
         <a class="ch-btn ch-home-link" href="<%= (typeof mainSiteUrl !== 'undefined' && mainSiteUrl) ? mainSiteUrl : '/' %>" title="返回主站">🏠 主站</a>
         <% if (!isGuest && canImport) { %>
+          <a class="ch-btn ch-btn-ghost" href="/ai-chat?view=card-workshop" title="使用 AI 角色卡工坊一句话生卡与 Diff 改卡">🛠️ AI 工坊</a>
           <button type="button" class="ch-btn ch-btn-ghost" id="chCreateBtn" title="在 AI 聊天页创建一张新角色卡">＋ 创建</button>
           <button type="button" class="ch-btn ch-btn-primary" id="chUploadBtn" title="上传角色卡文件（.json / .png）">⬆ 上传</button>
         <% } %>

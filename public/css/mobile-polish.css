@@ -1,0 +1,406 @@
+/**
+ * 全站移动端适配与触控优化（<= 768px）
+ * 覆盖：防横向溢出、iOS >=16px 防放大、44px 触控热区、100dvh + 软键盘适配、
+ *       前台汉堡抽屉 + 底部 4-Tab 固定导航栏（带 safe-area）、弹窗移动端适配、核心表格转卡片。
+ */
+
+/* 1. 防横向溢出 */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.mobile-tabbar {
+  display: none;
+}
+
+.mobile-drawer-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* 2. iOS Safari 聚焦防自动放大 & 触控热区 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  .btn,
+  button.btn,
+  a.btn,
+  .auth-btn,
+  .nav-icon-btn,
+  .topbar-icon-btn,
+  .mobile-menu-btn,
+  .admin-cmd-trigger {
+    min-height: 44px;
+  }
+
+  /* 容器防撑破 */
+  .container,
+  main,
+  .admin-main,
+  .admin-content-wrap,
+  .section-card,
+  .section-body {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* 3. 登录/注册页 100dvh 与安全区适配 */
+  body.auth-page {
+    min-height: 100dvh !important;
+    padding: max(16px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom)) !important;
+  }
+
+  .auth-container {
+    width: 100% !important;
+    max-width: 420px !important;
+    padding: 24px 18px !important;
+    border-radius: 16px !important;
+  }
+
+  .oauth-buttons,
+  .oauth-grid {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+
+  /* 4. 前台顶部导航 + 汉堡侧滑抽屉 */
+  header .nav-container {
+    padding: 8px 12px !important;
+    gap: 8px;
+  }
+
+  header .nav-left {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  header .logo a {
+    font-size: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 44vw;
+  }
+
+  header .nav-right {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .nav-divider,
+  .user-menu .user-name,
+  .user-menu .dropdown-arrow {
+    display: none !important;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+  }
+
+  .mobile-drawer-backdrop.is-open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(2px);
+    z-index: 998;
+  }
+
+  header.has-mobile-drawer {
+    z-index: 1001 !important;
+  }
+
+  .nav-main {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: min(82vw, 300px) !important;
+    height: 100dvh !important;
+    padding: calc(16px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom)) !important;
+    background: var(--bg-card, #ffffff) !important;
+    border-right: 1px solid var(--border-color, #e2e8f0) !important;
+    box-shadow: 12px 0 36px rgba(15, 23, 42, 0.22) !important;
+    z-index: 1002 !important;
+    overflow-y: auto !important;
+    transform: translateX(-105%);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    gap: 4px !important;
+  }
+
+  .nav-main.mobile-open {
+    transform: translateX(0);
+  }
+
+  .nav-main > li > a,
+  .nav-main .nav-dropdown-btn {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px !important;
+    border-radius: 10px;
+    font-size: 15px !important;
+    text-align: left;
+  }
+
+  .nav-main .nav-dropdown-menu {
+    position: static !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding-left: 14px !important;
+    background: transparent !important;
+    display: block !important;
+  }
+
+  .nav-main .nav-dropdown-menu a {
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+  }
+
+  /* 5. 前台底部 4-Tab 固定导航栏（非沉浸页自动启用） */
+  body.has-mobile-tabbar {
+    padding-bottom: calc(68px + env(safe-area-inset-bottom)) !important;
+  }
+
+  .mobile-tabbar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 940;
+    height: calc(58px + env(safe-area-inset-bottom));
+    padding: 4px 6px env(safe-area-inset-bottom);
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border-color, #e2e8f0);
+    box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.06);
+  }
+
+  [data-theme="dark"] .mobile-tabbar {
+    background: rgba(15, 23, 42, 0.9);
+  }
+
+  .mobile-tabbar-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    text-decoration: none;
+    color: var(--text-secondary, #64748b);
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 10px;
+    min-height: 44px;
+    transition: color 0.14s, background 0.14s;
+  }
+
+  .mobile-tabbar-item .mt-ico {
+    font-size: 18px;
+    line-height: 1.1;
+  }
+
+  .mobile-tabbar-item.is-active {
+    color: var(--primary, #2563eb);
+    font-weight: 600;
+    background: rgba(37, 99, 235, 0.08);
+  }
+
+  /* 6. 弹窗全宽 / 底部抽屉式适配 */
+  .modal-overlay {
+    padding: 8px !important;
+    align-items: flex-end !important;
+  }
+
+  .modal-content,
+  .modal-content.modal-wide,
+  .ac-modal,
+  .ac-modal.ac-modal-lg,
+  .admin-cmd-box {
+    width: calc(100vw - 16px) !important;
+    max-width: 100% !important;
+    max-height: 88dvh !important;
+    margin: 0 auto !important;
+    border-radius: 16px !important;
+  }
+
+  .modal-footer,
+  .ac-modal-foot {
+    flex-wrap: wrap;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+  }
+
+  #message-popup > div,
+  #bind-email-prompt > div,
+  #welcome-popup > div,
+  #privacy-popup > div {
+    width: calc(100vw - 24px) !important;
+    max-width: 100% !important;
+    margin: 6vh auto !important;
+    max-height: 86dvh;
+    overflow-y: auto;
+  }
+
+  /* 7. 核心表格在手机端自动转为卡片列表 */
+  #myApprovalsTable,
+  #pendingAppsTable,
+  #adminUsersPermTable,
+  .history-table,
+  .admin-table.mobile-card-table {
+    display: block !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  #myApprovalsTable thead,
+  #pendingAppsTable thead,
+  #adminUsersPermTable thead,
+  .history-table thead,
+  .admin-table.mobile-card-table thead {
+    display: none !important;
+  }
+
+  #myApprovalsTable tbody,
+  #pendingAppsTable tbody,
+  #adminUsersPermTable tbody,
+  .history-table tbody,
+  .admin-table.mobile-card-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  #myApprovalsTable tbody tr,
+  #pendingAppsTable tbody tr,
+  #adminUsersPermTable tbody tr,
+  .history-table tbody tr,
+  .admin-table.mobile-card-table tbody tr {
+    display: block !important;
+    background: var(--bg-card, #ffffff);
+    border: 1px solid var(--border-color, #e2e8f0);
+    border-radius: 12px;
+    padding: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  }
+
+  #myApprovalsTable tbody td,
+  #pendingAppsTable tbody td,
+  #adminUsersPermTable tbody td,
+  .history-table tbody td,
+  .admin-table.mobile-card-table tbody td {
+    display: flex !important;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0 !important;
+    border-bottom: 1px dashed var(--border-color, #e2e8f0) !important;
+    text-align: right !important;
+    white-space: normal !important;
+    word-break: break-word;
+  }
+
+  #myApprovalsTable tbody td:last-child,
+  #pendingAppsTable tbody td:last-child,
+  #adminUsersPermTable tbody td:last-child,
+  .history-table tbody td:last-child,
+  .admin-table.mobile-card-table tbody td:last-child {
+    border-bottom: none !important;
+    padding-bottom: 2px !important;
+  }
+
+  #myApprovalsTable tbody td[data-label]::before,
+  #pendingAppsTable tbody td[data-label]::before,
+  #adminUsersPermTable tbody td[data-label]::before,
+  .history-table tbody td[data-label]::before,
+  .admin-table.mobile-card-table tbody td[data-label]::before {
+    content: attr(data-label);
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--text-secondary, #64748b);
+    text-align: left;
+    flex-shrink: 0;
+    max-width: 38%;
+  }
+
+  #myApprovalsTable tbody td.actions,
+  #pendingAppsTable tbody td.actions,
+  #adminUsersPermTable tbody td.actions {
+    justify-content: flex-end !important;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* 8. 管理后台手机端顶栏、7-Tab 设置条与底部批量审批栏 */
+  .admin-topbar {
+    padding: 8px 12px !important;
+    gap: 8px;
+  }
+
+  .admin-topbar-right {
+    gap: 6px !important;
+  }
+
+  .admin-cmd-trigger {
+    padding: 6px 10px !important;
+    min-width: 44px;
+  }
+
+  .admin-cmd-trigger .cmd-trigger-text,
+  .admin-cmd-trigger kbd,
+  .topbar-site-link {
+    display: none !important;
+  }
+
+  .admin-settings-tabs {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 4px;
+  }
+
+  .admin-settings-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .admin-settings-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 40px;
+  }
+
+  .batch-approval-toolbar {
+    position: fixed !important;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 950;
+    justify-content: space-between;
+    background: rgba(15, 23, 42, 0.94) !important;
+    color: #ffffff !important;
+    padding: 10px 14px !important;
+    border-radius: 12px !important;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.32);
+  }
+}

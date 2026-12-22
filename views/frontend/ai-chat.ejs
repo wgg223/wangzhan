@@ -15,6 +15,8 @@
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
   <link rel="stylesheet" href="<%= acBust('/css/smooth-controls.css') %>">
   <link rel="stylesheet" href="<%= acBust('/css/security-challenge.css') %>">
+  <link rel="stylesheet" href="<%= acBust('/css/mobile-polish.css') %>">
+  <script src="<%= acBust('/js/mobile-nav.js') %>" defer></script>
   <script src="<%= acBust('/js/captcha-widget.js') %>" defer></script>
   <script src="<%= acBust('/js/security-challenge.js') %>" defer></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
@@ -109,8 +111,15 @@
       <button type="button" class="ac-pill-btn ac-model-pill" id="acModelBtn" title="切换模型">
         <span class="ac-model-dot"></span>
         <span id="acModelLabel">自动</span>
+        <span class="ac-latency-badge" id="acModelLatency" title="模型实时连通延迟"></span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </button>
+      <div class="ac-view-tabs" id="acViewTabs" role="tablist">
+        <button type="button" class="ac-view-tab is-active" data-view="chat">💬 对话</button>
+        <button type="button" class="ac-view-tab" data-view="card-workshop">🛠️ 角色卡工坊</button>
+        <button type="button" class="ac-view-tab" data-view="novel-workshop">📖 小说工坊</button>
+        <button type="button" class="ac-view-tab" data-view="transfer-pack">☁️ 迁移快照</button>
+      </div>
       <button type="button" class="ac-pill-btn ac-role-pill" id="acRoleBtn" title="选择角色">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
         <span id="acRoleLabel">默认助手</span>
@@ -168,6 +177,8 @@
     <!-- 剧情状态栏 HUD（解析 <status>...</status> 渲染卡片） -->
     <div class="ac-status-hud" id="acStatusHud" hidden></div>
 
+    <!-- 主对话视图容器 -->
+    <div class="ac-chat-view-wrap" id="acChatViewWrap">
     <!-- 消息滚动区 -->
     <div class="ac-messages-wrap">
       <div class="ac-load-older-wrap" id="acLoadOlderWrap" hidden>
@@ -276,6 +287,112 @@
       </footer>
       <div class="ac-composer-disclaimer">内容由 AI 生成，请核实关键信息 · Enter 发送 · Shift+Enter 换行 · / 快捷指令</div>
     </div>
+    <!-- 内嵌动态 UI 状态卡容器 -->
+    <div class="ac-uicard-dock" id="acUiStateCards" hidden></div>
+    </div><!-- /acChatViewWrap -->
+
+    <!-- 工作台视图 1：AI 角色卡工坊 -->
+    <section class="ac-workbench-pane" id="acCardWorkshopPane" hidden>
+      <div class="ac-wb-inner">
+        <div class="ac-wb-head">
+          <div>
+            <h2>🛠️ AI 角色卡工坊</h2>
+            <p>一句话生成完整 V2/V3 角色卡（含备选开场白与世界书），或对自建卡做字段级左右 Diff 修改</p>
+          </div>
+          <select id="acCwRoleSelect" class="ac-wb-select"></select>
+        </div>
+        <div class="ac-wb-card">
+          <div class="ac-wb-row">
+            <input type="text" id="acCwConceptInput" class="ac-wb-input" placeholder="输入创意概念：如“在雨夜经营旧书店的失忆炼金术师，温柔但隐藏秘密”">
+            <button type="button" class="ac-btn ac-btn-primary" id="acCwGenerateBtn">✨ 一句话生成完整卡</button>
+          </div>
+          <div class="ac-wb-opts">
+            <label><input type="checkbox" id="acCwOptAlt" checked> 备选开场白</label>
+            <label><input type="checkbox" id="acCwOptWb" checked> 配套世界书</label>
+            <label><input type="checkbox" id="acCwOptRegex"> 展示正则</label>
+          </div>
+          <div class="ac-wb-row" style="margin-top:8px;">
+            <input type="text" id="acCwDiffInstruction" class="ac-wb-input" placeholder="AI 局部改卡指令：如“把场景改为蒸汽朋克浮空城，并补充 2 条世界书设定”">
+            <button type="button" class="ac-btn" id="acCwDiffBtn">🪄 AI 局部改卡 (Diff)</button>
+          </div>
+        </div>
+        <div class="ac-wb-grid">
+          <label class="ac-field">角色名称<input id="acCwName" maxlength="50"></label>
+          <label class="ac-field">标签（逗号分隔）<input id="acCwTags"></label>
+          <label class="ac-field ac-wb-span2">角色简介<textarea id="acCwDesc" rows="2"></textarea></label>
+          <label class="ac-field">性格特征<textarea id="acCwPersonality" rows="3"></textarea></label>
+          <label class="ac-field">初始场景<textarea id="acCwScenario" rows="3"></textarea></label>
+          <label class="ac-field ac-wb-span2">核心系统设定（System Prompt）<textarea id="acCwSystemPrompt" rows="4"></textarea></label>
+          <label class="ac-field ac-wb-span2">主开场白<textarea id="acCwGreeting" rows="3"></textarea></label>
+          <label class="ac-field ac-wb-span2">备选开场白（用 --- 分隔）<textarea id="acCwAltGreetings" rows="3"></textarea></label>
+          <label class="ac-field ac-wb-span2">配套世界书 JSON<textarea id="acCwWorldBook" rows="4"></textarea></label>
+          <label class="ac-field ac-wb-span2">AI 立绘提示词（英文 Tag）<input id="acCwImgPrompt"></label>
+        </div>
+        <div class="ac-wb-foot">
+          <button type="button" class="ac-btn ac-btn-primary" id="acCwSaveBtn">💾 保存到我的角色卡</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 工作台视图 2：对话转小说 & AI 书评团工坊 -->
+    <section class="ac-workbench-pane" id="acNovelWorkshopPane" hidden>
+      <div class="ac-wb-inner">
+        <div class="ac-wb-head">
+          <div>
+            <h2>📖 对话转小说 &amp; AI 书评团工坊</h2>
+            <p>将聊天剧情提炼润色为连载小说章节，三视角书评团犀利点评，支持一键发布至全站小说库</p>
+          </div>
+        </div>
+        <div class="ac-wb-card">
+          <div class="ac-wb-grid">
+            <label class="ac-field">来源会话<select id="acNwConvSelect"></select></label>
+            <label class="ac-field">叙事人称<select id="acNwPov"><option value="third">第三人称</option><option value="first">第一人称（我）</option></select></label>
+            <label class="ac-field">小说标题（留空沿用会话名）<input id="acNwProjectTitle" maxlength="100"></label>
+            <label class="ac-field">文风要求（可选）<input id="acNwStyle" placeholder="如：细腻日系轻小说、冷峻悬疑推理"></label>
+          </div>
+          <div class="ac-wb-foot" style="margin-top:10px;">
+            <button type="button" class="ac-btn ac-btn-primary" id="acNwExtractBtn">✨ 提炼对话为小说章节</button>
+          </div>
+        </div>
+        <div id="acNwProjectList" class="ac-nw-list"></div>
+      </div>
+    </section>
+
+    <!-- 工作台视图 3：16 位提取码快照迁移包 -->
+    <section class="ac-workbench-pane" id="acTransferPackPane" hidden>
+      <div class="ac-wb-inner">
+        <div class="ac-wb-head">
+          <div>
+            <h2>☁️ 16 位提取码快照迁移包</h2>
+            <p>打包自建角色卡、人设、世界书与会话（自动过滤广场卡），支持 16 位提取码 15 天跨端 SHA-256 去重恢复</p>
+          </div>
+        </div>
+        <div class="ac-wb-grid">
+          <div class="ac-wb-card">
+            <h3>📤 生成迁移快照</h3>
+            <p class="ac-wb-tip">单包上限 50MB，默认保留 15 天，不含任何 API 密钥或广场他人卡片。</p>
+            <button type="button" class="ac-btn ac-btn-primary" id="acTpCreateBtn">☁️ 生成 16 位提取码</button>
+            <div id="acTpResultBox" class="ac-tp-result" hidden>
+              <div class="ac-tp-code" id="acTpCodeDisplay"></div>
+              <div class="ac-tp-meta" id="acTpMetaDisplay"></div>
+              <button type="button" class="ac-btn ac-btn-sm" id="acTpDownloadBtn" style="margin-top:8px;">⬇ 下载离线快照 (.rppack.json)</button>
+            </div>
+          </div>
+          <div class="ac-wb-card">
+            <h3>📥 通过提取码合并恢复</h3>
+            <label class="ac-field">16 位提取码<input id="acTpImportCode" placeholder="例如：ABCD-EFGH-JKLM-NPQR" maxlength="24"></label>
+            <label class="ac-field" style="margin-top:8px;">同名冲突处理
+              <select id="acTpConflictMode">
+                <option value="skip">保留本机（仅按 SHA-256 增量补充）</option>
+                <option value="overwrite">覆盖本机同名自建卡</option>
+                <option value="copy">保留双方（新导入加后缀副本）</option>
+              </select>
+            </label>
+            <button type="button" class="ac-btn ac-btn-primary" id="acTpImportBtn" style="margin-top:10px;">⚡ 验证并合并导入</button>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- 右侧高级设置面板（默认收起，保持极简画布） -->
@@ -730,6 +847,33 @@
   <button type="button" class="ac-btn ac-btn-xs ac-btn-danger" id="acTtsBarStop">停止</button>
 </div>
 
+<!-- 角色卡工坊 Diff 审阅弹窗 -->
+<div class="ac-modal-overlay" id="acCwDiffModal" hidden>
+  <div class="ac-modal ac-modal-lg">
+    <div class="ac-modal-head">
+      <h2>🪄 确认字段修改（左右 Diff 对照）</h2>
+      <button class="ac-modal-close" onclick="document.getElementById('acCwDiffModal').hidden=true">×</button>
+    </div>
+    <div class="ac-modal-body" id="acCwDiffList" style="max-height:66vh;overflow-y:auto;"></div>
+    <div class="ac-modal-foot">
+      <button type="button" class="ac-btn ac-btn-sm" onclick="document.getElementById('acCwDiffModal').hidden=true">取消</button>
+      <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acCwApplyDiffBtn">✓ 应用选中字段</button>
+    </div>
+  </div>
+</div>
+
+<!-- [M#] 记忆溯源预览浮层 -->
+<div class="ac-mem-cite-popover" id="acMemCitePopover" hidden>
+  <div class="ac-mem-cite-head">
+    <strong id="acMemCiteTitle">记忆溯源</strong>
+    <button type="button" id="acMemCiteClose">×</button>
+  </div>
+  <div class="ac-mem-cite-body" id="acMemCiteBody"></div>
+  <div class="ac-mem-cite-foot">
+    <button type="button" class="ac-btn ac-btn-xs ac-btn-primary" id="acMemCiteJump">跳转至该轮</button>
+  </div>
+</div>
+
 <script type="application/json" id="ai-chat-data"><%- jsJson({
   csrfToken: csrfToken,
   user: { id: user.id, username: user.username, nickname: user.nickname || '', avatar: user.avatar || '', role: user.role },
@@ -745,6 +889,8 @@
 <script src="<%= acBust('/js/utils.js') %>"></script>
 <script src="<%= acBust('/js/ai-appearance.js') %>"></script>
 <script src="<%= acBust('/js/ai-chat-artifacts.js') %>" defer></script>
+<script src="<%= acBust('/js/ai-chat-ui-cards.js') %>" defer></script>
+<script src="<%= acBust('/js/ai-chat-workshop.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-enhance.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-rp.js') %>" defer></script>
 <script src="<%= acBust('/js/ai-chat-workspace.js') %>" defer></script>

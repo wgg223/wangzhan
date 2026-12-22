@@ -1,4 +1,4 @@
-/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatWorkspace, AiChatLayout, AiChatHelp, AiAppearance */
+/* global AiChatRenderer, AiChatEnhance, AiChatRP, AiChatWorkspace, AiChatLayout, AiChatHelp, AiAppearance, AiChatUiCards, AiChatWorkshop */
 /**
  * AI 聊天前端逻辑：会话管理、SSE 流式对话、消息操作、世界书/记忆/分支/角色/模型
  * 依赖 views/frontend/layout 的 utils.js（csrfFetch/showToast/escapeHtml/copyToClipboard）
@@ -227,6 +227,10 @@
         state.quotaUnlimited = !!d.quotaUnlimited;
         canExport = !!d.canExport;
         canGenerateImage = !!d.canGenerateImage;
+        state.canPublishNovels = !!d.canPublishNovels;
+        state.modelSlots = d.modelSlots || {};
+        state.uiTemplates = d.uiTemplates || [];
+        state.illustStyles = d.illustStyles || [];
         applyExportVisibility();
         applyImageGenVisibility();
         state.presets = d.presets || [];
@@ -250,6 +254,21 @@
             getInitialLayout: function () { return d.layoutPrefs || null; }
           });
         }
+        if (window.AiChatWorkshop && typeof AiChatWorkshop.init === 'function') {
+          AiChatWorkshop.init({
+            getState: function () { return state; },
+            reloadBootstrap: function () { return loadBootstrap({ autoSelect: false }); }
+          });
+        }
+        if (window.AiChatUiCards && typeof AiChatUiCards.bindGlobalActionBridge === 'function') {
+          AiChatUiCards.bindGlobalActionBridge(function (actText) {
+            if (!els.acInput) return;
+            els.acInput.value = actText;
+            els.acInput.dispatchEvent(new Event('input', { bubbles: true }));
+            els.acInput.focus();
+          });
+        }
+        probeActiveModelLatency();
         if (window.AiChatWorkspace) {
           AiChatWorkspace.initGlobalSearch({
             onJump: function (convId) {
@@ -1556,12 +1575,35 @@
       content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);"><div class="ac-loading"></div>正在生成场景图片…</div>';
     } else if (m.role === 'assistant' && m.status !== 'error' && m.status !== 'stopped' && displayBodyText) {
       if (window.AiChatRenderer && typeof AiChatRenderer.renderMarkdownContent === 'function') {
-        AiChatRenderer.renderMarkdownContent(content, displayBodyText, {
-          streaming: !!streaming,
-          applyRegex: streaming ? null : applyDisplayRegex,
-          stripStatus: true,
-          rpFormat: !streaming
-        });
+        var cacheKey = !streaming && m.id
+          ? (m.id + ':' + displayBodyText.length + ':' + (state.regexScripts ? state.regexScripts.length : 0))
+          : '';
+        var cachedHtml = cacheKey && AiChatRenderer.getCachedRender ? AiChatRenderer.getCachedRender(cacheKey) : null;
+        if (cachedHtml) {
+          content.innerHTML = cachedHtml;
+        } else {
+          AiChatRenderer.renderMarkdownContent(content, displayBodyText, {
+            streaming: !!streaming,
+            applyRegex: streaming ? null : applyDisplayRegex,
+            stripStatus: true,
+            rpFormat: !streaming
+          });
+          if (cacheKey && AiChatRenderer.setCachedRender) {
+            AiChatRenderer.setCachedRender(cacheKey, content.innerHTML);
+          }
+        }
+        if (!streaming) {
+          if (AiChatRenderer.decorateMemoryCitations) AiChatRenderer.decorateMemoryCitations(content);
+          if (AiChatRenderer.decorateIllustAnchors) AiChatRenderer.decorateIllustAnchors(content, m.illustrations || []);
+          content.querySelectorAll('.ac-mem-cite').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+              var roundIdx = btn.getAttribute('data-mem-round');
+              if (window.AiChatWorkshop && state.currentConv) {
+                AiChatWorkshop.openMemoryCitationPopover(state.currentConv.id, roundIdx, btn);
+              }
+            });
+          });
+        }
       } else {
         content.textContent = displayBodyText;
       }
@@ -2195,6 +2237,17 @@
         if (data.speaker_role_id) currentMsg.speaker_role_id = data.speaker_role_id;
         if (data.speaker_name) currentMsg.speaker_name = data.speaker_name;
         if (data.quota) state.quota = data.quota;
+        if (data.uiStates) {
+          state.uiStates = data.uiStates;
+          if (window.AiChatUiCards) {
+            AiChatUiCards.renderCardsContainer(document.getElementById('acUiStateCards'), state.uiStates, state.uiTemplates, function (actText) {
+              if (els.acInput) { els.acInput.value = actText; els.acInput.focus(); }
+            });
+          }
+        }
+        if (Array.isArray(data.illustAnchors) && data.illustAnchors.length && state.currentConv) {
+          triggerAutoIllustrations(state.currentConv.id, data.id, data.illustAnchors);
+        }
         renderQuota();
       } else if (event === 'error') {
         if (!currentMsg) return;
@@ -6134,6 +6187,72 @@
   })();
 
   // 初始化
+  function probeActiveModelLatency() {
+    var badge = document.getElementById('acModelLatency');
+    if (!badge) return;
+    api('/ai-chat/api/models/probe', { model_key: state.currentConv ? state.currentConv.model : '' })
+      .then(function (json) {
+        if (json && json.data && json.success) {
+          badge.textContent = '● ' + json.data.latencyMs + 'ms';
+          badge.classList.remove('is-err');
+        } else {
+          badge.textContent = '● 离线';
+          badge.classList.add('is-err');
+        }
+      }).catch(function () {
+        badge.textContent = '';
+      });
+  }
+
+  function triggerAutoIllustrations(convId, messageId, anchors) {
+    var styleKey = (state.advConfig && state.advConfig.auto_illust_style) || 'anime';
+    (anchors || []).forEach(function (anc) {
+      api('/ai-chat/api/image/illustrate', {
+        conversation_id: convId,
+        message_id: messageId,
+        anchor_index: anc.index,
+        tags: anc.tags,
+        style_key: styleKey
+      }).then(function (res) {
+        if (!res || !res.data) return;
+        if (res.quota_degraded) {
+          var degSlot = document.querySelector('.ac-msg-row[data-id="' + messageId + '"] .ac-illust-slot[data-illust-idx="' + anc.index + '"]');
+          if (degSlot) {
+            degSlot.className = 'ac-illust-slot is-degraded';
+            degSlot.innerHTML = '<div class="ac-illust-msg">⚡ 今日免费生图配额已满</div><button type="button" class="ac-btn ac-btn-xs ac-illust-retry">配置自有 Key 或重试</button>';
+          }
+          return;
+        }
+        var taskId = res.data.taskId || res.data.task_id;
+        if (!taskId) return;
+        var poll = function (tries) {
+          if (tries > 40) return;
+          fetch('/ai-chat/api/image/status?task=' + encodeURIComponent(taskId))
+            .then(function (r) { return r.json(); })
+            .then(function (st) {
+              var d = st && st.data;
+              if (!d) return;
+              if (d.status === 'success' && d.result && d.result.images && d.result.images[0]) {
+                var imgUrl = d.result.images[0].url || d.result.images[0].path;
+                api('/ai-chat/api/image/illustrate/complete', {
+                  conversation_id: convId, message_id: messageId, anchor_index: anc.index,
+                  tags: anc.tags, style_key: styleKey, task_id: taskId, image_url: imgUrl
+                });
+                var slot = document.querySelector('.ac-msg-row[data-id="' + messageId + '"] .ac-illust-slot[data-illust-idx="' + anc.index + '"]');
+                if (slot && imgUrl) {
+                  slot.className = 'ac-illust-slot is-done';
+                  slot.innerHTML = '<img src="' + escapeHtml(imgUrl) + '" alt="' + escapeHtml(anc.tags) + '" loading="lazy">';
+                }
+              } else if (d.status === 'running' || d.status === 'pending') {
+                setTimeout(function () { poll(tries + 1); }, 1800);
+              }
+            }).catch(function () {});
+        };
+        setTimeout(function () { poll(0); }, 1200);
+      }).catch(function () {});
+    });
+  }
+
   loadBootstrap().catch(function (err) {
     showToast(err.message, 'error');
   }).then(function () {

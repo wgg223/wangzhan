@@ -769,6 +769,38 @@ async function start() {
       console.error('[app] Failed to initialize scheduled backup:', err.message);
     }
 
+    // 4.5 启动过期权限自动巡检与三通道通知（启动时扫一次，之后每 60 秒扫描）
+    try {
+      const { sweepExpiredPermissions } = require('./utils/permission-flow');
+      const { cleanupExpiredTransferPacks } = require('./services/ai-chat/transfer-pack');
+      const db = getDb();
+      if (db) {
+        sweepExpiredPermissions(db);
+        cleanupExpiredTransferPacks(db);
+        const permSweepTimer = setInterval(() => {
+          try {
+            const currentDb = getDb();
+            if (currentDb) sweepExpiredPermissions(currentDb);
+          } catch (err) {
+            console.error('[app] Permission expiry sweep failed:', err.message);
+          }
+        }, 60 * 1000);
+        if (permSweepTimer.unref) permSweepTimer.unref();
+
+        const packSweepTimer = setInterval(() => {
+          try {
+            const currentDb = getDb();
+            if (currentDb) cleanupExpiredTransferPacks(currentDb);
+          } catch (err) {
+            console.error('[app] Transfer pack cleanup failed:', err.message);
+          }
+        }, 60 * 60 * 1000);
+        if (packSweepTimer.unref) packSweepTimer.unref();
+      }
+    } catch (err) {
+      console.error('[app] Failed to initialize permission expiry sweeper:', err.message);
+    }
+
     // 5. 启动 HTTP 服务，监听所有网卡（0.0.0.0）
     // 在线更新后重启时，新进程会与旧进程短暂重叠：旧进程尚未释放端口就 listen 会拿到 EADDRINUSE。
     // 原实现直接 process.exit(1)，等于「更新完成 → 新进程起不来 → 站点彻底不可用」。

@@ -1,5 +1,5 @@
 <%# ===== 页面模板：admin/my-approvals.ejs =====%>
-<%# 说明：后台-我的审批页：当前用户作为指定审批人的待办权限申请（EJS 服务端模板，由 Express 渲染，变量见 server/routes/admin/permissions.js） %>
+<%# 说明：后台-我的审批页：支持修改给予时长、批量批准/批量拒绝、权限组展示 %>
 <% var active = 'my-approvals' %>
 <div class="admin-page">
   <div class="page-header">
@@ -7,71 +7,111 @@
   </div>
 
   <div class="alert alert-info">
-    <span>💡</span> 以下是等待您审批的权限申请。基础权限经您批准后由系统自动确认生效；
-    高危权限您批准后将自动转交您的上级管理员终审；超高危权限（☣）二级批准后将转交超级管理员终审。全部申请可在 <a href="/admin/permissions">🔐 权限管理</a> 中查看。
+    <span>💡</span> 以下是等待您审批的权限申请。点击批准可调整给予有效期（高危权限修改后的时长会随审批链传递至上级与超管终审）；勾选多条可批量批准或批量拒绝。全部申请可在 <a href="/admin/permissions">🔐 权限管理</a> 中查看。
   </div>
 
   <div class="section-card accent-warning">
-    <div class="section-header bg-gradient-warning">
+    <div class="section-header bg-gradient-warning" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
       <h2>⏳ 待我审批 <span class="badge badge-warning"><%= myPendingApplications.length %></span></h2>
+      <% if (myPendingApplications.length > 0) { %>
+        <div id="batchApprovalToolbar" class="batch-approval-toolbar" style="display:none;">
+          <span class="batch-count-label">已选 <strong id="batchApprovalCount">0</strong> 项</span>
+          <button type="button" class="btn btn-small btn-success" onclick="openBatchApproveModal()">✓ 批量批准</button>
+          <button type="button" class="btn btn-small btn-danger" onclick="openBatchRejectModal()">✗ 批量拒绝</button>
+          <button type="button" class="btn btn-small" onclick="clearApprovalSelection()">清空</button>
+        </div>
+      <% } %>
     </div>
     <div class="section-body">
       <% if (myPendingApplications.length > 0) { %>
-        <table class="admin-table">
-          <thead>
-            <tr>
-              <th>申请人</th>
-              <th>申请权限</th>
-              <th>类型</th>
-              <th>当前阶段</th>
-              <th>申请理由</th>
-              <th>申请时间</th>
-              <th>进度时间线</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% myPendingApplications.forEach(function(app) { %>
+        <div style="overflow-x:auto;">
+          <table class="admin-table" id="myApprovalsTable">
+            <thead>
               <tr>
-                <td>
-                  <strong><%= app.username %></strong>
-                  <a href="/admin/users?keyword=<%= encodeURIComponent(app.username) %>" class="link-user" title="在用户管理中查看该用户">👤</a>
-                  <div style="font-size:var(--text-xs);color:var(--gray-400);"><%= app.email || '未填写邮箱' %></div>
-                </td>
-                <td><span class="perm-tag perm-default"><%= app.perm_name || app.perm_key %></span></td>
-                <td>
-                  <% if (app.perm_ultra_high_risk == 1) { %>
-                    <span class="risk-badge risk-ultra">☣ 超高危</span>
-                  <% } else if (app.high_risk) { %>
-                    <span class="risk-badge risk-high">🔴 高危</span>
-                  <% } else { %>
-                    <span class="risk-badge risk-basic">🟢 基础</span>
-                  <% } %>
-                </td>
-                <td>
-                  <% if ((app.approval_stage || 1) === 1) { %>
-                    <span class="stage-badge stage-1">一级 · 对应管理员审批</span>
-                  <% } else if ((app.approval_stage || 1) === 3) { %>
-                    <span class="stage-badge stage-3">三级 · 超级管理员终审</span>
-                  <% } else { %>
-                    <span class="stage-badge stage-2">二级 · 上级终审</span>
-                  <% } %>
-                </td>
-                <td><%= app.reason || '无' %></td>
-                <td><%= new Date(app.created_at).toLocaleString('zh-CN') %></td>
-                <td>
-                  <% if (app.approved_by_admin_at) { %>一级通过：<%= new Date(app.approved_by_admin_at).toLocaleString('zh-CN') %><br><% } %>
-                  <% if (app.approved_by_superior_at) { %>二级通过：<%= new Date(app.approved_by_superior_at).toLocaleString('zh-CN') %><% } %>
-                  <% if (!app.approved_by_admin_at && !app.approved_by_superior_at) { %>-<% } %>
-                </td>
-                <td class="actions">
-                  <button class="btn btn-small btn-success" onclick="approveApplication(<%= app.id %>)">✓ 批准</button>
-                  <button class="btn btn-small btn-danger" onclick="rejectApplication(<%= app.id %>)">✗ 拒绝</button>
-                </td>
+                <th style="width:36px;text-align:center;">
+                  <input type="checkbox" id="selectAllApprovals" onchange="toggleSelectAllApprovals(this)" title="全选/取消全选">
+                </th>
+                <th>申请人</th>
+                <th>申请权限 / 功能组</th>
+                <th>类型</th>
+                <th>申请 / 建议时长</th>
+                <th>当前阶段</th>
+                <th>申请理由</th>
+                <th>申请时间</th>
+                <th>操作</th>
               </tr>
-            <% }) %>
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              <% myPendingApplications.forEach(function(app) { %>
+                <%
+                  var isHigh = Boolean(app.high_risk) || Number(app.perm_ultra_high_risk) === 1;
+                  var effLabel = app.meta ? app.meta.effectiveLabel : (isHigh ? '未指定' : '永久有效');
+                  var reqLabel = app.meta ? app.meta.requestedLabel : (isHigh ? '未指定' : '永久有效');
+                  var hasOverride = app.meta && app.meta.granted_hours !== null && app.meta.granted_hours !== undefined && app.meta.granted_hours !== app.meta.requested_hours;
+                %>
+                <tr data-app-id="<%= app.id %>" data-user-id="<%= app.user_id %>">
+                  <td style="text-align:center;">
+                    <input type="checkbox" class="approval-row-checkbox"
+                           value="<%= app.id %>"
+                           data-user-id="<%= app.user_id %>"
+                           data-username="<%= app.username %>"
+                           data-perm-name="<%= app.perm_name || app.perm_key %>"
+                           data-is-high="<%= isHigh ? '1' : '0' %>"
+                           data-effective-hours="<%= app.meta && app.meta.effective_hours !== null && app.meta.effective_hours !== undefined ? app.meta.effective_hours : '' %>"
+                           data-effective-label="<%= effLabel %>"
+                           onchange="updateApprovalBatchBar()">
+                  </td>
+                  <td>
+                    <strong><%= app.username %></strong>
+                    <a href="/admin/users?keyword=<%= encodeURIComponent(app.username) %>" class="link-user" title="在用户管理中查看该用户">👤</a>
+                    <div style="font-size:var(--text-xs);color:var(--gray-400);"><%= app.email || '未填写邮箱' %></div>
+                    <button type="button" class="mini-select-same" onclick="selectSameApplicant(<%= app.user_id %>)">选同申请人</button>
+                  </td>
+                  <td>
+                    <span class="perm-tag perm-default"><%= app.perm_name || app.perm_key %></span>
+                    <% if (app.meta && app.meta.bundle_name) { %>
+                      <div class="bundle-source-tag">组：<%= app.meta.bundle_name %></div>
+                    <% } %>
+                  </td>
+                  <td>
+                    <% if (app.perm_ultra_high_risk == 1) { %>
+                      <span class="risk-badge risk-ultra">☣ 超高危</span>
+                    <% } else if (app.high_risk) { %>
+                      <span class="risk-badge risk-high">🔴 高危</span>
+                    <% } else { %>
+                      <span class="risk-badge risk-basic">🟢 基础</span>
+                    <% } %>
+                  </td>
+                  <td>
+                    <div class="duration-cell">
+                      <span>申请：<strong><%= reqLabel %></strong></span>
+                      <% if (hasOverride) { %>
+                        <span class="duration-override">前序调整：<strong><%= effLabel %></strong></span>
+                      <% } %>
+                    </div>
+                  </td>
+                  <td>
+                    <% if ((app.approval_stage || 1) === 1) { %>
+                      <span class="stage-badge stage-1">一级 · 对应管理员</span>
+                    <% } else if ((app.approval_stage || 1) === 3) { %>
+                      <span class="stage-badge stage-3">三级 · 超管终审</span>
+                    <% } else { %>
+                      <span class="stage-badge stage-2">二级 · 上级终审</span>
+                    <% } %>
+                    <% if (app.approved_by_admin_at) { %><div style="font-size:11px;color:var(--gray-400);margin-top:2px;">一级：<%= new Date(app.approved_by_admin_at).toLocaleString('zh-CN') %></div><% } %>
+                    <% if (app.approved_by_superior_at) { %><div style="font-size:11px;color:var(--gray-400);">二级：<%= new Date(app.approved_by_superior_at).toLocaleString('zh-CN') %></div><% } %>
+                  </td>
+                  <td><%= app.reason || '无' %></td>
+                  <td style="white-space:nowrap;"><%= new Date(app.created_at).toLocaleString('zh-CN') %></td>
+                  <td class="actions" style="white-space:nowrap;">
+                    <button class="btn btn-small btn-success" onclick="openSingleApproveModal(<%= app.id %>)">✓ 批准</button>
+                    <button class="btn btn-small btn-danger" onclick="openSingleRejectModal(<%= app.id %>)">✗ 拒绝</button>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
       <% } else { %>
         <div class="empty-state">
           <span class="empty-state-icon">🎉</span>
@@ -82,18 +122,70 @@
   </div>
 </div>
 
-<!-- 拒绝申请弹窗 -->
+<!-- 批准 / 修改给予时长弹窗（单条与批量共用） -->
+<div id="approveModal" class="modal-overlay" style="display: none;">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 id="approveModalTitle">批准权限申请</h3>
+      <button class="modal-close" onclick="closeApproveModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="approveTargetSummary" class="modal-summary-box"></div>
+      <div class="form-group">
+        <label style="font-weight:600;display:block;margin-bottom:8px;">给予有效期设置</label>
+        <div class="radio-group">
+          <label class="radio-option">
+            <input type="radio" name="approveDurationMode" value="keep" checked onchange="toggleApproveDurationMode()">
+            <span>沿用申请人 / 前序审批时长 <span id="approveKeepHint" class="muted-hint"></span></span>
+          </label>
+          <label class="radio-option">
+            <input type="radio" name="approveDurationMode" value="custom" onchange="toggleApproveDurationMode()">
+            <span>修改给予时长（自定义或快捷档位）</span>
+          </label>
+          <label class="radio-option" id="approvePermanentOption">
+            <input type="radio" name="approveDurationMode" value="permanent" onchange="toggleApproveDurationMode()">
+            <span>设为永久有效<span id="approvePermSuperTag" class="muted-hint"></span></span>
+          </label>
+        </div>
+
+        <div id="approveCustomDurationWrap" style="display:none;margin-top:10px;padding:10px;border:1px solid var(--border-color, var(--gray-200));border-radius:var(--radius-sm);">
+          <div class="duration-presets" id="approveDurationPresets">
+            <% (typeof durationPresets !== 'undefined' ? durationPresets : []).forEach(function(preset) { %>
+              <button type="button" class="duration-chip" data-hours="<%= preset.hours %>" onclick="pickApprovePreset(<%= preset.hours %>)"><%= preset.label %></button>
+            <% }); %>
+          </div>
+          <div class="duration-custom-row">
+            <span>自定义：</span>
+            <input type="number" id="approveDurationNum" min="1" max="8760" value="7" oninput="syncApproveCustomInput()">
+            <select id="approveDurationUnit" onchange="syncApproveCustomInput()">
+              <option value="hours">小时</option>
+              <option value="days" selected>天</option>
+            </select>
+            <span id="approveDurationPreview" class="duration-preview">7 天（168 小时）</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-tip-note">高危申请一级批准后将把您设置的给予时长一并流转给上级管理员终审；超高危申请继续流转至超级管理员终审。</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-success" onclick="confirmApprove()">确认批准</button>
+      <button class="btn" onclick="closeApproveModal()">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 拒绝申请弹窗（单条与批量共用） -->
 <div id="rejectModal" class="modal-overlay" style="display: none;">
   <div class="modal-content">
     <div class="modal-header">
-      <h3>拒绝权限申请</h3>
+      <h3 id="rejectModalTitle">拒绝权限申请</h3>
       <button class="modal-close" onclick="closeRejectModal()">&times;</button>
     </div>
     <div class="modal-body">
-      <input type="hidden" id="rejectApplicationId">
+      <div id="rejectTargetSummary" class="modal-summary-box" style="display:none;"></div>
       <div class="form-group">
-        <label>拒绝原因（可选）</label>
-        <textarea id="rejectReasonInput" rows="4" placeholder="请输入拒绝原因，将展示给申请人..." style="width:100%;padding:10px;border:1px solid var(--gray-200);border-radius:var(--radius-sm);resize:vertical;font-family:inherit;"></textarea>
+        <label style="font-weight:600;display:block;margin-bottom:6px;">拒绝原因（可选，将随通知与邮件告知申请人）</label>
+        <textarea id="rejectReasonInput" rows="4" placeholder="请输入拒绝原因..." style="width:100%;padding:10px;border:1px solid var(--border-color, var(--gray-200));border-radius:var(--radius-sm);resize:vertical;font-family:inherit;"></textarea>
       </div>
     </div>
     <div class="modal-footer">
@@ -104,26 +196,183 @@
 </div>
 
 <script>
-function getCsrfToken() {
-  var meta = document.querySelector('meta[name="csrf-token"]');
-  return meta ? meta.getAttribute('content') : '';
+var CURRENT_USER_ROLE = '<%= user.role %>';
+var activeApproveIds = [];
+var activeApproveMode = 'single'; // single | batch
+var activeApproveHours = 168;
+var activeRejectIds = [];
+var activeRejectMode = 'single';
+
+function getRowCheckbox(appId) {
+  return document.querySelector('.approval-row-checkbox[value="' + appId + '"]');
 }
 
-function approveApplication(applicationId) {
-  if (!confirm('确定批准此权限申请吗？\n（高危申请一级批准后转交上级终审；超高危申请二级批准后转交超级管理员终审）')) return;
+function getCheckedApprovalBoxes() {
+  return Array.prototype.slice.call(document.querySelectorAll('.approval-row-checkbox:checked'));
+}
 
-  fetch('/admin/permissions/approve', {
+function updateApprovalBatchBar() {
+  var allBoxes = document.querySelectorAll('.approval-row-checkbox');
+  var checked = getCheckedApprovalBoxes();
+  var bar = document.getElementById('batchApprovalToolbar');
+  var cnt = document.getElementById('batchApprovalCount');
+  var selectAll = document.getElementById('selectAllApprovals');
+  if (cnt) cnt.textContent = checked.length;
+  if (bar) bar.style.display = checked.length > 0 ? 'inline-flex' : 'none';
+  if (selectAll) {
+    selectAll.checked = allBoxes.length > 0 && checked.length === allBoxes.length;
+    selectAll.indeterminate = checked.length > 0 && checked.length < allBoxes.length;
+  }
+}
+
+function toggleSelectAllApprovals(master) {
+  document.querySelectorAll('.approval-row-checkbox').forEach(function(cb) {
+    cb.checked = master.checked;
+  });
+  updateApprovalBatchBar();
+}
+
+function clearApprovalSelection() {
+  document.querySelectorAll('.approval-row-checkbox').forEach(function(cb) { cb.checked = false; });
+  updateApprovalBatchBar();
+}
+
+function selectSameApplicant(userId) {
+  document.querySelectorAll('.approval-row-checkbox').forEach(function(cb) {
+    cb.checked = String(cb.getAttribute('data-user-id')) === String(userId);
+  });
+  updateApprovalBatchBar();
+}
+
+function formatHoursCn(h) {
+  var n = Number(h);
+  if (!n || n <= 0) return '永久有效';
+  if (n % 24 === 0) return (n / 24) + ' 天';
+  if (n > 24) return Math.floor(n / 24) + ' 天 ' + (n % 24) + ' 小时';
+  return n + ' 小时';
+}
+
+function pickApprovePreset(hours) {
+  activeApproveHours = Number(hours);
+  document.querySelectorAll('#approveDurationPresets .duration-chip').forEach(function(btn) {
+    btn.classList.toggle('active', Number(btn.getAttribute('data-hours')) === activeApproveHours);
+  });
+  var numEl = document.getElementById('approveDurationNum');
+  var unitEl = document.getElementById('approveDurationUnit');
+  if (activeApproveHours % 24 === 0) {
+    numEl.value = activeApproveHours / 24;
+    unitEl.value = 'days';
+  } else {
+    numEl.value = activeApproveHours;
+    unitEl.value = 'hours';
+  }
+  document.getElementById('approveDurationPreview').textContent = formatHoursCn(activeApproveHours) + '（' + activeApproveHours + ' 小时）';
+}
+
+function syncApproveCustomInput() {
+  var num = parseInt(document.getElementById('approveDurationNum').value, 10);
+  var unit = document.getElementById('approveDurationUnit').value;
+  if (!Number.isFinite(num) || num <= 0) {
+    activeApproveHours = 0;
+    document.getElementById('approveDurationPreview').textContent = '请输入 1~8760 小时内的时长';
+    return;
+  }
+  activeApproveHours = unit === 'days' ? num * 24 : num;
+  document.querySelectorAll('#approveDurationPresets .duration-chip').forEach(function(btn) {
+    btn.classList.toggle('active', Number(btn.getAttribute('data-hours')) === activeApproveHours);
+  });
+  document.getElementById('approveDurationPreview').textContent =
+    (activeApproveHours >= 1 && activeApproveHours <= 8760)
+      ? (formatHoursCn(activeApproveHours) + '（' + activeApproveHours + ' 小时）')
+      : '⚠ 需在 1 小时 ~ 365 天内';
+}
+
+function toggleApproveDurationMode() {
+  var checked = document.querySelector('input[name="approveDurationMode"]:checked');
+  var mode = checked ? checked.value : 'keep';
+  document.getElementById('approveCustomDurationWrap').style.display = mode === 'custom' ? 'block' : 'none';
+}
+
+function openSingleApproveModal(appId) {
+  var cb = getRowCheckbox(appId);
+  if (!cb) return;
+  activeApproveMode = 'single';
+  activeApproveIds = [Number(appId)];
+  openApproveModalWithBoxes([cb]);
+}
+
+function openBatchApproveModal() {
+  var checked = getCheckedApprovalBoxes();
+  if (checked.length === 0) return;
+  activeApproveMode = 'batch';
+  activeApproveIds = checked.map(function(cb) { return Number(cb.value); });
+  openApproveModalWithBoxes(checked);
+}
+
+function openApproveModalWithBoxes(boxes) {
+  var hasHigh = boxes.some(function(cb) { return cb.getAttribute('data-is-high') === '1'; });
+  var isSuper = CURRENT_USER_ROLE === 'super_admin';
+  document.getElementById('approveModalTitle').textContent =
+    activeApproveMode === 'batch' ? ('批量批准权限申请（' + boxes.length + ' 项）') : '批准权限申请';
+
+  var summaryEl = document.getElementById('approveTargetSummary');
+  if (boxes.length === 1) {
+    var b = boxes[0];
+    summaryEl.innerHTML = '申请人：<strong>' + escapeHtml(b.getAttribute('data-username')) + '</strong> · 权限：<strong>' + escapeHtml(b.getAttribute('data-perm-name')) + '</strong> · 当前时长：<strong>' + escapeHtml(b.getAttribute('data-effective-label')) + '</strong>';
+    document.getElementById('approveKeepHint').textContent = '（' + b.getAttribute('data-effective-label') + '）';
+    var h = parseInt(b.getAttribute('data-effective-hours'), 10);
+    pickApprovePreset(Number.isFinite(h) && h > 0 ? h : 168);
+  } else {
+    summaryEl.innerHTML = '将批量处理 <strong>' + boxes.length + '</strong> 条申请：' + boxes.slice(0, 6).map(function(b) {
+      return escapeHtml(b.getAttribute('data-username')) + '「' + escapeHtml(b.getAttribute('data-perm-name')) + '」';
+    }).join('、') + (boxes.length > 6 ? ' 等' : '');
+    document.getElementById('approveKeepHint').textContent = '（各自保留原申请时长）';
+    pickApprovePreset(168);
+  }
+
+  var permOpt = document.getElementById('approvePermanentOption');
+  var permRadio = permOpt.querySelector('input');
+  var permTag = document.getElementById('approvePermSuperTag');
+  if (hasHigh && !isSuper) {
+    permRadio.disabled = true;
+    permTag.textContent = '（所选含高危权限，仅超管可设永久）';
+  } else {
+    permRadio.disabled = false;
+    permTag.textContent = hasHigh ? '（超级管理员特权）' : '';
+  }
+
+  document.querySelector('input[name="approveDurationMode"][value="keep"]').checked = true;
+  toggleApproveDurationMode();
+  document.getElementById('approveModal').style.display = 'flex';
+}
+
+function closeApproveModal() {
+  document.getElementById('approveModal').style.display = 'none';
+}
+
+function confirmApprove() {
+  var checkedRadio = document.querySelector('input[name="approveDurationMode"]:checked');
+  var durationMode = checkedRadio ? checkedRadio.value : 'keep';
+  if (durationMode === 'custom' && (!Number.isFinite(activeApproveHours) || activeApproveHours < 1 || activeApproveHours > 8760)) {
+    alert('请填写有效的给予时长（1小时至365天）');
+    return;
+  }
+
+  var url = activeApproveMode === 'batch' ? '/admin/permissions/batch-approve' : '/admin/permissions/approve';
+  var payload = activeApproveMode === 'batch'
+    ? { application_ids: activeApproveIds, duration_mode: durationMode, granted_hours: durationMode === 'custom' ? activeApproveHours : null, _csrf: getCsrfToken() }
+    : { application_id: activeApproveIds[0], duration_mode: durationMode, granted_hours: durationMode === 'custom' ? activeApproveHours : null, _csrf: getCsrfToken() };
+
+  fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': getCsrfToken()
-    },
-    body: JSON.stringify({ application_id: applicationId, _csrf: getCsrfToken() })
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
+    body: JSON.stringify(payload)
   })
-  .then(function(response) { return response.json(); })
+  .then(function(r) { return r.json(); })
   .then(function(data) {
     if (data.success) {
-      showToast(data.message || '已批准', 'success');
+      closeApproveModal();
+      showToast(data.message || '操作成功', 'success');
       setTimeout(function() { location.reload(); }, 900);
     } else {
       alert(data.error || '操作失败');
@@ -134,8 +383,24 @@ function approveApplication(applicationId) {
   });
 }
 
-function rejectApplication(applicationId) {
-  document.getElementById('rejectApplicationId').value = applicationId;
+function openSingleRejectModal(appId) {
+  activeRejectMode = 'single';
+  activeRejectIds = [Number(appId)];
+  document.getElementById('rejectModalTitle').textContent = '拒绝权限申请';
+  document.getElementById('rejectTargetSummary').style.display = 'none';
+  document.getElementById('rejectReasonInput').value = '';
+  document.getElementById('rejectModal').style.display = 'flex';
+}
+
+function openBatchRejectModal() {
+  var checked = getCheckedApprovalBoxes();
+  if (checked.length === 0) return;
+  activeRejectMode = 'batch';
+  activeRejectIds = checked.map(function(cb) { return Number(cb.value); });
+  document.getElementById('rejectModalTitle').textContent = '批量拒绝权限申请（' + checked.length + ' 项）';
+  var sum = document.getElementById('rejectTargetSummary');
+  sum.innerHTML = '将使用统一驳回原因拒绝 <strong>' + checked.length + '</strong> 条申请并通知申请人。';
+  sum.style.display = 'block';
   document.getElementById('rejectReasonInput').value = '';
   document.getElementById('rejectModal').style.display = 'flex';
 }
@@ -145,21 +410,22 @@ function closeRejectModal() {
 }
 
 function confirmReject() {
-  var applicationId = document.getElementById('rejectApplicationId').value;
   var reason = document.getElementById('rejectReasonInput').value.trim();
+  var url = activeRejectMode === 'batch' ? '/admin/permissions/batch-reject' : '/admin/permissions/reject';
+  var payload = activeRejectMode === 'batch'
+    ? { application_ids: activeRejectIds, reason: reason, _csrf: getCsrfToken() }
+    : { application_id: activeRejectIds[0], reason: reason, _csrf: getCsrfToken() };
 
-  fetch('/admin/permissions/reject', {
+  fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': getCsrfToken()
-    },
-    body: JSON.stringify({ application_id: applicationId, reason: reason, _csrf: getCsrfToken() })
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrfToken() },
+    body: JSON.stringify(payload)
   })
-  .then(function(response) { return response.json(); })
+  .then(function(r) { return r.json(); })
   .then(function(data) {
     if (data.success) {
-      showToast('已拒绝该申请', 'success');
+      closeRejectModal();
+      showToast(data.message || '已拒绝申请', 'success');
       setTimeout(function() { location.reload(); }, 900);
     } else {
       alert(data.error || '操作失败');
@@ -170,159 +436,101 @@ function confirmReject() {
   });
 }
 
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+document.getElementById('approveModal').addEventListener('click', function(e) {
+  if (e.target === this) closeApproveModal();
+});
 document.getElementById('rejectModal').addEventListener('click', function(e) {
   if (e.target === this) closeRejectModal();
 });
-</script>
 
-<style>
-.link-user {
-  margin-left: 6px;
-  font-size: var(--text-xs);
-  text-decoration: none;
-}
-
-.link-user:hover {
-  text-decoration: underline;
-}
-
-.risk-badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: var(--radius-xs);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.risk-badge.risk-high {
-  background: #fee2e2;
-  color: #b91c1c;
-}
-
-.risk-badge.risk-basic {
-  background: #d4edda;
-  color: #155724;
-}
-
-.stage-badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: var(--radius-xs);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.stage-badge.stage-1 {
-  background: var(--warning-bg);
-  color: #856404;
-}
-
-.stage-badge.stage-3 {
-  background: #e5e0ff;
-  color: #5b21b6;
-}
-
-.stage-badge.stage-2 {
-  background: #e7f1ff;
-  color: #1d6fa5;
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0,0,0,0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  backdrop-filter: blur(4px);
-}
-
-.modal-content {
-  background: var(--bg-card);
-  border-radius: var(--radius-md);
-  width: 480px;
-  max-width: 90%;
-  max-height: 80vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  box-shadow: var(--shadow-xl);
-  animation: modalSlideIn 0.2s ease;
-}
-
-@keyframes modalSlideIn {
-  from { transform: translateY(-20px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-.modal-header {
-  padding: var(--space-4) var(--space-6);
-  background: var(--gray-50);
-  border-bottom: 1px solid var(--gray-100);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.modal-header h3 {
-  margin: 0;
-  font-size: var(--text-lg);
-  color: var(--gray-800);
-}
-
-.modal-close {
-  background: none;
-  border: none;
-  font-size: 24px;
-  cursor: pointer;
-  color: var(--gray-400);
-  transition: var(--transition-fast);
-}
-
-.modal-close:hover {
-  color: var(--gray-600);
-}
-
-.modal-body {
-  padding: var(--space-6);
-  overflow-y: auto;
-  flex: 1;
-}
-
-.modal-footer {
-  padding: var(--space-4) var(--space-6);
-  background: var(--gray-50);
-  border-top: 1px solid var(--gray-100);
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-}
-</style>
-
-<script>
 // 审批通知深链：?id=<申请id> 时高亮并滚动到对应申请行
 (function () {
   try {
     var params = new URLSearchParams(window.location.search);
     var aid = params.get('id');
     if (aid) {
-      var rows = document.querySelectorAll('.admin-table tbody tr');
-      rows.forEach(function (tr) {
-        var btn = tr.querySelector('button[onclick*="' + aid + ')"]');
-        if (btn) {
-          tr.style.outline = '2px solid #f59e0b';
-          tr.style.boxShadow = '0 0 10px rgba(245, 158, 11, 0.45)';
-          tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          setTimeout(function () { tr.style.outline = ''; tr.style.boxShadow = ''; }, 4000);
-        }
-      });
+      var tr = document.querySelector('tr[data-app-id="' + aid + '"]');
+      if (tr) {
+        tr.style.outline = '2px solid #f59e0b';
+        tr.style.boxShadow = '0 0 10px rgba(245, 158, 11, 0.45)';
+        tr.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(function () { tr.style.outline = ''; tr.style.boxShadow = ''; }, 4000);
+      }
     }
   } catch (e) {}
 })();
 </script>
+
+<style>
+.link-user { margin-left: 6px; font-size: var(--text-xs); text-decoration: none; }
+.link-user:hover { text-decoration: underline; }
+.batch-approval-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.08);
+  border: 1px solid var(--border-color, rgba(15, 23, 42, 0.14));
+}
+.batch-count-label { font-size: 12.5px; }
+.mini-select-same {
+  margin-top: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  border-radius: 4px;
+  background: var(--bg-card, #fff);
+  color: var(--text-secondary, #475569);
+  cursor: pointer;
+}
+.mini-select-same:hover { border-color: var(--primary, #2563eb); color: var(--primary, #2563eb); }
+.bundle-source-tag { margin-top: 3px; font-size: 11px; color: var(--primary, #2563eb); }
+.duration-cell { display: flex; flex-direction: column; gap: 2px; font-size: 12px; white-space: nowrap; }
+.duration-override { color: #b45309; }
+.risk-badge { display: inline-block; padding: 2px 8px; border-radius: var(--radius-xs); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
+.risk-badge.risk-high { background: #fee2e2; color: #b91c1c; }
+.risk-badge.risk-ultra { background: #e5e0ff; color: #5b21b6; }
+.risk-badge.risk-basic { background: #d4edda; color: #155724; }
+.stage-badge { display: inline-block; padding: 2px 8px; border-radius: var(--radius-xs); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
+.stage-badge.stage-1 { background: var(--warning-bg); color: #856404; }
+.stage-badge.stage-2 { background: #e7f1ff; color: #1d6fa5; }
+.stage-badge.stage-3 { background: #e5e0ff; color: #5b21b6; }
+.modal-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 1000; backdrop-filter: blur(4px); padding: 16px;
+}
+.modal-content {
+  background: var(--bg-card); border-radius: var(--radius-md);
+  width: 520px; max-width: 100%; max-height: 88vh; overflow: hidden;
+  display: flex; flex-direction: column; box-shadow: var(--shadow-xl);
+}
+.modal-header { padding: var(--space-4) var(--space-6); background: var(--gray-50); border-bottom: 1px solid var(--gray-100); display: flex; justify-content: space-between; align-items: center; }
+.modal-header h3 { margin: 0; font-size: var(--text-lg); color: var(--gray-800); }
+.modal-close { background: none; border: none; font-size: 24px; cursor: pointer; color: var(--gray-400); }
+.modal-body { padding: var(--space-5) var(--space-6); overflow-y: auto; flex: 1; }
+.modal-footer { padding: var(--space-4) var(--space-6); background: var(--gray-50); border-top: 1px solid var(--gray-100); display: flex; justify-content: flex-end; gap: var(--space-3); }
+.modal-summary-box {
+  margin-bottom: 14px; padding: 10px 12px; border-radius: 6px;
+  background: var(--gray-50); border: 1px solid var(--gray-200); font-size: 13px; line-height: 1.5;
+}
+.radio-group { display: flex; flex-direction: column; gap: 8px; }
+.radio-option { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+.muted-hint { font-size: 12px; color: var(--gray-400); }
+.duration-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.duration-chip {
+  padding: 4px 10px; border-radius: 5px; border: 1px solid var(--gray-200);
+  background: var(--bg-card); color: var(--gray-700); font-size: 12px; cursor: pointer;
+}
+.duration-chip.active { background: var(--primary, #2563eb); border-color: var(--primary, #2563eb); color: #fff; }
+.duration-custom-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.duration-custom-row input, .duration-custom-row select { padding: 5px 8px; border: 1px solid var(--gray-200); border-radius: 5px; font-size: 13px; background: var(--bg-card); color: inherit; }
+.duration-custom-row input { width: 88px; }
+.duration-preview { font-size: 12px; color: var(--primary, #2563eb); font-weight: 500; }
+.modal-tip-note { margin-top: 10px; font-size: 12px; color: var(--gray-400); line-height: 1.5; }
+</style>

@@ -6,13 +6,37 @@
 const dns = require('dns');
 const net = require('net');
 const axios = require('axios');
-const { queryAll, queryOne } = require('../../config/database');
+const { queryAll, queryOne, saveDatabase } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
-const { decrypt } = require('../../config/crypto-secure');
+const { encrypt, decrypt } = require('../../config/crypto-secure');
 const { normalizeError } = require('./utils');
-const { boundedSet } = require('../../utils/common');
+const { boundedSet, sleep } = require('../../utils/common');
 
 const POLLINATIONS_ENDPOINT = 'https://text.pollinations.ai/openai';
+
+/**
+ * 智能归一化 OpenAI 兼容 API 基础地址：
+ *  - 自动剥离误填的 `/chat/completions`、`/completions`、`/embeddings`、`/models`
+ *  - 若为纯根域名（如 https://api.openai.com），自动补全 `/v1`；保留已有 `/v1` 或自定义版本路径（如 `/v1beta/openai`）
+ */
+function normalizeApiBaseUrl(rawUrl) {
+  let s = String(rawUrl || '').trim();
+  if (!s) return '';
+  s = s.replace(/\/+$/, '');
+  s = s.replace(/\/(chat\/completions|completions|embeddings|models)$/i, '');
+  s = s.replace(/\/+$/, '');
+  if (!s) return '';
+  if (s === POLLINATIONS_ENDPOINT || s.indexOf('pollinations.ai') !== -1) return s;
+  try {
+    const u = new URL(s);
+    if (!u.pathname || u.pathname === '/') {
+      return s + '/v1';
+    }
+  } catch (e) {
+    // 非标准 URL 原样返回交由校验器报错
+  }
+  return s;
+}
 
 // 记录不支持 stream_options.include_usage 的端点（30 分钟 TTL，避免每次多发一次 400 往返）
 const noStreamOptionsEndpoints = new Map();
@@ -253,6 +277,160 @@ function resolveUtilityModel(db, userId, convModelKey) {
 }
 
 /**
+ * 读取用户四槽位模型配置（不回显加密密钥明文）
+ */
+function getUserModelSlots(db, userId) {
+  if (!db || !userId) {
+    return {
+      chat_model: '', summary_model: '', workshop_model: '',
+      embedding_provider: '', embedding_endpoint: '', embedding_model: '',
+      has_embedding_key: false, has_tavily_key: false
+    };
+  }
+  let row = null;
+  try {
+    row = queryOne(db, 'SELECT * FROM ai_user_model_slots WHERE user_id = ?', [userId]);
+  } catch (e) {
+    row = null;
+  }
+  return {
+    chat_model: (row && row.chat_model) || '',
+    summary_model: (row && row.summary_model) || '',
+    workshop_model: (row && row.workshop_model) || '',
+    embedding_provider: (row && row.embedding_provider) || '',
+    embedding_endpoint: (row && row.embedding_endpoint) || '',
+    embedding_model: (row && row.embedding_model) || '',
+    has_embedding_key: Boolean(row && row.embedding_api_key && row.embedding_api_key.indexOf('ENC:') === 0),
+    has_tavily_key: Boolean(row && row.tavily_api_key && row.tavily_api_key.indexOf('ENC:') === 0)
+  };
+}
+
+/**
+ * 保存用户四槽位模型配置与个人密钥（空密钥留空表示保留原值）
+ */
+function saveUserModelSlots(db, userId, payload = {}) {
+  const existing = queryOne(db, 'SELECT * FROM ai_user_model_slots WHERE user_id = ?', [userId]);
+  const chatModel = payload.chat_model !== undefined ? String(payload.chat_model || '').trim().slice(0, 120) : ((existing && existing.chat_model) || '');
+  const summaryModel = payload.summary_model !== undefined ? String(payload.summary_model || '').trim().slice(0, 120) : ((existing && existing.summary_model) || '');
+  const workshopModel = payload.workshop_model !== undefined ? String(payload.workshop_model || '').trim().slice(0, 120) : ((existing && existing.workshop_model) || '');
+  const embProvider = payload.embedding_provider !== undefined ? String(payload.embedding_provider || '').trim().slice(0, 60) : ((existing && existing.embedding_provider) || '');
+  const embEndpoint = payload.embedding_endpoint !== undefined ? normalizeApiBaseUrl(payload.embedding_endpoint).slice(0, 300) : ((existing && existing.embedding_endpoint) || '');
+  const embModel = payload.embedding_model !== undefined ? String(payload.embedding_model || '').trim().slice(0, 120) : ((existing && existing.embedding_model) || '');
+
+  let embKey = (existing && existing.embedding_api_key) || '';
+  if (payload.clear_embedding_key) embKey = '';
+  else if (payload.embedding_api_key && String(payload.embedding_api_key).trim()) {
+    embKey = encrypt(String(payload.embedding_api_key).trim());
+  }
+
+  let tavilyKey = (existing && existing.tavily_api_key) || '';
+  if (payload.clear_tavily_key) tavilyKey = '';
+  else if (payload.tavily_api_key && String(payload.tavily_api_key).trim()) {
+    tavilyKey = encrypt(String(payload.tavily_api_key).trim());
+  }
+
+  if (existing) {
+    db.run(`UPDATE ai_user_model_slots SET chat_model = ?, summary_model = ?, workshop_model = ?,
+      embedding_provider = ?, embedding_endpoint = ?, embedding_api_key = ?, embedding_model = ?,
+      tavily_api_key = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?`,
+    [chatModel, summaryModel, workshopModel, embProvider, embEndpoint, embKey, embModel, tavilyKey, userId]);
+  } else {
+    db.run(`INSERT INTO ai_user_model_slots (user_id, chat_model, summary_model, workshop_model,
+      embedding_provider, embedding_endpoint, embedding_api_key, embedding_model, tavily_api_key)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [userId, chatModel, summaryModel, workshopModel, embProvider, embEndpoint, embKey, embModel, tavilyKey]);
+  }
+  saveDatabase();
+  return getUserModelSlots(db, userId);
+}
+
+/**
+ * 解析指定槽位模型（chat | summary | workshop）：
+ *  - chat: 会话指定 > 用户 chat_model 槽位 > 全局默认
+ *  - summary: 用户 summary_model 槽位 > resolveUtilityModel
+ *  - workshop: 用户 workshop_model 槽位 > 用户 chat_model 槽位 > 全局默认
+ */
+function resolveSlotModel(db, userId, slot, convModelKey) {
+  const slots = getUserModelSlots(db, userId);
+  if (slot === 'summary') {
+    if (slots.summary_model) {
+      const m = resolveModel(db, userId, slots.summary_model);
+      if (m && m.model_key === slots.summary_model) return m;
+    }
+    return resolveUtilityModel(db, userId, convModelKey || slots.chat_model);
+  }
+  if (slot === 'workshop') {
+    if (slots.workshop_model) {
+      const m = resolveModel(db, userId, slots.workshop_model);
+      if (m && m.model_key === slots.workshop_model) return m;
+    }
+    return resolveModel(db, userId, convModelKey || slots.chat_model);
+  }
+  return resolveModel(db, userId, convModelKey || slots.chat_model);
+}
+
+/**
+ * 解析用户个人或全局向量模型配置（用户槽位优先）
+ */
+function resolveUserOrGlobalEmbeddings(db, userId) {
+  if (db && userId) {
+    try {
+      const row = queryOne(db, 'SELECT embedding_endpoint, embedding_api_key, embedding_model FROM ai_user_model_slots WHERE user_id = ?', [userId]);
+      if (row && row.embedding_endpoint && row.embedding_model) {
+        return {
+          api_endpoint: normalizeApiBaseUrl(row.embedding_endpoint),
+          model_key: String(row.embedding_model).trim(),
+          api_key: decrypt(row.embedding_api_key || '') || null,
+          is_own: true
+        };
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return resolveEmbeddings(db);
+}
+
+/**
+ * 解析 Tavily 搜索 API Key（用户个人优先 → 后台全局开启时回退平台 Key）
+ */
+function resolveUserTavilyKey(db, userId) {
+  if (db && userId) {
+    try {
+      const row = queryOne(db, 'SELECT tavily_api_key FROM ai_user_model_slots WHERE user_id = ?', [userId]);
+      const own = row && row.tavily_api_key ? decrypt(row.tavily_api_key) : '';
+      if (own) return { apiKey: own, isOwn: true };
+    } catch (e) { /* ignore */ }
+  }
+  const s = getSettings(db);
+  if (String(s.ai_web_search_enabled ?? '1') === '0') return { apiKey: '', isOwn: false };
+  const globalKey = s.ai_tavily_api_key ? decrypt(s.ai_tavily_api_key) : '';
+  return { apiKey: globalKey || '', isOwn: false };
+}
+
+/**
+ * 探测模型连通性与响应延迟（ms）
+ */
+async function probeModelHealth(modelInfo) {
+  if (!modelInfo) return { ok: false, latencyMs: 0, error: '未配置模型' };
+  const started = Date.now();
+  try {
+    if (modelInfo.provider === 'pollinations') {
+      const url = modelInfo.api_endpoint || POLLINATIONS_ENDPOINT;
+      await validateProviderEndpoint(url);
+      await axios.head(url, { timeout: 8000 }).catch(() => axios.get(url, { timeout: 8000 }));
+      return { ok: true, latencyMs: Date.now() - started };
+    }
+    const base = normalizeApiBaseUrl(modelInfo.api_endpoint || 'https://api.openai.com/v1');
+    await validateProviderEndpoint(base);
+    const headers = { 'Content-Type': 'application/json' };
+    if (modelInfo.api_key) headers.Authorization = 'Bearer ' + modelInfo.api_key;
+    await axios.get(base + '/models', { headers, timeout: 10000, maxContentLength: 2 * 1024 * 1024 });
+    return { ok: true, latencyMs: Date.now() - started };
+  } catch (err) {
+    return { ok: false, latencyMs: Date.now() - started, error: normalizeError(err) };
+  }
+}
+
+/**
  * 解析 embeddings 配置（向量记忆/RAG 用；未配置返回 null 表示降级）
  */
 function resolveEmbeddings(db) {
@@ -261,28 +439,103 @@ function resolveEmbeddings(db) {
   const model = String(settings.ai_embedding_model || '').trim();
   if (!base || !model) return null;
   return {
-    api_endpoint: base.replace(/\/+$/, ''),
+    api_endpoint: normalizeApiBaseUrl(base),
     model_key: model,
-    api_key: decrypt(settings.ai_embedding_api_key || '') || null
+    api_key: decrypt(settings.ai_embedding_api_key || '') || null,
+    is_own: false
+  };
+}
+
+const SUBMIT_REPLY_TOOL = {
+  type: 'function',
+  function: {
+    name: 'submit_reply',
+    description: 'Submit the complete roleplay or assistant reply content.',
+    parameters: {
+      type: 'object',
+      properties: {
+        content: { type: 'string', description: 'The full response text.' }
+      },
+      required: ['content']
+    }
+  }
+};
+
+function decodeJsonEscapedChar(ch) {
+  if (ch === 'n') return '\n';
+  if (ch === 'r') return '\r';
+  if (ch === 't') return '\t';
+  if (ch === 'b') return '\b';
+  if (ch === 'f') return '\f';
+  return ch;
+}
+
+/**
+ * 从流式 JSON 参数片段 `{"content":"...` 增量提取字符串内容（供 submit_reply 抗截断兼容模式实时上屏）
+ */
+function createSubmitReplyStreamParser(onDelta) {
+  let matchedPrefix = false;
+  let pos = 0;
+  let escaped = false;
+  let unicodeBuf = null;
+  let done = false;
+  let extracted = '';
+
+  return {
+    feed(fullArgs) {
+      if (done || !fullArgs) return;
+      if (!matchedPrefix) {
+        const m = /^\s*\{\s*"content"\s*:\s*"/.exec(fullArgs);
+        if (!m) return;
+        matchedPrefix = true;
+        pos = m[0].length;
+      }
+      let out = '';
+      while (pos < fullArgs.length && !done) {
+        const ch = fullArgs[pos++];
+        if (unicodeBuf !== null) {
+          unicodeBuf += ch;
+          if (unicodeBuf.length === 4) {
+            const code = parseInt(unicodeBuf, 16);
+            if (!Number.isNaN(code)) out += String.fromCharCode(code);
+            unicodeBuf = null;
+          }
+          continue;
+        }
+        if (escaped) {
+          escaped = false;
+          if (ch === 'u') { unicodeBuf = ''; continue; }
+          out += decodeJsonEscapedChar(ch);
+          continue;
+        }
+        if (ch === '\\') { escaped = true; continue; }
+        if (ch === '"') { done = true; break; }
+        out += ch;
+      }
+      if (out) {
+        extracted += out;
+        if (typeof onDelta === 'function') onDelta(out);
+      }
+    },
+    getExtracted() {
+      return extracted;
+    }
   };
 }
 
 /**
- * 调用 OpenAI 兼容 chat/completions
- * @param {Object} modelInfo - resolveModel 返回值
- * @param {Array} messages
- * @param {Object} opts - { stream, signal, onDelta, onReasoning, timeout, genParams }
- *   genParams: { temperature, top_p, top_k, frequency_penalty, presence_penalty, max_tokens } 覆盖模型默认值
- *   onReasoning: (deltaText) => void 推理过程增量回调（DeepSeek/R1 类模型 reasoning_content）
- * @returns {Promise<{content: string, reasoning?: string, finishReason: string, usage?: {prompt_tokens: number, completion_tokens: number, total_tokens: number}}>}
+ * 调用 OpenAI 兼容 chat/completions（支持 tools / 空响应自动重试 / submit_reply 抗截断兼容模式）
  */
 async function callChatCompletion(modelInfo, messages, opts = {}) {
-  const { stream = false, signal, onDelta, onReasoning, timeout = 90000, genParams, idleTimeout } = opts;
+  const {
+    stream = false, signal, onDelta, onReasoning, timeout = 90000, genParams, idleTimeout,
+    tools, toolChoice, emptyRetryMax = 3, replyToolCompat = false
+  } = opts;
   const isPollinations = modelInfo.provider === 'pollinations';
-  // Pollinations 免费接口直接 POST 端点本身；其余 OpenAI 兼容端点拼 /chat/completions
+  const baseUrl = normalizeApiBaseUrl(modelInfo.api_endpoint || 'https://api.openai.com/v1');
   const url = isPollinations
     ? (modelInfo.api_endpoint || POLLINATIONS_ENDPOINT)
-    : (modelInfo.api_endpoint || 'https://api.openai.com/v1').replace(/\/+$/, '') + '/chat/completions';
+    : baseUrl + '/chat/completions';
   await validateProviderEndpoint(url);
 
   const headers = { 'Content-Type': 'application/json' };
@@ -303,65 +556,133 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   if (gp.top_k != null && gp.top_k > 0) body.top_k = gp.top_k;
   if (gp.frequency_penalty != null && gp.frequency_penalty !== 0) body.frequency_penalty = gp.frequency_penalty;
   if (gp.presence_penalty != null && gp.presence_penalty !== 0) body.presence_penalty = gp.presence_penalty;
-  // stream_options 只能随 stream=true 发送，否则服务商会直接报错（预测是非流式请求）
+
+  const activeTools = Array.isArray(tools) && tools.length ? tools.slice() : [];
+  if (replyToolCompat && !isPollinations) {
+    if (!activeTools.some(t => t && t.function && t.function.name === 'submit_reply')) {
+      activeTools.push(SUBMIT_REPLY_TOOL);
+    }
+    if (!toolChoice) {
+      body.tool_choice = activeTools.length === 1
+        ? { type: 'function', function: { name: 'submit_reply' } }
+        : 'auto';
+    }
+  }
+  if (activeTools.length) body.tools = activeTools;
+  if (toolChoice) body.tool_choice = toolChoice;
+
   const attachStreamOpts = stream && shouldSendStreamOptions(url);
   if (stream) {
     body.stream = true;
     if (attachStreamOpts) body.stream_options = { include_usage: true };
   }
 
-  if (stream) {
-    try {
-      return await streamCompletion(url, headers, body, signal, onDelta, onReasoning, idleTimeout);
-    } catch (err) {
-      const status = err && err.response && err.response.status;
-      const errText = String(
-        (err && err.message) || ''
-      ) + ' ' + String(
-        (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
-      );
-      if (attachStreamOpts && status === 400 && /stream_options|include_usage|unknown|unrecognized|extra_forbidden/i.test(errText)) {
-        markNoStreamOptions(url);
-        const retryBody = Object.assign({}, body);
-        delete retryBody.stream_options;
-        return streamCompletion(url, headers, retryBody, signal, onDelta, onReasoning, idleTimeout);
+  const maxAttempts = Math.min(Math.max(parseInt(emptyRetryMax, 10) || 1, 1), 3);
+
+  const runOnce = async (reqBody) => {
+    if (stream) {
+      try {
+        return await streamCompletion(url, headers, reqBody, signal, onDelta, onReasoning, idleTimeout, replyToolCompat);
+      } catch (err) {
+        const status = err && err.response && err.response.status;
+        const errText = String((err && err.message) || '') + ' ' + String(
+          (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
+        );
+        if (attachStreamOpts && status === 400 && /stream_options|include_usage|unknown|unrecognized|extra_forbidden/i.test(errText)) {
+          markNoStreamOptions(url);
+          const retryBody = Object.assign({}, reqBody);
+          delete retryBody.stream_options;
+          return streamCompletion(url, headers, retryBody, signal, onDelta, onReasoning, idleTimeout, replyToolCompat);
+        }
+        throw err;
       }
-      throw err;
+    }
+
+    const resp = await axios.post(url, reqBody, { headers, timeout, signal });
+    const data = resp.data;
+    const choice = data && data.choices && data.choices[0];
+    const msg = choice && choice.message;
+    let content = String((msg && msg.content) || '');
+    const reasoning = msg && (msg.reasoning_content || msg.reasoning);
+    const toolCalls = Array.isArray(msg && msg.tool_calls) ? msg.tool_calls : [];
+
+    if (replyToolCompat && !content.trim() && toolCalls.length) {
+      const replyCall = toolCalls.find(tc => tc && tc.function && tc.function.name === 'submit_reply');
+      if (replyCall && replyCall.function.arguments) {
+        try {
+          const parsedArgs = JSON.parse(replyCall.function.arguments);
+          if (parsedArgs && typeof parsedArgs.content === 'string') {
+            content = parsedArgs.content;
+          }
+        } catch (e) { /* ignore malformed tool json */ }
+      }
+    }
+
+    const result = {
+      content,
+      finishReason: (choice && choice.finish_reason) || 'stop'
+    };
+    if (reasoning) result.reasoning = String(reasoning);
+    if (toolCalls.length) result.toolCalls = toolCalls;
+    const normUsage = normalizeUsage(data && data.usage);
+    if (normUsage) result.usage = normUsage;
+    return result;
+  };
+
+  let lastResult = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal && signal.aborted) break;
+    lastResult = await runOnce(body);
+    const hasContent = Boolean(lastResult && lastResult.content && String(lastResult.content).trim());
+    const hasReasoning = Boolean(lastResult && lastResult.reasoning && String(lastResult.reasoning).trim());
+    const hasTools = Boolean(lastResult && Array.isArray(lastResult.toolCalls) && lastResult.toolCalls.length);
+    if (hasContent || hasReasoning || hasTools) {
+      return lastResult;
+    }
+    if (attempt < maxAttempts) {
+      await sleep(350 * attempt);
     }
   }
-
-  const resp = await axios.post(url, body, { headers, timeout, signal });
-  const data = resp.data;
-  const choice = data && data.choices && data.choices[0];
-  const content = choice && choice.message && choice.message.content;
-  // 推理模型（DeepSeek-R1 等）：reasoning_content 思考过程
-  const reasoning = choice && choice.message && (choice.message.reasoning_content || choice.message.reasoning);
-
-  const result = {
-    content: String(content || ''),
-    finishReason: (choice && choice.finish_reason) || 'stop'
-  };
-  if (reasoning) result.reasoning = String(reasoning);
-
-  // 提取 usage 信息（含 prompt/completion/total/cached/reasoning）
-  const normUsage = normalizeUsage(data && data.usage);
-  if (normUsage) result.usage = normUsage;
-
-  return result;
+  return lastResult || { content: '', finishReason: 'stop' };
 }
 
-// 流式解析：逐行解析 SSE `data: {...}`，跨 chunk 缓冲；支持 reasoning_content 增量与真实 finish_reason
-function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idleTimeout) {
+// 流式解析：逐行解析 SSE `data: {...}`，跨 chunk 缓冲；支持 reasoning_content 增量、tool_calls 聚合与 submit_reply 增量提取
+function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idleTimeout, replyToolCompat) {
   return new Promise((resolve, reject) => {
     let buffer = '';
     let content = '';
     let reasoning = '';
     let finishReason = '';
     let settled = false;
-    let usage = null; // 存储 usage 信息
+    let usage = null;
+    const toolMap = new Map();
+    const replyParser = replyToolCompat ? createSubmitReplyStreamParser(onDelta) : null;
 
-    // 空闲超时（RP-Hub api-utils.js:80 式）：每收到一块数据重置计时，持续输出的长回复
-    // 不会被总时长打断；仅当上游超过 IDLE_MS 没有任何数据（挂死）才中止请求。
+    const finalizeToolCalls = () => Array.from(toolMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v);
+
+    const buildFinalResult = () => {
+      const toolCalls = finalizeToolCalls();
+      let finalContent = content;
+      if (replyToolCompat && !finalContent.trim()) {
+        const replyCall = toolCalls.find(tc => tc && tc.function && tc.function.name === 'submit_reply');
+        if (replyCall && replyCall.function.arguments) {
+          try {
+            const parsedArgs = JSON.parse(replyCall.function.arguments);
+            if (parsedArgs && typeof parsedArgs.content === 'string') finalContent = parsedArgs.content;
+          } catch (e) {
+            if (replyParser && replyParser.getExtracted()) finalContent = replyParser.getExtracted();
+          }
+        }
+      }
+      const result = { content: finalContent, finishReason: finishReason || 'stop' };
+      if (reasoning) result.reasoning = reasoning;
+      if (toolCalls.length) result.toolCalls = toolCalls;
+      if (usage) result.usage = usage;
+      return result;
+    };
+
     const IDLE_MS = Math.max(5000, parseInt(idleTimeout, 10) || 120000);
     const idleCtrl = new AbortController();
     let timedOut = false;
@@ -390,7 +711,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
       return e;
     };
 
-    touch(); // 从发起请求开始计时（含连接与首字节等待）
+    touch();
     axios.post(url, body, { headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal })
       .then(resp => {
         touch();
@@ -405,10 +726,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
             if (!line.startsWith('data:')) continue;
             const payload = line.slice(5).trim();
             if (payload === '[DONE]') {
-              const result = { content, finishReason: finishReason || 'stop' };
-              if (reasoning) result.reasoning = reasoning;
-              if (usage) result.usage = usage;
-              finish(null, result);
+              finish(null, buildFinalResult());
               return;
             }
             let parsed;
@@ -423,7 +741,6 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
               finish(err);
               return;
             }
-            // 提取 usage 信息（通常在最后一个 chunk 中，兼容 cached_tokens 与 reasoning_tokens）
             if (parsed.usage) {
               const normUsage = normalizeUsage(parsed.usage);
               if (normUsage) usage = normUsage;
@@ -433,7 +750,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
             if (choice.finish_reason) finishReason = choice.finish_reason;
             const delta = choice.delta;
             if (!delta) continue;
-            // 推理过程增量（DeepSeek-R1 / QwQ 等思考型模型）
+
             const think = delta.reasoning_content || delta.reasoning;
             if (think) {
               reasoning += think;
@@ -443,17 +760,35 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
               content += delta.content;
               if (typeof onDelta === 'function') onDelta(delta.content);
             }
+            if (Array.isArray(delta.tool_calls)) {
+              delta.tool_calls.forEach((tc, pos) => {
+                const tcIdx = tc.index != null ? tc.index : pos;
+                let entry = toolMap.get(tcIdx);
+                if (!entry) {
+                  entry = { id: tc.id || ('call_' + tcIdx), type: tc.type || 'function', function: { name: '', arguments: '' } };
+                  toolMap.set(tcIdx, entry);
+                }
+                if (tc.id) entry.id = tc.id;
+                if (tc.function) {
+                  if (tc.function.name) entry.function.name += tc.function.name;
+                  if (tc.function.arguments) {
+                    entry.function.arguments += tc.function.arguments;
+                    if (replyParser && entry.function.name === 'submit_reply') {
+                      replyParser.feed(entry.function.arguments);
+                    }
+                  }
+                }
+              });
+            }
           }
         });
         resp.data.on('end', () => {
           if (!settled) {
-            if (content || reasoning) {
-              const result = { content, finishReason: finishReason || 'stop' };
-              if (reasoning) result.reasoning = reasoning;
-              if (usage) result.usage = usage;
-              finish(null, result);
+            const finalRes = buildFinalResult();
+            if (finalRes.content || finalRes.reasoning || (finalRes.toolCalls && finalRes.toolCalls.length)) {
+              finish(null, finalRes);
             } else {
-              finish(new Error('流式响应意外结束'));
+              finish(null, finalRes); // 交由外层 emptyRetryMax 判断是否重试
             }
           }
         });
@@ -495,6 +830,10 @@ async function callEmbeddings(embCfg, texts) {
 }
 
 module.exports = {
-  resolveModel, resolveUtilityModel, resolveEmbeddings, callChatCompletion, callEmbeddings,
-  fetchModelList, validateProviderEndpoint, normalizeUsage, POLLINATIONS_ENDPOINT
+  resolveModel, resolveUtilityModel, resolveSlotModel,
+  getUserModelSlots, saveUserModelSlots,
+  resolveEmbeddings, resolveUserOrGlobalEmbeddings, resolveUserTavilyKey,
+  callChatCompletion, callEmbeddings,
+  fetchModelList, validateProviderEndpoint, normalizeApiBaseUrl, probeModelHealth,
+  normalizeUsage, POLLINATIONS_ENDPOINT
 };

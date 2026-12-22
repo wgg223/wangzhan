@@ -17,8 +17,19 @@ const {
   isHighRiskPerm,
   isUltraHighRiskPerm,
   notifyStageApprover,
-  getCurrentApproverName
+  getCurrentApproverName,
+  getApplicationMetaMap,
+  upsertApplicationMeta,
+  sweepExpiredPermissions
 } = require('../utils/permission-flow');
+const {
+  DURATION_PRESETS,
+  PERMISSION_BUNDLES,
+  getBundleByKey,
+  parseDurationHours,
+  formatDurationHours,
+  formatUtcToLocal
+} = require('../utils/permission-groups');
 const { handleRateLimitExceeded } = require('../middlewares/rate-limiter');
 const { verifyRateLimitPass } = require('../services/captcha-challenge');
 const { boundedSet } = require('../utils/common');
@@ -103,12 +114,28 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
   const focusPermKey = typeof req.query.perm === 'string' ? req.query.perm.trim().slice(0, 80) : '';
   const returnPath = typeof req.query.from === 'string' && req.query.from.startsWith('/') ? req.query.from : '';
 
-  const allPermissions = queryAll(db, 'SELECT * FROM permissions ORDER BY sort_order ASC, id ASC');
+  // 打开申请页时先巡检一次到期权限，确保用户看到最新的过期/可重申状态
+  sweepExpiredPermissions(db);
 
-  // 获取有效权限（过滤已过期权限）
+  const allPermissions = queryAll(db, 'SELECT * FROM permissions ORDER BY sort_order ASC, id ASC');
+  const permMap = new Map(allPermissions.map(p => [p.perm_key, p]));
+
+  // 获取有效权限及到期时间（过滤已过期权限）
+  const activePermRows = userRole === 'super_admin'
+    ? allPermissions.map(p => ({ perm_key: p.perm_key, expires_at: null }))
+    : queryAll(db, "SELECT perm_key, expires_at FROM user_permissions WHERE user_id = ? AND (expires_at IS NULL OR expires_at > datetime('now'))", [userId]);
   const userPermKeys = userRole === 'super_admin'
     ? allPermissions.map(p => p.perm_key)
     : getUserPermKeys(db, userId);
+  const userPermExpiryMap = {};
+  (activePermRows || []).forEach(r => {
+    if (r.expires_at) {
+      userPermExpiryMap[r.perm_key] = {
+        raw: r.expires_at,
+        local: formatUtcToLocal(r.expires_at)
+      };
+    }
+  });
 
   const pendingApps = queryAll(db,
     'SELECT * FROM permission_applications WHERE user_id = ? AND status = ? ORDER BY created_at DESC',
@@ -120,6 +147,7 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
     'SELECT pa.*, p.perm_name, p.description, p.ultra_high_risk AS perm_ultra_high_risk FROM permission_applications pa LEFT JOIN permissions p ON pa.perm_key = p.perm_key WHERE pa.user_id = ? ORDER BY pa.created_at DESC',
     [userId]
   );
+  const metaMap = getApplicationMetaMap(db, allApps.map(a => a.id));
 
   const permissionsByCategory = {};
   Object.keys(PERMISSION_CATEGORIES).forEach(catKey => {
@@ -139,12 +167,15 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
     }
     const isOwned = userPermKeys.includes(perm.perm_key);
     const coveredBy = isOwned ? '' : findCoveringPerm(db, userPermKeys, userRole, perm.perm_key);
+    const isHigh = Number(perm.high_risk) === 1 || (userRole === 'admin' && String(perm.perm_key || '').endsWith('.manage'));
     permissionsByCategory[category].permissions.push({
       ...perm,
       isOwned: isOwned,
+      expiresAtLocal: userPermExpiryMap[perm.perm_key] ? userPermExpiryMap[perm.perm_key].local : '',
       coveredBy: coveredBy,
       isCovered: Boolean(coveredBy),
       isPending: pendingPermKeys.includes(perm.perm_key),
+      isHighRiskEffective: isHigh,
       approvalFlowLabel: getApprovalFlowLabel(perm, userRole)
     });
   });
@@ -154,6 +185,50 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
       delete permissionsByCategory[catKey];
     }
   });
+
+  // 组装推荐功能权限组（附带每个权限点的名称、高危标记、拥有/待审/可申请状态）
+  const permissionBundles = PERMISSION_BUNDLES.map(bundle => {
+    const items = bundle.perms
+      .map(pk => permMap.get(pk))
+      .filter(Boolean)
+      .map(p => {
+        const isOwned = userPermKeys.includes(p.perm_key);
+        const coveredBy = isOwned ? '' : findCoveringPerm(db, userPermKeys, userRole, p.perm_key);
+        const isPending = pendingPermKeys.includes(p.perm_key);
+        const isHigh = Number(p.high_risk) === 1 || (userRole === 'admin' && String(p.perm_key || '').endsWith('.manage'));
+        return {
+          perm_key: p.perm_key,
+          perm_name: p.perm_name,
+          high_risk: isHigh ? 1 : 0,
+          ultra_high_risk: Number(p.ultra_high_risk) === 1 ? 1 : 0,
+          isOwned,
+          isCovered: Boolean(coveredBy),
+          isPending,
+          canApply: !isOwned && !coveredBy && !isPending
+        };
+      });
+    const ownedCount = items.filter(it => it.isOwned || it.isCovered).length;
+    const pendingCount = items.filter(it => it.isPending).length;
+    const applicableKeys = items.filter(it => it.canApply).map(it => it.perm_key);
+    const hasHighRisk = items.some(it => it.high_risk === 1 || it.ultra_high_risk === 1);
+    const hasUltraHighRisk = items.some(it => it.ultra_high_risk === 1);
+    return {
+      key: bundle.key,
+      name: bundle.name,
+      category: bundle.category,
+      icon: bundle.icon,
+      description: bundle.description,
+      warningTip: bundle.warningTip,
+      perms: items.map(it => it.perm_key),
+      items,
+      totalCount: items.length,
+      ownedCount,
+      pendingCount,
+      applicableKeys,
+      hasHighRisk,
+      hasUltraHighRisk
+    };
+  }).filter(b => b.totalCount > 0);
 
   const userRecord = applicationRateLimit.get(userId);
   const rateLimitInfo = {
@@ -166,6 +241,27 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
     if (app.status === 'pending') {
       app.currentApproverName = getCurrentApproverName(db, app);
     }
+    const meta = metaMap.get(Number(app.id));
+    const bundleObj = meta && meta.bundle_key ? getBundleByKey(meta.bundle_key) : null;
+    app.meta = meta ? {
+      bundle_key: meta.bundle_key || '',
+      bundle_name: bundleObj ? bundleObj.name : '',
+      requested_hours: meta.requested_hours,
+      granted_hours: meta.granted_hours,
+      expires_at: meta.expires_at,
+      requestedLabel: meta.requested_hours ? formatDurationHours(meta.requested_hours) : (app.high_risk ? '未指定' : '永久有效'),
+      grantedLabel: meta.granted_hours !== null && meta.granted_hours !== undefined ? formatDurationHours(meta.granted_hours) : (app.status === 'approved' ? '永久有效' : ''),
+      expiresAtLocal: meta.expires_at ? formatUtcToLocal(meta.expires_at) : ''
+    } : {
+      bundle_key: '',
+      bundle_name: '',
+      requested_hours: null,
+      granted_hours: null,
+      expires_at: null,
+      requestedLabel: '永久有效',
+      grantedLabel: app.status === 'approved' ? '永久有效' : '',
+      expiresAtLocal: ''
+    };
   });
 
   const mySuperior = queryOne(db,
@@ -177,7 +273,10 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
     permissionsByCategory: permissionsByCategory,
     allPermissions: allPermissions,
     userPermKeys: userPermKeys,
+    userPermExpiryMap: userPermExpiryMap,
     pendingPermKeys: pendingPermKeys,
+    permissionBundles: permissionBundles,
+    durationPresets: DURATION_PRESETS,
     applications: allApps,
     rateLimitInfo: rateLimitInfo,
     focusPermKey: focusPermKey,
@@ -187,7 +286,8 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
   });
 });
 
-function createSingleApplication(db, user, permKey, reasonText) {
+function createSingleApplication(db, user, permKey, reasonText, options) {
+  const opts = options || {};
   const perm = queryOne(db, 'SELECT * FROM permissions WHERE perm_key = ?', [permKey]);
   if (!perm) return { ok: false, reason: '权限不存在' };
 
@@ -210,6 +310,16 @@ function createSingleApplication(db, user, permKey, reasonText) {
 
   const highRisk = isHighRiskPerm(db, permKey, user.role) ? 1 : 0;
   const ultraHighRisk = isUltraHighRiskPerm(db, permKey) ? 1 : 0;
+  const reqHours = opts.requestedHours === undefined ? null : opts.requestedHours;
+  const bundleKey = opts.bundleKey ? String(opts.bundleKey).trim().slice(0, 64) : '';
+
+  if (highRisk || ultraHighRisk) {
+    const parsed = parseDurationHours(reqHours, { required: true, allowPermanent: false });
+    if (!parsed.ok) {
+      return { ok: false, reason: '高危权限申请必须填写申请时长（1小时至365天）' };
+    }
+  }
+
   db.run(
     'INSERT INTO permission_applications (user_id, perm_key, reason, high_risk, approval_stage) VALUES (?, ?, ?, ?, 1)',
     [user.id, permKey, reasonText, highRisk]
@@ -219,14 +329,33 @@ function createSingleApplication(db, user, permKey, reasonText) {
     'SELECT * FROM permission_applications WHERE user_id = ? AND perm_key = ? AND status = ? ORDER BY id DESC LIMIT 1',
     [user.id, permKey, 'pending']
   );
-  return { ok: true, perm, highRisk, ultraHighRisk, app: newApp };
+
+  const savedHours = (highRisk || ultraHighRisk) ? reqHours : (opts.applyDurationToBasic ? reqHours : null);
+  if (newApp) {
+    upsertApplicationMeta(db, newApp.id, {
+      bundleKey,
+      requestedHours: savedHours,
+      grantedHours: null,
+      expiresAt: null
+    });
+  }
+
+  return {
+    ok: true,
+    perm,
+    highRisk,
+    ultraHighRisk,
+    requestedHours: savedHours,
+    bundleKey,
+    app: newApp
+  };
 }
 
 // 用户提交单个权限申请
 router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
-  const { perm_key, reason } = req.body;
+  const { perm_key, reason, requested_hours, bundle_key } = req.body;
 
   if (!perm_key) {
     return res.status(400).json({ error: '请选择要申请的权限' });
@@ -234,6 +363,12 @@ router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res
   if (reason && reason.length > 500) {
     return res.status(400).json({ error: '申请原因不能超过500字' });
   }
+
+  const parsedDuration = parseDurationHours(requested_hours, { required: false, allowPermanent: true });
+  if (!parsedDuration.ok) {
+    return res.status(400).json({ error: parsedDuration.error });
+  }
+  const safeBundleKey = bundle_key && getBundleByKey(bundle_key) ? String(bundle_key).trim() : '';
 
   if (!checkRateLimit(userId)) {
     if (verifyRateLimitPass(req, 'permission_apply')) {
@@ -246,16 +381,24 @@ router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res
     }
   }
 
-  const created = createSingleApplication(db, req.session.user, String(perm_key).trim(), String(reason || '').trim());
+  const created = createSingleApplication(db, req.session.user, String(perm_key).trim(), String(reason || '').trim(), {
+    requestedHours: parsedDuration.hours,
+    bundleKey: safeBundleKey,
+    applyDurationToBasic: parsedDuration.hours !== null
+  });
   if (!created.ok) {
     return res.status(400).json({ error: created.reason });
   }
 
   saveDatabase();
   if (created.app) {
-    notifyStageApprover(db, createNotification, created.app, req.session.user.username, created.perm.perm_name, userId);
+    notifyStageApprover(db, createNotification, created.app, req.session.user.username, created.perm.perm_name, userId, {
+      requestedHours: created.requestedHours,
+      bundleKey: created.bundleKey
+    });
   }
 
+  const durationNote = created.requestedHours ? ('，申请时长：' + formatDurationHours(created.requestedHours)) : '';
   logActivity(db, {
     user_id: userId,
     username: req.session.user.username,
@@ -263,26 +406,29 @@ router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res
     target_type: 'permission',
     target_id: created.app ? created.app.id : 0,
     target_title: created.perm.perm_name,
-    detail: '申请权限: ' + created.perm.perm_name + (created.ultraHighRisk ? '（超高危三级审批）' : (created.highRisk ? '（高危二级审批）' : '')),
+    detail: '申请权限: ' + created.perm.perm_name + (created.ultraHighRisk ? '（超高危三级审批）' : (created.highRisk ? '（高危二级审批）' : '')) + durationNote,
     ip: req.ip
   });
 
   res.json({
     success: true,
+    requested_hours: created.requestedHours,
     message: created.ultraHighRisk
-      ? '申请已提交：该权限属于超高危流程，需经对应管理员、上级管理员及超级管理员三级审批'
+      ? `申请已提交（时长：${formatDurationHours(created.requestedHours)}）：该权限属于超高危流程，需经对应管理员、上级管理员及超级管理员三级审批`
       : (created.highRisk
-        ? '申请已提交：该权限属于高危流程，需经对应管理员及其上级两级审批'
+        ? `申请已提交（时长：${formatDurationHours(created.requestedHours)}）：该权限属于高危流程，需经对应管理员及其上级两级审批`
         : '申请已提交，等待您的对应管理员审批后系统将自动确认生效')
   });
 });
 
-// 用户批量提交权限申请（单次最多 10 项）
+// 用户批量提交权限申请（支持整组申请，单次最多 20 项）
 router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const rawKeys = Array.isArray(req.body.perm_keys) ? req.body.perm_keys : [];
   const reasonText = String(req.body.reason || '').trim();
+  const applyDurationToBasic = req.body.apply_duration_to_basic === true || req.body.apply_duration_to_basic === 'true' || req.body.apply_duration_to_basic === '1' || req.body.apply_duration_to_basic === 1;
+  const safeBundleKey = req.body.bundle_key && getBundleByKey(req.body.bundle_key) ? String(req.body.bundle_key).trim() : '';
 
   const permKeys = [];
   rawKeys.forEach(k => {
@@ -293,11 +439,22 @@ router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (re
   if (permKeys.length === 0) {
     return res.status(400).json({ error: '请至少选择一项要申请的权限' });
   }
-  if (permKeys.length > 10) {
-    return res.status(400).json({ error: '单次批量申请最多选择 10 项权限' });
+  if (permKeys.length > 20) {
+    return res.status(400).json({ error: '单次批量申请最多选择 20 项权限' });
   }
   if (reasonText.length > 500) {
     return res.status(400).json({ error: '申请原因不能超过500字' });
+  }
+
+  const parsedDuration = parseDurationHours(req.body.requested_hours, { required: false, allowPermanent: true });
+  if (!parsedDuration.ok) {
+    return res.status(400).json({ error: parsedDuration.error });
+  }
+
+  // 检查批量中是否包含高危/超高危权限；如有则必填申请时长
+  const hasAnyHighRisk = permKeys.some(pk => isHighRiskPerm(db, pk, req.session.user.role) || isUltraHighRiskPerm(db, pk));
+  if (hasAnyHighRisk && !parsedDuration.hours) {
+    return res.status(400).json({ error: '所选权限包含高危权限，必须填写申请时长（1小时至365天）' });
   }
 
   if (!checkRateLimit(userId)) {
@@ -315,7 +472,11 @@ router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (re
   const skipped = [];
 
   for (const pk of permKeys) {
-    const created = createSingleApplication(db, req.session.user, pk, reasonText);
+    const created = createSingleApplication(db, req.session.user, pk, reasonText, {
+      requestedHours: parsedDuration.hours,
+      bundleKey: safeBundleKey,
+      applyDurationToBasic
+    });
     if (created.ok) {
       submitted.push(created);
     } else {
@@ -333,7 +494,10 @@ router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (re
   saveDatabase();
   submitted.forEach(item => {
     if (item.app) {
-      notifyStageApprover(db, createNotification, item.app, req.session.user.username, item.perm.perm_name, userId);
+      notifyStageApprover(db, createNotification, item.app, req.session.user.username, item.perm.perm_name, userId, {
+        requestedHours: item.requestedHours,
+        bundleKey: item.bundleKey
+      });
     }
   });
 
@@ -344,13 +508,13 @@ router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (re
     target_type: 'permission',
     target_id: submitted[0].app ? submitted[0].app.id : 0,
     target_title: '批量申请 ' + submitted.length + ' 项权限',
-    detail: '批量申请权限 (' + submitted.length + ' 项): ' + submitted.map(s => s.perm.perm_key).join(', '),
+    detail: '批量申请权限 (' + submitted.length + ' 项)' + (safeBundleKey ? ` [组:${safeBundleKey}]` : '') + ': ' + submitted.map(s => s.perm.perm_key).join(', ') + (parsedDuration.hours ? `（高危时长：${formatDurationHours(parsedDuration.hours)}）` : ''),
     ip: req.ip
   });
 
   res.json({
     success: true,
-    submitted: submitted.map(s => ({ perm_key: s.perm.perm_key, perm_name: s.perm.perm_name })),
+    submitted: submitted.map(s => ({ perm_key: s.perm.perm_key, perm_name: s.perm.perm_name, requested_hours: s.requestedHours })),
     skipped,
     message: `成功提交 ${submitted.length} 项权限申请` + (skipped.length > 0 ? `，已跳过 ${skipped.length} 项` : '')
   });

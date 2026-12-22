@@ -1402,3 +1402,28 @@
 }
 .aiimg-lightbox-close:hover { background: rgba(255, 255, 255, 0.3); }
 .aiimg-clickable-img { cursor: zoom-in; }
+
+/* ============ 手机端 AI 生图工作台适配 (<= 768px) ============ */
+@media (max-width: 768px) {
+  .studio-shell,
+  .studio-layout,
+  .studio-workspace {
+    grid-template-columns: 1fr !important;
+    flex-direction: column !important;
+  }
+  .studio-sidebar,
+  .studio-panel,
+  .studio-controls {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .studio-toolbar,
+  .studio-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .studio-toolbar::-webkit-scrollbar,
+  .studio-tabs::-webkit-scrollbar { display: none; }
+}

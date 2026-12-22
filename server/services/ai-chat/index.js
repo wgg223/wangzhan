@@ -7,10 +7,14 @@ const path = require('path');
 const appRoot = require('../../config/app-root');
 const { queryOne, queryAll, saveDatabase } = require('../../config/database');
 const { getSettings } = require('../../utils/settings');
-const { resolveModel, resolveUtilityModel, resolveEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
+const { resolveModel, resolveSlotModel, resolveUtilityModel, resolveUserOrGlobalEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
 const { checkQuota, acquireQuotaSlot, consumeQuota } = require('./quota');
 const { buildContext, getGroupMembers, stripThinkBlocks, getTokenModeConfig } = require('./context');
 const { expandMacros } = require('./macros');
+const { getConvAdvancedConfig } = require('./advanced-config');
+const { MAX_TOOL_ROUNDS, getActiveToolSchemas, executeToolCall } = require('./tools');
+const { extractUiStateBlocks, mergeAndSaveConvUiState } = require('./ui-templates');
+const { parseIllustAnchors } = require('./auto-illust');
 const {
   resolvePersona,
   getConvRpConfig,
@@ -297,9 +301,15 @@ function extractGenParams(conv) {
  * 抗截断：finish_reason=length 时自动追加 assistant 前缀续写（RP-Hub 式，最多 N 次）
  */
 async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaCheck) {
-  const { stream = true, signal, onDelta, onReasoning, onContinue, tokenMode } = opts;
+  const { stream = true, signal, onDelta, onReasoning, onContinue, onToolEvent, tokenMode } = opts;
   const settings = getSettings(db);
   const modeCfg = getTokenModeConfig(tokenMode, settings);
+  const advConfig = getConvAdvancedConfig(db, conv.id);
+  const toolsAllowedGlobal = String(settings.ai_tools_enabled ?? '1') !== '0';
+  const webAllowedGlobal = String(settings.ai_web_search_enabled ?? '1') !== '0';
+  const activeTools = (toolsAllowedGlobal && advConfig.tools_mode !== 'off')
+    ? getActiveToolSchemas(db, user.id, advConfig.enabled_tools, webAllowedGlobal)
+    : [];
   const genParams = Object.assign({}, extractGenParams(conv) || {});
   if (modeCfg.maxOutputTokens != null) {
     const curMax = genParams.max_tokens != null ? genParams.max_tokens : (modelInfo.max_tokens || 4096);
@@ -310,10 +320,11 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const maxContinue = Math.min(Math.max(parseInt(settings.ai_auto_continue_max, 10) || 3, 0), 5);
   let full = '';
   let reasoning = '';
-  // 跨自动续写 pass 累加真实 usage（修复此前仅保留最后一次 pass 的统计漏洞）
   const usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, hasUsage: false };
   let finishReason = 'stop';
   let continuePasses = 0;
+  let toolRounds = 0;
+  const toolTrace = [];
   const startMs = Date.now();
   let firstTokenMs = null;
   const markFirstToken = () => { if (firstTokenMs === null) firstTokenMs = Date.now(); };
@@ -322,18 +333,23 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const prefillText = (lastInputMsg && lastInputMsg._isPrefill && typeof lastInputMsg.content === 'string') ? lastInputMsg.content : '';
   const cleanMessages = messages.map(m => (m && m._isPrefill ? { role: m.role, content: m.content } : m));
   try {
-    // prompt 侧正则后处理已统一在 buildContext（context.js）中应用，此处直接使用传入 messages
     const workMsgs = cleanMessages.slice();
     for (;;) {
+      const useToolsThisTurn = activeTools.length > 0 && toolRounds < MAX_TOOL_ROUNDS;
+      const toolChoice = (useToolsThisTurn && toolRounds === 0 && advConfig.tools_mode === 'required')
+        ? 'required'
+        : undefined;
       const result = await callChatCompletion(modelInfo, workMsgs, {
         stream,
         signal,
         onDelta: stream ? (delta) => { markFirstToken(); if (onDelta) onDelta(delta); } : undefined,
         onReasoning: stream && onReasoning ? (delta) => { markFirstToken(); onReasoning(delta); } : undefined,
-        genParams: hasGenParams
+        genParams: hasGenParams,
+        tools: useToolsThisTurn ? activeTools : undefined,
+        toolChoice,
+        emptyRetryMax: 3,
+        replyToolCompat: Boolean(advConfig.reply_tool_compat)
       });
-      full += result.content || '';
-      if (result.reasoning) reasoning += result.reasoning;
       if (result.usage) {
         usageAcc.hasUsage = true;
         usageAcc.prompt_tokens += Number(result.usage.prompt_tokens) || 0;
@@ -342,6 +358,35 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
         usageAcc.cached_tokens += Number(result.usage.cached_tokens) || 0;
         usageAcc.reasoning_tokens += Number(result.usage.reasoning_tokens) || 0;
       }
+      if (result.reasoning) reasoning += result.reasoning;
+
+      // 过滤掉 submit_reply 抗截断工具，仅执行主动工具调用
+      const realCalls = Array.isArray(result.toolCalls)
+        ? result.toolCalls.filter(tc => tc && tc.function && tc.function.name && tc.function.name !== 'submit_reply')
+        : [];
+      if (realCalls.length > 0 && toolRounds < MAX_TOOL_ROUNDS && !(signal && signal.aborted)) {
+        toolRounds++;
+        workMsgs.push({
+          role: 'assistant',
+          content: result.content || null,
+          tool_calls: realCalls
+        });
+        for (const tc of realCalls) {
+          if (onToolEvent) onToolEvent({ phase: 'call', name: tc.function.name, arguments: tc.function.arguments || '{}' });
+          const toolOut = await executeToolCall(db, user.id, conv, tc);
+          const outStr = JSON.stringify(toolOut);
+          toolTrace.push({ name: tc.function.name, result: toolOut });
+          if (onToolEvent) onToolEvent({ phase: 'result', name: tc.function.name, result: toolOut });
+          workMsgs.push({
+            role: 'tool',
+            tool_call_id: tc.id || ('call_' + toolRounds),
+            content: outStr.slice(0, 8000)
+          });
+        }
+        continue;
+      }
+
+      full += result.content || '';
       finishReason = result.finishReason || 'stop';
       // 抗截断自动续写：把已生成内容作为 assistant 前缀，请求模型接着写（省流模式下关闭）
       if (autoContinue && finishReason === 'length' && continuePasses < maxContinue &&
@@ -385,6 +430,17 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
     throw Object.assign(new Error(reason), { status: 502, messageId: msgId });
   }
 
+  // 提取并持久化动态 UI 状态卡变量更新
+  let uiStates = null;
+  if (advConfig.ui_template_enabled) {
+    const extractedUi = extractUiStateBlocks(full);
+    full = extractedUi.cleanText;
+    if (extractedUi.updates.length) {
+      uiStates = mergeAndSaveConvUiState(db, conv.id, conv.current_branch_id || 0, extractedUi.updates);
+    }
+  }
+  const illustAnchors = advConfig.auto_illust_enabled ? parseIllustAnchors(full, advConfig.auto_illust_count) : [];
+
   // 优先使用 API 累加的真实 token 数，否则估算（含 reasoning 输出）
   const endMs = Date.now();
   const durationMs = Math.max(1, endMs - startMs);
@@ -396,7 +452,8 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const totalTokens = inputTokens + outputTokens;
   const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
   const genInfo = buildGenInfo(modelInfo, hasGenParams, finishReason, continuePasses, {
-    duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens, token_mode: modeCfg.mode
+    duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens,
+    token_mode: modeCfg.mode, tool_trace: toolTrace.length ? toolTrace : undefined
   });
 
   const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'done', '', opts.speakerRoleId, inputTokens, outputTokens,
@@ -406,6 +463,7 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   return {
     messageId: msgId, content: full, tokens: totalTokens,
     inputTokens, outputTokens, cachedTokens, reasoningTokens, aborted: false, reasoning, finishReason, continuePasses, genInfo,
+    uiStates, illustAnchors, toolTrace,
     model: modelInfo.model_key, quota: checkQuota(db, user).quota
   };
 }
@@ -424,7 +482,7 @@ function buildGenInfo(modelInfo, genParams, finishReason, continuePasses, teleme
  * 对用户消息计算嵌入（向量记忆/RAG 检索用；配置缺失或不需要时 queryEmbedding 为 null）
  */
 async function embedUserMessage(db, conv, settings, content) {
-  const embCfg = resolveEmbeddings(db);
+  const embCfg = resolveUserOrGlobalEmbeddings(db, conv.user_id);
   if (!embCfg) return { embCfg: null, queryEmbedding: null };
   const needEmbed = String(settings.ai_rag_enabled || '0') === '1' ||
     (conv.memory_enabled !== 0 && (conv.memory_mode === 'vector' || conv.memory_mode === 'both'));
@@ -453,7 +511,7 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
     throw Object.assign(new Error('AI 聊天功能暂未开放'), { status: 403 });
   }
 
-  const modelInfo = resolveModel(db, user.id, conv.model);
+  const modelInfo = resolveSlotModel(db, user.id, 'chat', conv.model);
   const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
   if (!quotaSlot.ok) {
     throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
@@ -556,13 +614,18 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
     // 异步记忆后处理（不阻塞响应）：优先使用轻量辅助模型生成逐轮总结 +（增强模式）逐轮向量
     const memoryEnabled = conv.memory_enabled !== 0 && String(settings.ai_memory_enabled ?? '1') !== '0';
     if (!result.aborted && memoryEnabled) {
-      const utilModel = resolveUtilityModel(db, user.id, conv.model);
+      const utilModel = resolveSlotModel(db, user.id, 'summary', conv.model);
+      const roleRow = conv.role_id ? queryOne(db, 'SELECT name FROM ai_roles WHERE id = ?', [conv.role_id]) : null;
+      const persona = resolvePersona(db, user.id, conv.id);
       Promise.resolve()
         .then(async () => {
           const rounds = getRounds(db, conv.id, conv.current_branch_id || 0);
           const last = rounds[rounds.length - 1];
           if (!last) return;
-          const summary = await summarizeRound(db, conv, utilModel, last);
+          const summary = await summarizeRound(db, conv, utilModel, last, {
+            charName: roleRow ? roleRow.name : '',
+            userName: persona ? persona.name : user.username
+          });
           if ((conv.memory_mode === 'vector' || conv.memory_mode === 'both') && embCfg && summary) {
             await embedRound(db, conv, embCfg, last, summary);
           }
@@ -595,7 +658,7 @@ async function sendGroupRound(db, user, conv, userMsg, opts, ctxOpts) {
     speakers = members.filter(m => !mutedSet.has(m.id));
   }
   if (!speakers.length) throw Object.assign(new Error('所有群成员已被静音，请先取消静音或手动点名'), { status: 400 });
-  const modelInfo = resolveModel(db, user.id, conv.model);
+  const modelInfo = resolveSlotModel(db, user.id, 'chat', conv.model);
   let last = null;
   // 首位说话人与 sendMessageInner 已落库的用户消息合计 +2，其后每位说话人只新增一条 AI 消息 +1
   let firstSpeaker = true;
@@ -643,7 +706,7 @@ async function groupReplyInner(db, user, conv, roleId, opts = {}) {
   const members = getGroupMembers(db, conv);
   const sp = members.find(m => m.id === parseInt(roleId, 10));
   if (!sp) throw Object.assign(new Error('指定的角色不在群成员中'), { status: 400 });
-  const modelInfo = resolveModel(db, user.id, conv.model);
+  const modelInfo = resolveSlotModel(db, user.id, 'chat', conv.model);
   const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
   if (!quotaSlot.ok) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
   try {
@@ -696,7 +759,7 @@ async function regenerateMessageInner(db, user, conv, targetMsgId, opts = {}) {
   if (String(settings.ai_enabled ?? '1') === '0') {
     throw Object.assign(new Error('AI 聊天功能暂未开放'), { status: 403 });
   }
-  const modelInfo = resolveModel(db, user.id, conv.model);
+  const modelInfo = resolveSlotModel(db, user.id, 'chat', conv.model);
   const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
   if (!quotaSlot.ok) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
 

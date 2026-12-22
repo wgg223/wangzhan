@@ -221,6 +221,28 @@ function createTables(db) {
     FOREIGN KEY (reviewed_by) REFERENCES users(id)
   )`);
 
+  // 权限申请扩展元数据伴生表（零 ALTER TABLE：记录所属功能组、申请时长、审批修改后的给予时长与生效到期时间）
+  db.run(`CREATE TABLE IF NOT EXISTS permission_application_meta (
+    application_id INTEGER PRIMARY KEY,
+    bundle_key TEXT DEFAULT '',
+    requested_hours INTEGER,
+    granted_hours INTEGER,
+    expires_at DATETIME,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (application_id) REFERENCES permission_applications(id) ON DELETE CASCADE
+  )`);
+
+  // 权限到期清理与通知审计日志表（防止重复发送过期通知）
+  db.run(`CREATE TABLE IF NOT EXISTS permission_expiry_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    perm_key TEXT NOT NULL,
+    expired_at DATETIME,
+    notified_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_perm_expiry_logs_user ON permission_expiry_logs(user_id, notified_at DESC)');
+
   // 用户批量导入历史表
   db.run(`CREATE TABLE IF NOT EXISTS user_import_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -966,6 +988,130 @@ function createTables(db) {
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
+
+  // 用户四槽位模型路由与个人扩展密钥（主对话/总结/工坊/向量 + 个人 Tavily Key；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_model_slots (
+    user_id INTEGER PRIMARY KEY,
+    chat_model TEXT DEFAULT '',
+    summary_model TEXT DEFAULT '',
+    workshop_model TEXT DEFAULT '',
+    embedding_provider TEXT DEFAULT '',
+    embedding_endpoint TEXT DEFAULT '',
+    embedding_api_key TEXT DEFAULT '',
+    embedding_model TEXT DEFAULT '',
+    tavily_api_key TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // 会话级高级功能开关配置（段间插图/动态UI状态卡/主动工具/抗截断兼容/记忆溯源；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_advanced_config (
+    conversation_id INTEGER PRIMARY KEY,
+    auto_illust_enabled INTEGER DEFAULT 0,
+    auto_illust_count INTEGER DEFAULT 2,
+    auto_illust_style TEXT DEFAULT 'anime',
+    ui_template_enabled INTEGER DEFAULT 0,
+    ui_template_ids TEXT DEFAULT '[]',
+    tools_mode TEXT DEFAULT 'off',
+    enabled_tools TEXT DEFAULT '["search_chat_history","random_draw","web_search","read_webpage"]',
+    reply_tool_compat INTEGER DEFAULT 0,
+    memory_citation_enabled INTEGER DEFAULT 1,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // 消息段间插图记录伴随表
+  db.run(`CREATE TABLE IF NOT EXISTS ai_message_illustrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    anchor_index INTEGER DEFAULT 0,
+    prompt_tags TEXT DEFAULT '',
+    style_key TEXT DEFAULT '',
+    task_id TEXT DEFAULT '',
+    image_url TEXT DEFAULT '',
+    status TEXT DEFAULT 'pending',
+    error TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (message_id) REFERENCES ai_messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_msg_illust_msg ON ai_message_illustrations(message_id, anchor_index)');
+
+  // 动态 UI 状态卡模板库（内置 + 用户自定义 JSON Schema 与沙盒 HTML）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_ui_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    template_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    is_builtin INTEGER DEFAULT 0,
+    schema_json TEXT DEFAULT '{}',
+    default_vars_json TEXT DEFAULT '{}',
+    html_template TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_ui_tpl_user ON ai_ui_templates(user_id, is_builtin)');
+
+  // 会话分支动态 UI 状态快照
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_ui_state (
+    conversation_id INTEGER NOT NULL,
+    branch_id INTEGER NOT NULL DEFAULT 0,
+    template_key TEXT NOT NULL,
+    vars_json TEXT DEFAULT '{}',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (conversation_id, branch_id, template_key),
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // 对话转小说 & 书评团工坊项目与草稿章节
+  db.run(`CREATE TABLE IF NOT EXISTS ai_novel_projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    conversation_id INTEGER,
+    title TEXT NOT NULL,
+    summary TEXT DEFAULT '',
+    style_prompt TEXT DEFAULT '',
+    published_novel_id INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_novel_proj_user ON ai_novel_projects(user_id, updated_at DESC)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS ai_novel_draft_chapters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    chapter_number INTEGER DEFAULT 1,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    word_count INTEGER DEFAULT 0,
+    reviews_json TEXT DEFAULT '{}',
+    published_chapter_id INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES ai_novel_projects(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_novel_chap_proj ON ai_novel_draft_chapters(project_id, chapter_number ASC)');
+
+  // 16 位提取码快照迁移包（15天有效、SHA-256 去重、自动排除 hub 卡）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_transfer_packs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pack_code TEXT UNIQUE NOT NULL,
+    creator_user_id INTEGER NOT NULL,
+    title TEXT DEFAULT '',
+    manifest_json TEXT DEFAULT '{}',
+    file_path TEXT NOT NULL,
+    byte_size INTEGER DEFAULT 0,
+    content_sha256 TEXT DEFAULT '',
+    download_count INTEGER DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (creator_user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_ai_transfer_expires ON ai_transfer_packs(expires_at)');
 
   // AI 模型配置表
   db.run(`CREATE TABLE IF NOT EXISTS ai_models (

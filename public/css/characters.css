@@ -199,3 +199,30 @@
   .ch-user-name { display: none; }
   .ch-filter-label { flex-basis: 34px; }
 }
+
+/* ============ 手机端角色卡广场适配 (<= 768px) ============ */
+@media (max-width: 768px) {
+  .ch-topbar-inner {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .ch-search {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+  .ch-topbar-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ch-scope-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ch-scope-tabs::-webkit-scrollbar { display: none; }
+  .ch-scope-tab { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }
+  .ch-grid { grid-template-columns: 1fr !important; }
+}

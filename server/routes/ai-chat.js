@@ -27,8 +27,16 @@ const uiPrefs = require('../services/ai-chat/ui-prefs');
 const rpService = require('../services/ai-chat/rp');
 const { expandMacros } = require('../services/ai-chat/macros');
 const { checkQuota, acquireQuotaSlot } = require('../services/ai-chat/quota');
-const { refreshSummary, getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill } = require('../services/ai-chat/memory');
-const { resolveModel, fetchModelList, validateProviderEndpoint } = require('../services/ai-chat/provider');
+const { refreshSummary, getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill, getRoundMemoryDetail } = require('../services/ai-chat/memory');
+const {
+  resolveModel, resolveSlotModel, fetchModelList, validateProviderEndpoint,
+  getUserModelSlots, saveUserModelSlots, normalizeApiBaseUrl, probeModelHealth
+} = require('../services/ai-chat/provider');
+const advancedConfig = require('../services/ai-chat/advanced-config');
+const uiTemplates = require('../services/ai-chat/ui-templates');
+const autoIllust = require('../services/ai-chat/auto-illust');
+const workshopService = require('../services/ai-chat/workshop');
+const transferPackService = require('../services/ai-chat/transfer-pack');
 const { cachedQuery } = require('../utils/common');
 
 // ============ AI 聊天模块 ============
@@ -197,6 +205,13 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
       helpSeen,
       canExport: canExportCards,
       canGenerateImage,
+      canPublishNovels: user.role === 'super_admin' || hasPermKey(res.locals.userPermissions || [], 'novels.create') || hasPermKey(res.locals.userPermissions || [], 'novels.manage'),
+      modelSlots: getUserModelSlots(db, user.id),
+      uiTemplates: uiTemplates.listUiTemplates(db, user.id),
+      illustStyles: autoIllust.ILLUST_STYLES,
+      toolsGlobalEnabled: String(settings.ai_tools_enabled ?? '1') !== '0',
+      webSearchGlobalEnabled: String(settings.ai_web_search_enabled ?? '1') !== '0',
+      transferEnabled: String(settings.ai_transfer_enabled ?? '1') !== '0',
       uiSettings
     }
   });
@@ -561,7 +576,14 @@ router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFronte
   const worldBook = rawWb.map(e => Object.assign({}, e, timingMap.get(e.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 }));
   const summaries = queryAll(db, "SELECT id, content, created_at FROM ai_memories WHERE conversation_id = ? AND type = 'summary' ORDER BY id ASC", [conv.id]);
   const rpConfig = rpService.getConvRpConfig(db, conv.id);
-  res.json({ success: true, data: { conversation: conv, messages, branches, worldBook, summaries, rpConfig, greetingCount, hasMore, totalMessages } });
+  const advConfig = advancedConfig.getConvAdvancedConfig(db, conv.id);
+  const uiStates = uiTemplates.getConvUiStates(db, conv.id, branchId);
+  const illustMap = autoIllust.getMessageIllustMap(db, messages.map(m => m.id));
+  messages.forEach(m => {
+    const ill = illustMap.get(m.id);
+    if (ill && ill.length) m.illustrations = ill;
+  });
+  res.json({ success: true, data: { conversation: conv, messages, branches, worldBook, summaries, rpConfig, advConfig, uiStates, greetingCount, hasMore, totalMessages } });
 });
 
 // 流式响应公共封装（SSE + 心跳 + 客户端断开中止）
@@ -618,11 +640,13 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
       onDelta: streamEnabled ? delta => sendEvent('delta', { delta }) : undefined,
       onReasoning: streamEnabled && reasoningOn ? delta => sendEvent('reasoning', { delta }) : undefined,
       onContinue: streamEnabled ? info => sendEvent('continue', info) : undefined,
+      onToolEvent: evt => sendEvent('tool', evt),
       onSpeaker: isGroup ? sp => sendEvent('speaker', sp) : undefined,
       onResult: isGroup ? (r, sp) => sendEvent('message', {
         id: r.messageId, content: r.content, tokens: r.tokens, inputTokens: r.inputTokens, outputTokens: r.outputTokens,
         cachedTokens: r.cachedTokens || 0, reasoningTokens: r.reasoningTokens || 0,
         model: r.model, quota: r.quota, reasoning: r.reasoning, gen_info: r.genInfo,
+        uiStates: r.uiStates || null, illustAnchors: r.illustAnchors || [], toolTrace: r.toolTrace || [],
         speaker_role_id: sp.id, speaker_name: sp.name
       }) : undefined
     });
@@ -635,7 +659,8 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
         id: result.messageId, content: result.content, tokens: result.tokens,
         inputTokens: result.inputTokens, outputTokens: result.outputTokens,
         cachedTokens: result.cachedTokens || 0, reasoningTokens: result.reasoningTokens || 0,
-        model: result.model, quota: result.quota, reasoning: result.reasoning, gen_info: result.genInfo
+        model: result.model, quota: result.quota, reasoning: result.reasoning, gen_info: result.genInfo,
+        uiStates: result.uiStates || null, illustAnchors: result.illustAnchors || [], toolTrace: result.toolTrace || []
       });
     }
     sendEvent('done', { aborted: !!result.aborted });
@@ -2413,5 +2438,299 @@ router.get('/ai-chat/api/conversations/:id/context-preview', isAuthenticated, ha
   });
 });
 
+// ============ RP-Hub 对标升级扩展接口（四槽位/延迟探测/高级配置/UI状态卡/段间插图/工坊/迁移包） ============
+
+// 四槽位模型与个人密钥配置
+router.get('/ai-chat/api/model-slots', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  res.json({ success: true, data: getUserModelSlots(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/model-slots', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const saved = saveUserModelSlots(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved, message: '模型槽位配置已保存' });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+// 模型连通性与实时延迟探测（兼端点 URL 智能归一化）
+router.post('/ai-chat/api/models/probe', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatModelLimiter, async (req, res) => {
+  try {
+    const modelKey = String(req.body.model_key || '').trim();
+    const rawEndpoint = String(req.body.api_endpoint || '').trim();
+    const modelInfo = rawEndpoint
+      ? { provider: 'openai', model_key: modelKey || 'gpt-4o-mini', api_endpoint: normalizeApiBaseUrl(rawEndpoint), api_key: req.body.api_key || null }
+      : resolveSlotModel(req.db, req.session.user.id, 'chat', modelKey);
+    const probe = await probeModelHealth(modelInfo);
+    res.json({
+      success: probe.ok,
+      data: Object.assign({}, probe, { normalized_endpoint: normalizeApiBaseUrl(modelInfo.api_endpoint || '') })
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// 会话级高级功能配置（段间插图/UI状态卡/主动工具/抗截断/记忆溯源）
+router.post('/ai-chat/api/conversations/:id/advanced-config', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const saved = advancedConfig.saveConvAdvancedConfig(req.db, conv.id, req.body || {});
+  res.json({ success: true, data: saved });
+});
+
+// [M#] 记忆溯源单轮详情
+router.get('/ai-chat/api/conversations/:id/memories/round/:round', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const detail = getRoundMemoryDetail(req.db, conv.id, req.params.round);
+  if (!detail) return res.status(404).json({ error: '未找到该轮记忆摘要' });
+  res.json({ success: true, data: detail });
+});
+
+// 动态 UI 状态卡模板 CRUD
+router.get('/ai-chat/api/ui-templates', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  res.json({ success: true, data: uiTemplates.listUiTemplates(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/ui-templates', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const saved = uiTemplates.saveUserUiTemplate(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/ui-templates/delete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const ok = uiTemplates.deleteUserUiTemplate(req.db, req.session.user.id, parseInt(req.body.id, 10));
+  if (!ok) return res.status(404).json({ error: '模板不存在或不可删除' });
+  res.json({ success: true });
+});
+
+// 段间自动插图异步生图（配额不足优雅降级）
+router.post('/ai-chat/api/image/illustrate', isAuthenticated, hasFrontendPermission('aichat.use'), hasFrontendPermission('imagegen.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const convId = parseInt(req.body.conversation_id, 10);
+  const messageId = parseInt(req.body.message_id, 10);
+  const anchorIndex = Math.max(parseInt(req.body.anchor_index, 10) || 0, 0);
+  const tags = String(req.body.tags || '').trim().slice(0, 400);
+  const styleKey = String(req.body.style_key || 'anime').trim();
+  const conv = aiChatService.getOwnConversation(db, user, convId);
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  if (!messageId || !tags) return res.status(400).json({ error: '缺少插图锚点参数' });
+
+  const { startImageTask, getImageQuota, resolveEffectiveProvider } = require('../services/image-gen');
+  const prefs = queryOne(db, 'SELECT * FROM ai_user_image_prefs WHERE user_id = ?', [user.id]) || {};
+  const providerKey = String(prefs.provider_key || 'pollinations');
+  const model = String(prefs.model || 'flux');
+  const size = String(prefs.size || '1024x1024');
+  const eff = resolveEffectiveProvider(db, user.id, providerKey);
+  const quota = getImageQuota(db, user);
+
+  if ((!eff || !eff.hasUserKey) && !quota.unlimited && quota.remaining <= 0) {
+    const rec = autoIllust.upsertIllustRecord(db, {
+      messageId, conversationId: convId, anchorIndex, promptTags: tags, styleKey,
+      status: 'degraded', error: '今日平台生图配额已用尽，可配置自有生图 Key 后重试'
+    });
+    return res.json({ success: true, quota_degraded: true, data: rec });
+  }
+
+  const styleObj = autoIllust.getStyleByKey(styleKey);
+  const fullPrompt = styleObj.promptPrefix + tags;
+  try {
+    const taskId = startImageTask(db, {
+      userId: user.id, providerKey, model, prompt: fullPrompt,
+      negativePrompt: String(prefs.negative_prompt || ''), size, n: 1, seed: 0, style: styleKey
+    });
+    const rec = autoIllust.upsertIllustRecord(db, {
+      messageId, conversationId: convId, anchorIndex, promptTags: tags, styleKey, taskId, status: 'pending'
+    });
+    res.json({ success: true, quota_degraded: false, data: Object.assign({}, rec, { taskId }) });
+  } catch (err) {
+    const rec = autoIllust.upsertIllustRecord(db, {
+      messageId, conversationId: convId, anchorIndex, promptTags: tags, styleKey,
+      status: 'failed', error: err.message || '生图启动失败'
+    });
+    res.json({ success: false, error: err.message, data: rec });
+  }
+});
+
+router.post('/ai-chat/api/image/illustrate/complete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const convId = parseInt(req.body.conversation_id, 10);
+  const messageId = parseInt(req.body.message_id, 10);
+  const anchorIndex = Math.max(parseInt(req.body.anchor_index, 10) || 0, 0);
+  const imageUrl = String(req.body.image_url || '').trim();
+  const conv = aiChatService.getOwnConversation(db, user, convId);
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const rec = autoIllust.upsertIllustRecord(db, {
+    messageId, conversationId: convId, anchorIndex,
+    promptTags: String(req.body.tags || ''), styleKey: String(req.body.style_key || 'anime'),
+    taskId: String(req.body.task_id || ''), imageUrl,
+    status: imageUrl ? 'done' : 'failed', error: String(req.body.error || '')
+  });
+  res.json({ success: true, data: rec });
+});
+
+// AI 角色卡工坊：概念生卡 / 局部改卡 Diff / 立绘生图
+router.post('/ai-chat/api/workshop/character/generate', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatRoleLimiter, async (req, res) => {
+  try {
+    const out = await workshopService.generateCharacterDraft(req.db, req.session.user, req.body || {});
+    res.json({ success: true, data: out });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '角色卡生成失败' });
+  }
+});
+
+router.post('/ai-chat/api/workshop/character/diff', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatRoleLimiter, async (req, res) => {
+  try {
+    const roleId = parseInt(req.body.role_id, 10) || 0;
+    let baseCard = req.body.card || {};
+    if (roleId) {
+      const r = queryOne(req.db, 'SELECT * FROM ai_roles WHERE id = ? AND user_id = ?', [roleId, req.session.user.id]);
+      if (!r) return res.status(404).json({ error: '角色卡不存在或无权修改' });
+      if (r.source_type === 'hub') return res.status(403).json({ error: '从广场导入的角色卡禁止修改/二次导出' });
+      const wb = characterCards.parseWorldBook(r);
+      baseCard = Object.assign({}, r, {
+        alternate_greetings: characterCards.strArray(r.alternate_greetings, 2000, 5),
+        tags: characterCards.strArray(r.tags, 30, 10),
+        world_book_entries: wb ? wb.entries : []
+      });
+    }
+    const out = await workshopService.generateCharacterDiff(req.db, req.session.user, baseCard, req.body.instruction, req.body.model);
+    res.json({ success: true, data: out });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '局部改卡失败' });
+  }
+});
+
+// 对话转小说 & 三视角书评团工坊
+router.get('/ai-chat/api/workshop/novels', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const projects = workshopService.listNovelProjects(req.db, req.session.user.id);
+  const myNovels = queryAll(req.db, 'SELECT id, title FROM novels WHERE uploaded_by = ? ORDER BY id DESC', [req.session.user.id]);
+  res.json({ success: true, data: { projects, myNovels } });
+});
+
+router.post('/ai-chat/api/workshop/novels/project', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const proj = workshopService.createNovelProject(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: proj });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/workshop/novels/extract', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatSendLimiter, async (req, res) => {
+  try {
+    const db = req.db;
+    const user = req.session.user;
+    let project = req.body.project_id
+      ? queryOne(db, 'SELECT * FROM ai_novel_projects WHERE id = ? AND user_id = ?', [parseInt(req.body.project_id, 10), user.id])
+      : null;
+    const conv = aiChatService.getOwnConversation(db, user, parseInt(req.body.conversation_id, 10));
+    if (!conv) return res.status(404).json({ error: '会话不存在' });
+    if (!project) {
+      project = workshopService.createNovelProject(db, user.id, {
+        title: req.body.project_title || (conv.title + ' · 小说版'),
+        conversation_id: conv.id,
+        style_prompt: req.body.style_prompt || ''
+      });
+    }
+    const chapter = await workshopService.extractChapterFromConversation(db, user, project, conv, req.body || {});
+    res.json({ success: true, data: { project, chapter } });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '章节提炼失败' });
+  }
+});
+
+router.post('/ai-chat/api/workshop/novels/review', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  try {
+    const db = req.db;
+    const chapId = parseInt(req.body.chapter_id, 10);
+    const chap = queryOne(db, 'SELECT c.* FROM ai_novel_draft_chapters c INNER JOIN ai_novel_projects p ON p.id = c.project_id WHERE c.id = ? AND p.user_id = ?', [chapId, req.session.user.id]);
+    if (!chap) return res.status(404).json({ error: '草稿章节不存在' });
+    const reviews = await workshopService.generateThreePerspectiveReviews(db, req.session.user, chap, req.body.model);
+    res.json({ success: true, data: reviews });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '书评生成失败' });
+  }
+});
+
+router.post('/ai-chat/api/workshop/novels/publish', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const user = req.session.user;
+  const userPerms = res.locals.userPermissions || [];
+  const canPublish = user.role === 'super_admin' || hasPermKey(userPerms, 'novels.create') || hasPermKey(userPerms, 'novels.manage');
+  if (!canPublish) {
+    return res.status(403).json({ error: '发布到全站小说库需要「创建小说 (novels.create)」权限，请先前往权限申请页申请' });
+  }
+  const proj = queryOne(req.db, 'SELECT * FROM ai_novel_projects WHERE id = ? AND user_id = ?', [parseInt(req.body.project_id, 10), user.id]);
+  if (!proj) return res.status(404).json({ error: '小说工坊项目不存在' });
+  try {
+    const result = workshopService.publishProjectToNovels(req.db, user, proj, req.body.target_novel_id);
+    res.json({ success: true, data: result, message: `已发布 ${result.publishedCount} 个章节至小说库` });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '发布失败' });
+  }
+});
+
+// 16 位提取码快照迁移包（aichat.use 可创建/预览/合并；离线文件下载受 aichat.export 保护）
+router.post('/ai-chat/api/transfer/create', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const result = transferPackService.createTransferPack(req.db, req.session.user, req.body || {});
+    res.json({ success: true, data: result });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message || '生成快照失败' });
+  }
+});
+
+router.get('/ai-chat/api/transfer/preview', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const row = transferPackService.findPackByCode(req.db, req.query.code);
+  if (!row) return res.status(404).json({ error: '提取码无效或已过期' });
+  let manifest = {};
+  try { manifest = JSON.parse(row.manifest_json || '{}'); } catch (e) { manifest = {}; }
+  res.json({
+    success: true,
+    data: {
+      pack_code: row.pack_code,
+      title: row.title,
+      byte_size: row.byte_size,
+      expires_at: row.expires_at,
+      manifest
+    }
+  });
+});
+
+router.post('/ai-chat/api/transfer/import', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    let packObj = req.body.pack_data;
+    if (!packObj && req.body.code) {
+      const row = transferPackService.findPackByCode(req.db, req.body.code);
+      if (!row) return res.status(404).json({ error: '提取码无效或已过期' });
+      packObj = transferPackService.readPackPayload(row);
+      req.db.run('UPDATE ai_transfer_packs SET download_count = download_count + 1 WHERE id = ?', [row.id]);
+    }
+    const stats = transferPackService.importTransferPack(req.db, req.session.user, packObj, { conflictMode: req.body.conflict_mode });
+    res.json({
+      success: true,
+      data: stats,
+      message: `合并完成：导入角色卡 ${stats.rolesImported} 张（跳过同指纹 ${stats.rolesSkipped} 张）、会话 ${stats.convsImported} 个（跳过 ${stats.convsSkipped} 个）`
+    });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message || '快照恢复失败' });
+  }
+});
+
+router.get('/ai-chat/api/transfer/download', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  if (!canExportRoleCards(req, res)) {
+    return res.status(403).json({ error: '下载离线快照文件需要「AI 聊天导出 (aichat.export)」权限，您可使用站内 16 位提取码跨端恢复' });
+  }
+  const row = transferPackService.findPackByCode(req.db, req.query.code);
+  if (!row) return res.status(404).json({ error: '提取码无效或已过期' });
+  res.download(row.file_path, `this-web-rp-pack-${row.pack_code}.rppack.json`);
+});
 
 module.exports = router;

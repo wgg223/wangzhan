@@ -517,9 +517,131 @@
     }, 220);
   }
 
+  // ============ 5. 渲染结果 LRU 缓存 + [M#] 记忆溯源胶囊 + [illust:] 插图槽 ============
+
+  var RENDER_CACHE_MAX = 400;
+  var renderLruCache = new Map();
+
+  function getCachedRender(cacheKey) {
+    if (!cacheKey || !renderLruCache.has(cacheKey)) return null;
+    var val = renderLruCache.get(cacheKey);
+    renderLruCache.delete(cacheKey);
+    renderLruCache.set(cacheKey, val);
+    return val;
+  }
+
+  function setCachedRender(cacheKey, html) {
+    if (!cacheKey || typeof html !== 'string') return;
+    if (renderLruCache.has(cacheKey)) renderLruCache.delete(cacheKey);
+    else if (renderLruCache.size >= RENDER_CACHE_MAX) {
+      var oldest = renderLruCache.keys().next().value;
+      if (oldest !== undefined) renderLruCache.delete(oldest);
+    }
+    renderLruCache.set(cacheKey, html);
+  }
+
+  function decorateMemoryCitations(container) {
+    if (!container || typeof document === 'undefined' || !document.createTreeWalker) return;
+    var walker = document.createTreeWalker(container, global.NodeFilter ? global.NodeFilter.SHOW_TEXT : 4, null, false);
+    var nodes = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || node.nodeValue.indexOf('[M') === -1) continue;
+      var p = node.parentNode;
+      if (!p || !p.tagName) continue;
+      var tag = p.tagName.toUpperCase();
+      if (tag === 'CODE' || tag === 'PRE' || tag === 'A' || tag === 'BUTTON' || tag === 'SCRIPT' || tag === 'STYLE') continue;
+      if (p.closest && p.closest('pre, code, .ac-code-block, .katex')) continue;
+      nodes.push(node);
+    }
+    var re = /\[M(\d{1,5})\]/g;
+    nodes.forEach(function (textNode) {
+      var val = textNode.nodeValue;
+      re.lastIndex = 0;
+      if (!re.test(val)) return;
+      re.lastIndex = 0;
+      var frag = document.createDocumentFragment();
+      var last = 0;
+      var m;
+      while ((m = re.exec(val)) !== null) {
+        if (m.index > last) frag.appendChild(document.createTextNode(val.slice(last, m.index)));
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ac-mem-cite';
+        btn.setAttribute('data-mem-round', m[1]);
+        btn.title = '查看第 ' + m[1] + ' 轮记忆摘要';
+        btn.textContent = 'M' + m[1];
+        frag.appendChild(btn);
+        last = m.index + m[0].length;
+      }
+      if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
+      if (textNode.parentNode) textNode.parentNode.replaceChild(frag, textNode);
+    });
+  }
+
+  function decorateIllustAnchors(container, illustList) {
+    if (!container || typeof document === 'undefined' || !document.createTreeWalker) return;
+    var byIdx = {};
+    (illustList || []).forEach(function (it) { byIdx[Number(it.anchor_index || 0)] = it; });
+    var walker = document.createTreeWalker(container, global.NodeFilter ? global.NodeFilter.SHOW_TEXT : 4, null, false);
+    var nodes = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || node.nodeValue.toLowerCase().indexOf('[illust:') === -1) continue;
+      var p = node.parentNode;
+      if (!p || !p.tagName) continue;
+      var tag = p.tagName.toUpperCase();
+      if (tag === 'CODE' || tag === 'PRE' || tag === 'SCRIPT' || tag === 'STYLE') continue;
+      nodes.push(node);
+    }
+    var seq = 0;
+    var re = /\[illust:\s*([^\]]{3,320})\]/gi;
+    nodes.forEach(function (textNode) {
+      var val = textNode.nodeValue;
+      re.lastIndex = 0;
+      if (!re.test(val)) return;
+      re.lastIndex = 0;
+      var frag = document.createDocumentFragment();
+      var last = 0;
+      var m;
+      while ((m = re.exec(val)) !== null) {
+        if (m.index > last) frag.appendChild(document.createTextNode(val.slice(last, m.index)));
+        var idx = seq++;
+        var tags = String(m[1] || '').trim();
+        var rec = byIdx[idx] || null;
+        var slot = document.createElement('div');
+        slot.className = 'ac-illust-slot';
+        slot.setAttribute('data-illust-idx', String(idx));
+        slot.setAttribute('data-illust-tags', tags);
+        if (rec && rec.image_url) {
+          slot.classList.add('is-done');
+          var img = document.createElement('img');
+          img.src = rec.image_url;
+          img.alt = tags;
+          img.loading = 'lazy';
+          slot.appendChild(img);
+        } else if (rec && rec.status === 'degraded') {
+          slot.classList.add('is-degraded');
+          slot.innerHTML = '<div class="ac-illust-msg">⚡ 今日免费生图配额已满</div><button type="button" class="ac-btn ac-btn-xs ac-illust-retry">配置自有 Key 或重试</button>';
+        } else {
+          slot.classList.add('is-loading');
+          slot.innerHTML = '<div class="ac-illust-skeleton"></div><span>🎨 正在绘制剧情插图…</span>';
+        }
+        frag.appendChild(slot);
+        last = m.index + m[0].length;
+      }
+      if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
+      if (textNode.parentNode) textNode.parentNode.replaceChild(frag, textNode);
+    });
+  }
+
   global.AiChatRenderer = {
     splitThinkTags: splitThinkTags,
     renderMarkdownContent: renderMarkdownContent,
+    decorateMemoryCitations: decorateMemoryCitations,
+    decorateIllustAnchors: decorateIllustAnchors,
+    getCachedRender: getCachedRender,
+    setCachedRender: setCachedRender,
     openArtifact: openArtifact,
     closeArtifact: closeArtifact,
     copyWithFeedback: copyWithFeedback

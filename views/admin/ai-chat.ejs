@@ -277,6 +277,13 @@
     <label>允许 VN 沉浸背景模式<select id="s_ai_rp_default_vn"><option value="1" <%= aiSettings.ai_rp_default_vn !== '0' ? 'selected' : '' %>>允许</option><option value="0" <%= aiSettings.ai_rp_default_vn === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <label>单用户人设（Persona）上限<input id="s_ai_rp_max_personas" type="number" min="1" max="50" value="<%= aiSettings.ai_rp_max_personas || 20 %>"></label>
 
+    <div class="full" style="border-top:1px solid var(--border-color); margin:8px 0 4px; padding-top:12px; font-weight:600; font-size:14px;">主动工具调用、联网搜索与快照迁移总控</div>
+    <label>允许 AI 主动工具调用<select id="s_ai_tools_enabled"><option value="1" <%= aiSettings.ai_tools_enabled !== '0' ? 'selected' : '' %>>允许（各会话可独立开关）</option><option value="0" <%= aiSettings.ai_tools_enabled === '0' ? 'selected' : '' %>>全局禁用</option></select></label>
+    <label>公共 Tavily 联网搜索<select id="s_ai_web_search_enabled"><option value="1" <%= aiSettings.ai_web_search_enabled !== '0' ? 'selected' : '' %>>允许使用公共 Key</option><option value="0" <%= aiSettings.ai_web_search_enabled === '0' ? 'selected' : '' %>>关闭公共 Key（仅用户自带）</option></select></label>
+    <label>公共 Tavily API Key<input id="s_ai_tavily_api_key" type="password" autocomplete="new-password" placeholder="<%= aiSettings.ai_tavily_api_key ? '已加密配置（留空保持不变）' : '未配置（可选，tvly-...）' %>"></label>
+    <label>16 位提取码迁移快照<select id="s_ai_transfer_enabled"><option value="1" <%= aiSettings.ai_transfer_enabled !== '0' ? 'selected' : '' %>>启用</option><option value="0" <%= aiSettings.ai_transfer_enabled === '0' ? 'selected' : '' %>>关闭</option></select></label>
+    <label>提取码默认有效天数<input id="s_ai_transfer_expire_days" type="number" min="1" max="60" value="<%= aiSettings.ai_transfer_expire_days || 15 %>"></label>
+
     <div class="full" style="border-top:1px solid var(--border-color); margin:8px 0 4px; padding-top:12px; font-weight:600; font-size:14px;">世界书（默认策略，用户会话可覆盖）</div>
     <label>递归扫描<select id="s_ai_world_recursion"><option value="1" <%= aiSettings.ai_world_recursion !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_world_recursion === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <label>递归最大层数<input id="s_ai_world_recursion_steps" type="number" min="1" max="10" value="<%= aiSettings.ai_world_recursion_steps || 4 %>"></label>
@@ -1090,7 +1097,8 @@
       's_ai_world_recursion', 's_ai_world_recursion_steps', 's_ai_world_budget_percent', 's_ai_world_scan_depth',
       's_ai_world_auto_enhance', 's_ai_world_auto_secondary', 's_ai_world_auto_constant',
       's_ai_predict_enabled', 's_ai_predict_count',
-      's_ai_rp_default_format', 's_ai_rp_default_hud', 's_ai_rp_default_vn', 's_ai_rp_max_personas'].forEach(function (id) {
+      's_ai_rp_default_format', 's_ai_rp_default_hud', 's_ai_rp_default_vn', 's_ai_rp_max_personas',
+      's_ai_tools_enabled', 's_ai_web_search_enabled', 's_ai_tavily_api_key', 's_ai_transfer_enabled', 's_ai_transfer_expire_days'].forEach(function (id) {
       // 服务端读取不带 s_ 前缀的字段名，此处剥离前缀以对齐（历史遗留：此前未剥离导致保存被忽略）
       form.append(id.replace(/^s_/, ''), document.getElementById(id).value);
     });

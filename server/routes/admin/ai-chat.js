@@ -705,6 +705,12 @@ router.post('/ai-chat/settings/save', isAuthenticated, hasPermission('aichat.man
     encEmbeddingKey = encrypt(embeddingKey);
   }
 
+  const tavilyKey = first(req.body.ai_tavily_api_key);
+  let encTavilyKey = settings.ai_tavily_api_key || '';
+  if (tavilyKey && tavilyKey.indexOf('ENC:') !== 0) {
+    encTavilyKey = encrypt(tavilyKey);
+  }
+
   upsertSettings(db, {
     ai_enabled: first(req.body.ai_enabled) === '1' || first(req.body.ai_enabled) === 'on' ? '1' : '0',
     ai_default_model: (first(req.body.ai_default_model) || '').trim().slice(0, 100),
@@ -753,7 +759,13 @@ router.post('/ai-chat/settings/save', isAuthenticated, hasPermission('aichat.man
     ai_rp_default_format: first(req.body.ai_rp_default_format) === '0' ? '0' : '1',
     ai_rp_default_hud: first(req.body.ai_rp_default_hud) === '0' ? '0' : '1',
     ai_rp_default_vn: first(req.body.ai_rp_default_vn) === '0' ? '0' : '1',
-    ai_rp_max_personas: String(Math.min(Math.max(toInt(first(req.body.ai_rp_max_personas), 20), 1), 50))
+    ai_rp_max_personas: String(Math.min(Math.max(toInt(first(req.body.ai_rp_max_personas), 20), 1), 50)),
+    // 工具调用 / 联网搜索 / 迁移快照全局总控
+    ai_tools_enabled: first(req.body.ai_tools_enabled) === '0' ? '0' : '1',
+    ai_web_search_enabled: first(req.body.ai_web_search_enabled) === '0' ? '0' : '1',
+    ai_tavily_api_key: encTavilyKey,
+    ai_transfer_enabled: first(req.body.ai_transfer_enabled) === '0' ? '0' : '1',
+    ai_transfer_expire_days: String(Math.min(Math.max(toInt(first(req.body.ai_transfer_expire_days), 15), 1), 60))
   });
   saveDatabase();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'ai_settings', target_title: 'AI聊天设置', detail: '更新 AI 聊天系统设置', ip: req.ip });
