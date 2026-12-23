@@ -1405,25 +1405,91 @@
 
 /* ============ 手机端 AI 生图工作台适配 (<= 768px) ============ */
 @media (max-width: 768px) {
-  .studio-shell,
-  .studio-layout,
-  .studio-workspace {
-    grid-template-columns: 1fr !important;
-    flex-direction: column !important;
+  .aiimg-page {
+    padding: 10px 10px calc(76px + env(safe-area-inset-bottom));
   }
-  .studio-sidebar,
-  .studio-panel,
-  .studio-controls {
-    width: 100% !important;
-    max-width: 100% !important;
+  .aiimg-topbar {
+    padding: 10px 12px;
+    gap: 10px;
+    margin-bottom: 12px;
+    border-radius: 12px;
   }
-  .studio-toolbar,
-  .studio-tabs {
+  .aiimg-topbar-left {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .aiimg-title {
+    font-size: 18px;
+  }
+  .aiimg-topbar-right {
+    width: 100%;
+    flex-wrap: nowrap;
     overflow-x: auto;
-    flex-wrap: nowrap !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .aiimg-topbar-right::-webkit-scrollbar {
+    display: none;
+  }
+  .aiimg-topbar-right > * {
+    flex-shrink: 0;
+  }
+  .aiimg-tool-btn,
+  .aiws-prefs-btn,
+  .aiws-switch-item {
+    min-height: 36px;
+  }
+  .aiimg-studio-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .aiimg-card {
+    padding: 12px;
+    border-radius: 12px;
+  }
+  .aiimg-form-card {
+    position: static !important;
+    max-height: none !important;
+  }
+  .aiimg-mode-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
   }
-  .studio-toolbar::-webkit-scrollbar,
-  .studio-tabs::-webkit-scrollbar { display: none; }
+  .aiimg-mode-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .aiimg-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .aiimg-prompt-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .aiimg-prompt-actions::-webkit-scrollbar {
+    display: none;
+  }
+  .aiimg-prompt-actions > * {
+    flex-shrink: 0;
+    min-height: 36px;
+  }
+  .aiimg-ratio-grid,
+  .aiimg-size-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+@media (max-width: 480px) {
+  .aiimg-ratio-grid,
+  .aiimg-size-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
 }

@@ -1265,6 +1265,22 @@ function loadExistingAttachments(articleId) {
   .media-item img {
     height: 90px;
   }
+  .editor-toolbar,
+  .article-editor-toolbar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .editor-toolbar::-webkit-scrollbar,
+  .article-editor-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  #mediaLibraryModal > div,
+  #insertLinkModal > div {
+    width: calc(100vw - 24px) !important;
+    max-width: 100% !important;
+  }
 }
 
 @media (max-width: 480px) {

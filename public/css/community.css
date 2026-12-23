@@ -512,6 +512,18 @@
   .message-bubble {
     max-width: 85%;
   }
+
+  .chat-modal-overlay {
+    left: 8px;
+    right: 8px;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+  }
+
+  .chat-modal {
+    width: 100%;
+    height: min(500px, 72dvh);
+    border-radius: 14px;
+  }
 }
 
 @media (max-width: 480px) {

@@ -260,13 +260,17 @@ body {
     overflow-y: auto;
   }
 
-  /* 7. 核心表格在手机端自动转为卡片列表 */
+  /* 7. 全站核心表格与全部后台表格在手机端统一转为卡片列表 */
   #myApprovalsTable,
   #pendingAppsTable,
   #adminUsersPermTable,
   .history-table,
-  .admin-table.mobile-card-table {
+  .mobile-card-table,
+  .admin-main table:not(.no-mobile-card),
+  .admin-content-wrap table:not(.no-mobile-card) {
     display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
     border: none !important;
     background: transparent !important;
   }
@@ -275,7 +279,9 @@ body {
   #pendingAppsTable thead,
   #adminUsersPermTable thead,
   .history-table thead,
-  .admin-table.mobile-card-table thead {
+  .mobile-card-table thead,
+  .admin-main table:not(.no-mobile-card) thead,
+  .admin-content-wrap table:not(.no-mobile-card) thead {
     display: none !important;
   }
 
@@ -283,17 +289,22 @@ body {
   #pendingAppsTable tbody,
   #adminUsersPermTable tbody,
   .history-table tbody,
-  .admin-table.mobile-card-table tbody {
+  .mobile-card-table tbody,
+  .admin-main table:not(.no-mobile-card) tbody,
+  .admin-content-wrap table:not(.no-mobile-card) tbody {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    width: 100%;
   }
 
   #myApprovalsTable tbody tr,
   #pendingAppsTable tbody tr,
   #adminUsersPermTable tbody tr,
   .history-table tbody tr,
-  .admin-table.mobile-card-table tbody tr {
+  .mobile-card-table tbody tr,
+  .admin-main table:not(.no-mobile-card) tbody tr,
+  .admin-content-wrap table:not(.no-mobile-card) tbody tr {
     display: block !important;
     background: var(--bg-card, #ffffff);
     border: 1px solid var(--border-color, #e2e8f0);
@@ -306,7 +317,9 @@ body {
   #pendingAppsTable tbody td,
   #adminUsersPermTable tbody td,
   .history-table tbody td,
-  .admin-table.mobile-card-table tbody td {
+  .mobile-card-table tbody td,
+  .admin-main table:not(.no-mobile-card) tbody td,
+  .admin-content-wrap table:not(.no-mobile-card) tbody td {
     display: flex !important;
     align-items: flex-start;
     justify-content: space-between;
@@ -322,7 +335,9 @@ body {
   #pendingAppsTable tbody td:last-child,
   #adminUsersPermTable tbody td:last-child,
   .history-table tbody td:last-child,
-  .admin-table.mobile-card-table tbody td:last-child {
+  .mobile-card-table tbody td:last-child,
+  .admin-main table:not(.no-mobile-card) tbody td:last-child,
+  .admin-content-wrap table:not(.no-mobile-card) tbody td:last-child {
     border-bottom: none !important;
     padding-bottom: 2px !important;
   }
@@ -331,7 +346,9 @@ body {
   #pendingAppsTable tbody td[data-label]::before,
   #adminUsersPermTable tbody td[data-label]::before,
   .history-table tbody td[data-label]::before,
-  .admin-table.mobile-card-table tbody td[data-label]::before {
+  .mobile-card-table tbody td[data-label]::before,
+  .admin-main table:not(.no-mobile-card) tbody td[data-label]::before,
+  .admin-content-wrap table:not(.no-mobile-card) tbody td[data-label]::before {
     content: attr(data-label);
     font-weight: 600;
     font-size: 12px;
@@ -341,12 +358,52 @@ body {
     max-width: 38%;
   }
 
+  .mobile-card-table tbody td.mobile-card-empty {
+    justify-content: center !important;
+    text-align: center !important;
+    border-bottom: none !important;
+  }
+
+  .mobile-card-table tbody td.mobile-card-empty::before {
+    display: none !important;
+  }
+
   #myApprovalsTable tbody td.actions,
   #pendingAppsTable tbody td.actions,
-  #adminUsersPermTable tbody td.actions {
+  #adminUsersPermTable tbody td.actions,
+  .mobile-card-table tbody td.mobile-card-actions {
     justify-content: flex-end !important;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .mobile-card-table tbody td.mobile-card-actions .btn,
+  .mobile-card-table tbody td.mobile-card-actions button {
+    min-height: 36px;
+  }
+
+  /* 后台筛选表单与页头手机端自适应 */
+  .admin-page .page-header,
+  .admin-content-wrap .page-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .users-filter-form,
+  .filter-row {
+    display: grid !important;
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+
+  .users-filter-form .filter-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .users-filter-form .filter-actions > * {
+    flex: 1;
+    justify-content: center;
   }
 
   /* 8. 管理后台手机端顶栏、7-Tab 设置条与底部批量审批栏 */

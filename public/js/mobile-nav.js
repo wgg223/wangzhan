@@ -52,29 +52,80 @@
     });
   }
 
-  // 3. 表格自动填充 data-label（供 mobile-polish.css 卡片化展示）
-  function hydrateMobileTableLabels() {
-    var selectors = ['#myApprovalsTable', '#pendingAppsTable', '#adminUsersPermTable', '.history-table', '.admin-table.mobile-card-table'];
-    document.querySelectorAll(selectors.join(',')).forEach(function (table) {
-      var headers = [];
-      table.querySelectorAll('thead th').forEach(function (th) {
-        headers.push(String(th.textContent || '').trim());
-      });
-      if (!headers.length) return;
-      table.querySelectorAll('tbody tr').forEach(function (tr) {
-        var tds = tr.querySelectorAll('td');
-        tds.forEach(function (td, idx) {
-          if (!td.getAttribute('data-label') && headers[idx]) {
-            td.setAttribute('data-label', headers[idx]);
+  // 3. 表格自动填充 data-label（供 mobile-polish.css 全量后台表格卡片化展示）
+  function hydrateTable(table) {
+    if (!table || table.classList.contains('no-mobile-card')) return;
+    if (!table.classList.contains('mobile-card-table')) {
+      table.classList.add('mobile-card-table');
+    }
+    var headers = [];
+    table.querySelectorAll('thead th').forEach(function (th) {
+      headers.push(String(th.textContent || '').replace(/\s+/g, ' ').trim());
+    });
+    table.querySelectorAll('tbody tr').forEach(function (tr) {
+      var tds = tr.querySelectorAll('td');
+      tds.forEach(function (td, idx) {
+        var colspan = parseInt(td.getAttribute('colspan') || '1', 10);
+        if (colspan > 1) {
+          td.classList.add('mobile-card-empty');
+          td.removeAttribute('data-label');
+          return;
+        }
+        td.classList.remove('mobile-card-empty');
+        var label = headers[idx] || '';
+        if (!td.getAttribute('data-label')) {
+          if (label) {
+            td.setAttribute('data-label', label);
+          } else if (td.querySelector('button, .btn')) {
+            td.setAttribute('data-label', '操作');
           }
-        });
+        }
+        if (td.classList.contains('actions') || td.querySelectorAll('button, a.btn').length > 1) {
+          td.classList.add('mobile-card-actions');
+        }
       });
     });
+  }
+
+  function hydrateMobileTableLabels() {
+    var selectors = [
+      '#myApprovalsTable',
+      '#pendingAppsTable',
+      '#adminUsersPermTable',
+      '.history-table',
+      '.admin-table.mobile-card-table',
+      '.admin-main table:not(.no-mobile-card)',
+      '.admin-content-wrap table:not(.no-mobile-card)'
+    ];
+    var seen = new Set();
+    document.querySelectorAll(selectors.join(',')).forEach(function (table) {
+      if (seen.has(table)) return;
+      seen.add(table);
+      hydrateTable(table);
+    });
+  }
+
+  var observerTimer = null;
+  function observeAdminTables() {
+    if (typeof MutationObserver === 'undefined') return;
+    var root = document.querySelector('.admin-main') || document.querySelector('.admin-content-wrap');
+    if (!root || root.dataset.mobileTableObserved === '1') return;
+    root.dataset.mobileTableObserved = '1';
+    var observer = new MutationObserver(function (mutations) {
+      var hasTableChange = mutations.some(function (m) {
+        return m.addedNodes && m.addedNodes.length > 0;
+      });
+      if (!hasTableChange) return;
+      clearTimeout(observerTimer);
+      observerTimer = setTimeout(hydrateMobileTableLabels, 60);
+    });
+    observer.observe(root, { childList: true, subtree: true });
   }
 
   function init() {
     initFrontendDrawer();
     hydrateMobileTableLabels();
+    observeAdminTables();
   }
 
   if (document.readyState === 'loading') {

@@ -212,7 +212,7 @@
 
 @media (max-width: 768px) {
   .chat-container {
-    height: calc(100vh - 80px);
+    height: calc(var(--app-vvh, 100dvh) - 128px);
     border-radius: 0;
     max-width: 100%;
   }
@@ -227,7 +227,7 @@
     max-width: 85%;
   }
   .message-input-area {
-    padding: 12px;
+    padding: 10px 12px max(10px, env(safe-area-inset-bottom));
   }
   .message-form {
     gap: 8px;
@@ -243,7 +243,7 @@
 
 @media (max-width: 480px) {
   .chat-container {
-    height: calc(100vh - 60px);
+    height: calc(var(--app-vvh, 100dvh) - 120px);
   }
   .chat-username {
     font-size: 14px;

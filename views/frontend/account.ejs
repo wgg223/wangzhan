@@ -346,8 +346,53 @@
 }
 
 @media (max-width: 768px) {
+  .account-page {
+    padding: 12px 10px calc(76px + env(safe-area-inset-bottom));
+  }
+  .page-title {
+    font-size: 20px;
+    margin-bottom: 14px;
+  }
   .account-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .account-sidebar,
+  .account-content {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .account-nav {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .account-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .account-nav .account-tab,
+  .account-nav a,
+  .account-nav button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .aiimg-key-action {
+    flex-wrap: wrap;
+  }
+  .aiimg-key-action input {
+    min-width: 0 !important;
+    width: 100%;
+  }
+  .cropper-modal-content {
+    width: calc(100vw - 24px) !important;
+    max-width: 100% !important;
   }
 }
 

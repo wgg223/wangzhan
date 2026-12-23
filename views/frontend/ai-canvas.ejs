@@ -7,8 +7,10 @@
   <meta name="csrf-token" content="<%= csrfToken %>">
   <meta name="theme-color" content="#0c0d12">
   <link rel="stylesheet" href="/css/smooth-controls.css">
+  <link rel="stylesheet" href="/css/mobile-polish.css">
   <link rel="stylesheet" href="/css/security-challenge.css">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/ai-image-studio.css') : '/css/ai-image-studio.css' %>?v=20261221a">
+  <script src="/js/mobile-nav.js" defer></script>
   <script src="/js/captcha-widget.js" defer></script>
   <script src="/js/security-challenge.js" defer></script>
   <style>
@@ -29,8 +31,61 @@
       text-overflow: ellipsis; white-space: nowrap; max-width: 42vw; }
     .cv-hint { font-size: 11px; color: #6b7280; }
     /* 引擎 .aic 自带 height:100%，这里用 id 覆盖成 auto，否则会从 top:48 再撑满一屏、底部工具条被挤出可视区 */
-    #aiimgCanvasRoot { position: fixed; left: 0; right: 0; top: 48px; bottom: 0; height: auto; min-height: 0;
+    #aiimgCanvasRoot { position: fixed; left: 0; right: 0; top: 48px; bottom: 0; height: calc(var(--app-vvh, 100dvh) - 48px); min-height: 0;
       z-index: 10; background: #0c0d12; }
+    .cv-more-btn { display: none; }
+    @media (max-width: 768px) {
+      .cv-bar {
+        overflow-x: auto;
+        overflow-y: hidden;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        gap: 6px;
+        padding: 0 8px;
+      }
+      .cv-bar::-webkit-scrollbar { display: none; }
+      .cv-bar > * { flex-shrink: 0; }
+      .cv-bar button,
+      .cv-bar select,
+      .cv-bar .aiws-switch-item { min-height: 34px; font-size: 13px !important; }
+      .cv-bar .cv-share { display: none; }
+      .cv-bar .cv-secondary { display: none; }
+      .cv-bar.cv-more-open {
+        height: auto;
+        min-height: 48px;
+        flex-wrap: wrap;
+        padding: 6px 8px;
+        overflow-x: visible;
+      }
+      .cv-bar.cv-more-open .cv-secondary { display: inline-flex; }
+      .cv-more-btn { display: inline-flex; }
+      #aiimgCanvasRoot .aic-dock {
+        max-height: 56dvh;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-bottom: max(10px, env(safe-area-inset-bottom));
+      }
+      #aiimgCanvasRoot .aic-controls {
+        flex-wrap: wrap;
+        overflow-x: visible;
+        gap: 6px;
+      }
+      #aiimgCanvasRoot .aic-controls .aic-field {
+        flex: 1 1 calc(50% - 6px);
+        min-width: 0 !important;
+        max-width: none !important;
+      }
+      #aiimgCanvasRoot .aic-controls .aic-select,
+      #aiimgCanvasRoot .aic-controls .aic-number {
+        max-width: none;
+        width: 100%;
+      }
+      #aiimgCanvasRoot .aic-generate {
+        width: 100%;
+        margin-left: 0;
+      }
+    }
     @media (max-width: 720px) {
       .cv-title { display: none; }
       .cv-share { display: none; }
@@ -55,17 +110,31 @@
     <% }) %>
   </select>
   <button type="button" id="canvasNewProject">新建画布</button>
-  <button type="button" id="canvasRenameProject" title="重命名当前画布">重命名</button>
-  <button type="button" id="canvasTemplatesBtn" title="套用主流 AI 工作流模板">🧩 模板库</button>
-  <button type="button" id="canvasCmdBtn" title="快速搜索节点与执行命令 (Ctrl+K)">⌘K 搜索</button>
-  <button type="button" id="canvasKeys">API 密钥</button>
-  <button type="button" id="canvasHistory">生成历史</button>
-  <button type="button" id="canvasShare">分享</button>
-  <button type="button" id="canvasMembers">协作成员</button>
+  <button type="button" class="cv-secondary" id="canvasRenameProject" title="重命名当前画布">重命名</button>
+  <button type="button" class="cv-secondary" id="canvasTemplatesBtn" title="套用主流 AI 工作流模板">🧩 模板库</button>
+  <button type="button" class="cv-secondary" id="canvasCmdBtn" title="快速搜索节点与执行命令 (Ctrl+K)">⌘K 搜索</button>
+  <button type="button" class="cv-secondary" id="canvasKeys">API 密钥</button>
+  <button type="button" class="cv-secondary" id="canvasHistory">生成历史</button>
+  <button type="button" class="cv-secondary" id="canvasShare">分享</button>
+  <button type="button" class="cv-secondary" id="canvasMembers">协作成员</button>
+  <button type="button" class="cv-more-btn" id="cvMobileMoreBtn" aria-expanded="false">⋯ 更多</button>
   <span class="cv-share" id="canvasShareInfo">
     <%= activeProject ? ('当前：' + activeProject.name + (activeProject.role === 'viewer' ? '（只读）' : '')) : '尚未选择画布' %>
   </span>
 </div>
+<script>
+  (function () {
+    var moreBtn = document.getElementById('cvMobileMoreBtn');
+    var bar = moreBtn ? moreBtn.closest('.cv-bar') : document.querySelector('.cv-bar');
+    if (moreBtn && bar) {
+      moreBtn.addEventListener('click', function () {
+        var open = bar.classList.toggle('cv-more-open');
+        moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        moreBtn.textContent = open ? '✕ 收起' : '⋯ 更多';
+      });
+    }
+  })();
+</script>
 
 <div id="aiimgCanvasRoot" aria-label="AI 创作画布"></div>
 

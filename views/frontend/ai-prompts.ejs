@@ -10,7 +10,9 @@
   <title>AI提示词 - <%= settings.site_name || 'this web' %></title>
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/ai-prompts.css') : '/css/ai-prompts.css' %>?v=20261221e">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/smooth-controls.css') : '/css/smooth-controls.css' %>">
+  <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/mobile-polish.css') : '/css/mobile-polish.css' %>">
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/security-challenge.css') : '/css/security-challenge.css' %>">
+  <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/mobile-nav.js') : '/js/mobile-nav.js' %>" defer></script>
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/captcha-widget.js') : '/js/captcha-widget.js' %>" defer></script>
   <script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/security-challenge.js') : '/js/security-challenge.js' %>" defer></script>
 </head>
@@ -46,13 +48,27 @@
         <div class="ap-breadcrumb" id="apBreadcrumb">
           <strong>AI提示词</strong><span id="apBreadcrumbSub">总览</span>
         </div>
-        <div class="ap-top-actions">
-          <a class="ap-btn" href="/ai-chat">💬 AI 聊天</a>
-          <a class="ap-btn" href="/ai-image?stay=1">🎨 AI 生图</a>
-          <button type="button" class="ap-btn" id="apThemeBtn" title="切换浅色/深色主题">◐ 主题</button>
-          <a class="ap-btn" href="/">返回主站</a>
+        <div class="ap-top-actions" id="apTopActions">
+          <a class="ap-btn ap-secondary-btn" href="/ai-chat">💬 AI 聊天</a>
+          <a class="ap-btn ap-secondary-btn" href="/ai-image?stay=1">🎨 AI 生图</a>
+          <button type="button" class="ap-btn ap-secondary-btn" id="apThemeBtn" title="切换浅色/深色主题">◐ 主题</button>
+          <a class="ap-btn ap-secondary-btn" href="/">返回主站</a>
           <button class="ap-btn ap-btn-primary" id="apCopyAll" style="display:none;">复制当前分类全部</button>
+          <button type="button" class="ap-btn ap-more-btn" id="apMobileMoreBtn" aria-expanded="false">⋯ 更多</button>
         </div>
+        <script>
+          (function () {
+            var btn = document.getElementById('apMobileMoreBtn');
+            var actions = document.getElementById('apTopActions');
+            if (btn && actions) {
+              btn.addEventListener('click', function () {
+                var open = actions.classList.toggle('is-more-open');
+                btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                btn.textContent = open ? '✕ 收起' : '⋯ 更多';
+              });
+            }
+          })();
+        </script>
       </header>
 
       <div class="ap-content">
