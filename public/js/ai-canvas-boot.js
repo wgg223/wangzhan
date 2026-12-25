@@ -451,8 +451,13 @@
         list.forEach(function (member) {
           var row = document.createElement('div');
           row.style.cssText = 'display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #eef2f7;';
-          row.innerHTML = '<span>' + member.username + '</span><span style="color:#64748b;">'
-            + (member.role === 'owner' ? '创建者' : member.role === 'viewer' ? '只读' : '可编辑') + '</span>';
+          var nameSpan = document.createElement('span');
+          nameSpan.textContent = String(member.username || '');
+          var roleSpan = document.createElement('span');
+          roleSpan.style.color = '#64748b';
+          roleSpan.textContent = member.role === 'owner' ? '创建者' : member.role === 'viewer' ? '只读' : '可编辑';
+          row.appendChild(nameSpan);
+          row.appendChild(roleSpan);
           el.appendChild(row);
         });
         if (!list.length) el.textContent = '暂无成员';

@@ -90,7 +90,7 @@ module.exports = {
     // 与主站共享 database.sqlite、SESSION_SECRET、sessions 表，账号仍是主站账号。
     // 端口/监听地址/对外 URL 由服务器 .env.ai 提供（deploy.py 自动生成）。
     name: 'this-web-ai',
-    script: 'server/ai-service.js',
+    script: 'server/peripheral/adapters/ai-service.js',
     cwd: __dirname,
     instances: 1,
     exec_mode: 'fork',

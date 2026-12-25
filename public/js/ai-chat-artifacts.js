@@ -483,10 +483,18 @@
           mermaid.render(renderId, String(info.code || '')).then(function (res) {
             holder.innerHTML = res.svg || '';
           }).catch(function (err) {
-            holder.innerHTML = '<p class="ac-art-err">Mermaid 语法解析失败：' + String((err && err.message) || err) + '</p>';
+            var p = document.createElement('p');
+            p.className = 'ac-art-err';
+            p.textContent = 'Mermaid 语法解析失败：' + String((err && err.message) || err);
+            holder.innerHTML = '';
+            holder.appendChild(p);
           });
         } catch (err) {
-          holder.innerHTML = '<p class="ac-art-err">Mermaid 渲染异常：' + String((err && err.message) || err) + '</p>';
+          var p2 = document.createElement('p');
+          p2.className = 'ac-art-err';
+          p2.textContent = 'Mermaid 渲染异常：' + String((err && err.message) || err);
+          holder.innerHTML = '';
+          holder.appendChild(p2);
         }
       });
     } else {
