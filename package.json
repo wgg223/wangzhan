@@ -1,6 +1,6 @@
 {
   "name": "this-web",
-  "version": "2026.12.22-1",
+  "version": "2026.12.26-1",
   "description": "this web — 网站前端和后台管理系统",
   "main": "server/app.js",
   "license": "AGPL-3.0-or-later",
@@ -30,8 +30,9 @@
     "security:audit": "npm audit",
     "security:audit:fix": "npm audit fix",
     "security:check": "node -e \"const config = require('./security-config.json'); console.log('安全配置验证通过:', Object.keys(config).length, '个配置项');\"",
-    "dev:ai": "node --expose-gc --max-old-space-size=512 server/ai-service.js",
-    "start:ai": "node --expose-gc --max-old-space-size=512 server/ai-service.js",
+    "new:feature": "node scripts/new-feature.js",
+    "dev:ai": "node --expose-gc --max-old-space-size=512 server/peripheral/adapters/ai-service.js",
+    "start:ai": "node --expose-gc --max-old-space-size=512 server/peripheral/adapters/ai-service.js",
     "pm2:logs:ai": "pm2 logs this-web-ai",
     "health:ai": "node -e \"fetch('http://localhost:3100/health').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,2))).catch(e=>console.error('AI 健康检查失败:',e.message))\""
   },
