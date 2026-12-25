@@ -1,0 +1,324 @@
+<link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/projects.css') : '/css/projects.css' %>?v=20261226a">
+
+<div class="pm-ws" id="pmWorkspace" data-project-id="<%= projectId %>">
+  <header class="pm-topbar">
+    <div class="pm-topbar-left">
+      <a href="/projects" class="btn btn-small" title="返回项目列表">←</a>
+      <h1 class="pm-title" id="pmTitle"><span><%= bundle.project.icon %></span><span><%= bundle.project.name %></span></h1>
+      <span class="pm-key-badge"><%= bundle.project.project_key %></span>
+      <span class="pm-status-pill" id="pmRuntimeBadge">⚪ 检测中</span>
+    </div>
+    <div class="pm-topbar-right">
+      <button type="button" class="btn btn-small" id="pmCmdBtn" title="命令面板 (Ctrl+K)">⌘K 命令</button>
+      <button type="button" class="btn btn-small" id="pmAiBtn">🤖 AI 助手</button>
+      <a href="/projects/api/<%= projectId %>/export?format=markdown" class="btn btn-small">导出 MD</a>
+      <button type="button" class="btn btn-small btn-primary" id="pmNewTaskBtn">+ 新建任务 (C)</button>
+    </div>
+  </header>
+
+  <nav class="pm-tabs" id="pmViewTabs">
+    <button type="button" class="pm-tab is-active" data-view="board">📋 看板</button>
+    <button type="button" class="pm-tab" data-view="list">📝 列表</button>
+    <button type="button" class="pm-tab" data-view="gantt">📅 甘特图</button>
+    <button type="button" class="pm-tab" data-view="sprints">🏁 里程碑与迭代</button>
+    <button type="button" class="pm-tab" data-view="devops">⚙️ 联动·设置·DevOps</button>
+  </nav>
+
+  <div class="pm-toolbar" id="pmFilterBar">
+    <input type="text" id="pmFilterQ" placeholder="筛选任务编号 / 标题 / 标签…">
+    <select id="pmFilterPrio">
+      <option value="">全部优先级</option>
+      <option value="P0">P0 紧急</option><option value="P1">P1 高</option>
+      <option value="P2">P2 中</option><option value="P3">P3 低</option>
+    </select>
+    <select id="pmFilterSprint"><option value="">全部迭代</option></select>
+    <span style="margin-left:auto;font-size:12px;color:var(--text-muted);" id="pmStatsText"></span>
+  </div>
+
+  <!-- 1. 看板视图 -->
+  <section class="pm-view is-active" id="view-board">
+    <div class="pm-board" id="pmBoard"></div>
+  </section>
+
+  <!-- 2. 列表视图 -->
+  <section class="pm-view" id="view-list">
+    <div class="pm-batch-bar" id="pmBatchBar">
+      <span id="pmBatchCount">已选 0 项</span>
+      <select id="pmBatchCol"></select>
+      <button type="button" class="btn btn-small" id="pmBatchMoveBtn">批量移动</button>
+      <select id="pmBatchPrio"><option value="P0">P0</option><option value="P1">P1</option><option value="P2">P2</option><option value="P3">P3</option></select>
+      <button type="button" class="btn btn-small" id="pmBatchPrioBtn">批量设优先级</button>
+      <button type="button" class="btn btn-small btn-danger" id="pmBatchDelBtn">批量删除</button>
+    </div>
+    <div class="pm-table-wrap">
+      <table class="pm-table">
+        <thead><tr><th style="width:32px;"><input type="checkbox" id="pmSelectAll"></th><th>编号</th><th>标题</th><th>状态</th><th>优先级</th><th>截止</th><th>工时</th></tr></thead>
+        <tbody id="pmListBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 3. 甘特图 -->
+  <section class="pm-view" id="view-gantt">
+    <div class="pm-panel"><div id="pmGanttBody"></div></div>
+  </section>
+
+  <!-- 4. 里程碑与迭代 + 燃尽图 -->
+  <section class="pm-view" id="view-sprints">
+    <div class="pm-two-col">
+      <div class="pm-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h3 style="margin:0;font-size:15px;">🚩 里程碑</h3>
+          <button type="button" class="btn btn-small" id="pmAddMilestoneBtn">+ 新增里程碑</button>
+        </div>
+        <div id="pmMilestonesList"></div>
+      </div>
+      <div class="pm-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <h3 style="margin:0;font-size:15px;">🏃 迭代 Sprint</h3>
+          <button type="button" class="btn btn-small" id="pmAddSprintBtn">+ 新增迭代</button>
+        </div>
+        <div id="pmSprintsList"></div>
+      </div>
+    </div>
+    <div class="pm-panel">
+      <h3 style="margin:0 0 10px;font-size:15px;">📉 迭代燃尽图</h3>
+      <div id="pmBurndownWrap" style="overflow-x:auto;"></div>
+    </div>
+  </section>
+
+  <!-- 5. 联动 · 设置 · DevOps & 运行时托管 -->
+  <section class="pm-view" id="view-devops">
+    <div class="pm-two-col">
+      <!-- 跨模块联动 -->
+      <div class="pm-panel">
+        <h3 style="margin:0 0 10px;font-size:15px;">🔗 跨模块联动（Office / AI 聊天 / GitHub）</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+          <select id="pmLinkType" style="padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+            <option value="url">外部/GitHub 链接</option>
+            <option value="office_doc">在线文档/表格</option>
+            <option value="ai_chat">AI 聊天会话</option>
+          </select>
+          <input id="pmLinkTitle" placeholder="标题" style="flex:1;min-width:120px;padding:6px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+          <input id="pmLinkUrl" placeholder="URL 或资源 ID" style="flex:1;min-width:140px;padding:6px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+          <button type="button" class="btn btn-small btn-primary" id="pmAddLinkBtn">绑定</button>
+        </div>
+        <div id="pmLinksList"></div>
+      </div>
+
+      <!-- 成员与分享/导出 -->
+      <div class="pm-panel">
+        <h3 style="margin:0 0 10px;font-size:15px;">👥 成员管理 · 分享与导出</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+          <input id="pmMemberName" placeholder="用户名" style="flex:1;padding:6px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+          <select id="pmMemberRole" style="padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+            <option value="member">Member</option><option value="maintainer">Maintainer</option><option value="viewer">Viewer</option>
+          </select>
+          <button type="button" class="btn btn-small btn-primary" id="pmAddMemberBtn">邀请</button>
+        </div>
+        <div id="pmMembersList" style="margin-bottom:12px;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--border-color);padding-top:10px;">
+          <button type="button" class="btn btn-small" id="pmToggleShareBtn">🌐 开启/关闭公开进度页</button>
+          <a id="pmShareLink" href="#" target="_blank" style="display:none;font-size:12px;color:var(--primary);"></a>
+          <a href="/projects/api/<%= projectId %>/export?format=json" class="btn btn-small">导出 JSON</a>
+          <a href="/projects/api/<%= projectId %>/export?format=csv" class="btn btn-small">导出 CSV</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- DevOps 部署与运行时托管 -->
+    <div class="pm-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <h3 style="margin:0;font-size:16px;">🚀 GitHub 拉取部署与托管运行</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <% if (canDeploy) { %>
+            <button type="button" class="btn btn-small btn-primary" id="pmDeployBtn">拉取部署并自动运行</button>
+            <button type="button" class="btn btn-small" id="pmRtStartBtn">▶ 启动</button>
+            <button type="button" class="btn btn-small" id="pmRtRestartBtn">🔄 重启</button>
+            <button type="button" class="btn btn-small btn-danger" id="pmRtStopBtn">⏹ 停止</button>
+          <% } %>
+          <a id="pmPreviewLink" href="/projects/app/<%= bundle.project.project_key %>/" target="_blank" class="btn btn-small">👁 打开反代预览</a>
+        </div>
+      </div>
+      <div class="pm-two-col">
+        <div>
+          <div class="pm-form-row">
+            <div class="pm-field"><label>GitHub 仓库 URL</label><input id="pmGithubUrl" value="<%= bundle.project.github_url || '' %>" placeholder="https://github.com/owner/repo"></div>
+            <div class="pm-field"><label>默认分支</label><input id="pmBranch" value="<%= bundle.project.default_branch || 'main' %>"></div>
+          </div>
+          <div class="pm-form-row">
+            <div class="pm-field"><label>构建预设（安全白名单）</label>
+              <select id="pmBuildPreset">
+                <% Object.keys(buildPresets).forEach(function (k) { %>
+                  <option value="<%= k %>" <%= bundle.project.build_preset === k ? 'selected' : '' %>><%= buildPresets[k].label %></option>
+                <% }) %>
+              </select>
+            </div>
+            <div class="pm-field"><label>运行时类型</label>
+              <select id="pmRuntimeType">
+                <option value="auto">自动识别 (Node/静态)</option>
+                <option value="node">Node.js</option>
+                <option value="static">静态站点</option>
+                <option value="custom">超管受控命令</option>
+              </select>
+            </div>
+          </div>
+          <div class="pm-form-row">
+            <div class="pm-field"><label>静态目录（可选）</label><input id="pmStaticDir" placeholder="dist / build / public"></div>
+            <div class="pm-field"><label>受控启动命令（仅超管）</label><input id="pmStartCmd" placeholder="如 node server.js"></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px;font-size:13px;">
+            <label><input type="checkbox" id="pmPreviewPublic"> 允许免登录公开预览</label>
+            <label><input type="checkbox" id="pmAutoStart" checked> 部署后自动启动</label>
+            <% if (canDeploy) { %>
+              <button type="button" class="btn btn-small" id="pmSaveDeployCfgBtn">保存部署与运行配置</button>
+            <% } %>
+          </div>
+          <div id="pmRuntimeMeta" style="font-size:12px;color:var(--text-muted);margin-bottom:10px;"></div>
+          <% if (canDeploy) { %>
+          <div style="border-top:1px solid var(--border-color);padding-top:10px;">
+            <strong style="font-size:13px;">🔐 加密环境变量（AES-256-GCM）</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;">
+              <input id="pmEnvKey" placeholder="KEY" style="width:120px;padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+              <input id="pmEnvVal" type="password" placeholder="VALUE" style="flex:1;padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
+              <select id="pmEnvScope" style="padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);"><option value="prod">prod</option><option value="staging">staging</option><option value="dev">dev</option></select>
+              <button type="button" class="btn btn-small btn-primary" id="pmAddEnvBtn">保存</button>
+            </div>
+            <div id="pmEnvList" style="font-size:12px;"></div>
+            <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-small" id="pmWebhookRotateBtn">🔄 生成 Webhook 密钥</button>
+              <span id="pmWebhookInfo" style="font-size:12px;color:var(--text-muted);"></span>
+            </div>
+          </div>
+          <% } %>
+        </div>
+        <div>
+          <strong style="font-size:13px;display:block;margin-bottom:6px;">📡 实时部署 / 运行日志（SSE）</strong>
+          <div class="pm-console" id="pmConsole">等待部署或启动运行…</div>
+          <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:13px;">🕒 历史 Commit 一键回滚</strong>
+            <button type="button" class="btn btn-small" id="pmLoadCommitsBtn">刷新提交历史</button>
+          </div>
+          <div id="pmCommitsList" style="margin-top:6px;font-size:12px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pm-two-col">
+      <div class="pm-panel"><h3 style="margin:0 0 10px;font-size:15px;">⚡ 自动化规则</h3><div id="pmRulesList"></div></div>
+      <div class="pm-panel"><h3 style="margin:0 0 10px;font-size:15px;">📜 活动审计时间线</h3><div id="pmActivitiesList" style="max-height:260px;overflow-y:auto;font-size:12px;"></div></div>
+    </div>
+  </section>
+</div>
+
+<!-- 任务详情侧滑抽屉 -->
+<div class="pm-drawer-mask" id="pmTaskDrawerMask">
+  <div class="pm-drawer">
+    <div class="pm-drawer-head">
+      <strong id="pmDrawerTitle">新建任务</strong>
+      <button type="button" class="btn btn-small" id="pmDrawerClose">✕</button>
+    </div>
+    <div class="pm-drawer-body">
+      <input type="hidden" id="pmTaskId">
+      <div class="pm-field"><label>标题 *</label><input id="pmTaskTitle" maxlength="200"></div>
+      <div class="pm-field"><label>描述</label><textarea id="pmTaskDesc" rows="3"></textarea></div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>状态列</label><select id="pmTaskCol"></select></div>
+        <div class="pm-field"><label>优先级</label><select id="pmTaskPrio"><option value="P0">P0</option><option value="P1">P1</option><option value="P2" selected>P2</option><option value="P3">P3</option></select></div>
+      </div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>里程碑</label><select id="pmTaskMilestone"><option value="">无</option></select></div>
+        <div class="pm-field"><label>迭代</label><select id="pmTaskSprint"><option value="">无</option></select></div>
+      </div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>开始日期</label><input type="date" id="pmTaskStart"></div>
+        <div class="pm-field"><label>截止日期</label><input type="date" id="pmTaskDue"></div>
+      </div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>预估工时 (h)</label><input type="number" step="0.5" min="0" id="pmTaskEst"></div>
+        <div class="pm-field"><label>标签（逗号分隔）</label><input id="pmTaskLabels" placeholder="frontend, bug"></div>
+      </div>
+      <div class="pm-field">
+        <label>子任务 Checklist</label>
+        <div id="pmChecklistWrap"></div>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          <input id="pmChecklistInput" placeholder="输入子任务后回车或点添加">
+          <button type="button" class="btn btn-small" id="pmChecklistAddBtn">添加</button>
+        </div>
+      </div>
+      <div id="pmExistingTaskExtras" style="display:none;">
+        <div class="pm-field">
+          <label>前置依赖（服务端防环检测）</label>
+          <div id="pmDepsList" style="font-size:12px;margin-bottom:6px;"></div>
+          <div style="display:flex;gap:6px;">
+            <select id="pmDepSelect"></select>
+            <button type="button" class="btn btn-small" id="pmAddDepBtn">添加依赖</button>
+          </div>
+        </div>
+        <div class="pm-field">
+          <label>评论（支持 @用户名 提及提醒）</label>
+          <div id="pmCommentsList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
+          <div style="display:flex;gap:6px;">
+            <input id="pmCommentInput" placeholder="写下评论… 可 @用户名">
+            <button type="button" class="btn btn-small btn-primary" id="pmAddCommentBtn">发送</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="pm-drawer-foot">
+      <button type="button" class="btn btn-danger" id="pmTaskDeleteBtn" style="margin-right:auto;display:none;">删除</button>
+      <button type="button" class="btn" id="pmTaskCancelBtn">取消</button>
+      <button type="button" class="btn btn-primary" id="pmTaskSaveBtn">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- AI 助手抽屉 -->
+<div class="pm-drawer-mask" id="pmAiDrawerMask">
+  <div class="pm-drawer">
+    <div class="pm-drawer-head"><strong>🤖 项目独立 AI 助手</strong><button type="button" class="btn btn-small" id="pmAiClose">✕</button></div>
+    <div class="pm-drawer-body">
+      <div class="pm-panel" style="margin:0;">
+        <strong style="font-size:13px;display:block;margin-bottom:8px;">项目专用 AI 模型配置</strong>
+        <div class="pm-field"><label>模式</label><select id="pmAiMode"><option value="site_model">选用站点模型</option><option value="custom">自定义端点与 Key</option></select></div>
+        <div class="pm-field" id="pmAiSiteWrap"><label>站点模型</label>
+          <select id="pmAiSiteModel">
+            <option value="">（未配置时使用智能规则引擎）</option>
+            <% (siteModels || []).forEach(function (m) { %>
+              <option value="<%= m.model_key %>"><%= m.name %> (<%= m.provider %>)</option>
+            <% }) %>
+          </select>
+        </div>
+        <div id="pmAiCustomWrap" style="display:none;">
+          <div class="pm-field"><label>API Base</label><input id="pmAiBase" placeholder="https://api.openai.com/v1"></div>
+          <div class="pm-field"><label>模型名</label><input id="pmAiModel" placeholder="gpt-4o-mini"></div>
+          <div class="pm-field"><label>API Key（AES-256-GCM 加密）</label><input id="pmAiKey" type="password" placeholder="留空保持现有 Key"></div>
+        </div>
+        <button type="button" class="btn btn-small btn-primary" id="pmAiSaveCfgBtn">保存 AI 配置</button>
+        <span id="pmAiCfgStatus" style="font-size:12px;color:var(--text-muted);margin-left:8px;"></span>
+      </div>
+      <div class="pm-field">
+        <label>1. 需求智能拆解（预览后可一键导入任务）</label>
+        <textarea id="pmAiReqInput" rows="3" placeholder="输入需求描述，例如：实现用户邮箱验证码登录、添加频控防护、补充回归测试"></textarea>
+        <button type="button" class="btn btn-small btn-primary" id="pmAiDecomposeBtn" style="margin-top:6px;">拆解任务</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-small" id="pmAiRisksBtn">⚠️ 风险预警</button>
+        <button type="button" class="btn btn-small" id="pmAiScheduleBtn">📅 智能排期</button>
+        <button type="button" class="btn btn-small" id="pmAiReportBtn">📝 生成周报</button>
+      </div>
+      <div id="pmAiOutput" style="font-size:13px;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Ctrl+K 命令面板 -->
+<div class="pm-modal-mask" id="pmCmdModal">
+  <div class="pm-modal">
+    <input id="pmCmdInput" placeholder="输入命令或搜索任务编号 / 标题…" style="width:100%;padding:10px 12px;border:1px solid var(--primary);border-radius:8px;background:var(--bg-secondary);color:var(--text-primary);font-size:14px;">
+    <div class="pm-cmd-list" id="pmCmdList"></div>
+  </div>
+</div>
+
+<script type="application/json" id="pm-initial-data"><%- jsJson({ projectId, bundle, aiConfig, officeDocs, myChats, canDeploy }) %></script>
+<script src="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/js/projects-workspace.js') : '/js/projects-workspace.js' %>?v=20261226a" defer></script>

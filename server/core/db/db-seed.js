@@ -140,6 +140,8 @@ function insertDefaultDataIfNeeded(db) {
     ['spreadsheet.access', '在线表格访问', '访问在线表格页面，查看和查询表格数据', 'basic', 0, 12],
     ['imagegen.use', 'AI生图使用', '访问AI图片生成页及创作画布并生成图片', 'basic', 0, 13],
     ['aichat.use', 'AI聊天使用', '访问AI聊天页并发送对话、导入角色卡', 'basic', 0, 14],
+    ['projects.access', '协作项目访问', '访问前台项目管理工作台并查看所属项目', 'basic', 0, 15],
+    ['projects.create', '创建协作项目', '创建新的团队协作项目并管理项目成员', 'basic', 0, 16],
     // ---- content 内容管理 ----
     ['articles.view', '查看文章', '查看后台文章列表与详情', 'content', 0, 1],
     ['articles.create', '创建文章', '创建新文章', 'content', 0, 2],
@@ -184,6 +186,9 @@ function insertDefaultDataIfNeeded(db) {
     ['aichat.export', 'AI聊天导出', '导出角色卡与聊天记录（高危：内容可被带离站点）', 'ai', 1, 3],
     // ---- spreadsheet 在线表格 ----
     ['spreadsheet.manage', '在线表格管理', '创建、编辑、删除在线表格，管理行列数据与列显示', 'spreadsheet', 1, 1],
+    // ---- projects 项目管理 ----
+    ['projects.manage', '协作项目管理全权', '管理全站所有协作项目、成员与分享配置', 'system', 1, 10, 1],
+    ['projects.deploy', '项目构建与部署运维', '执行GitHub拉取部署、回滚、加密环境变量与运行时托管（高危）', 'system', 1, 11, 1],
     // ---- system 系统管理 ----
     ['site_stats.view', '站点统计查看', '查看站点基本统计数据（用户数、运行状态等）；仅授予管理员及以上', 'system', 0, 1],
     ['users.view', '查看用户', '查看用户列表与资料', 'system', 0, 2],

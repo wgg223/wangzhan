@@ -503,17 +503,23 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.35);
   z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
+  opacity: 1;
   transition: opacity 0.2s ease;
+  animation: modalOverlayFadeIn 0.18s ease;
 }
 
 .modal-overlay.active {
   opacity: 1;
+}
+
+@keyframes modalOverlayFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .modal-content {
@@ -592,6 +598,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
   if (confirmInput && passwordInput && resetBtn) {
     confirmInput.addEventListener('input', checkForm);
+    passwordInput.addEventListener('input', checkForm);
     passwordInput.addEventListener('keydown', function(e) {
       if (e.key === 'Enter' && !resetBtn.disabled) {
         executeServerReset();
@@ -641,6 +648,25 @@ document.addEventListener('DOMContentLoaded', function() {
   var resetCheckboxes = document.querySelectorAll('input[name="reset-items"]');
   resetCheckboxes.forEach(function(checkbox) {
     checkbox.addEventListener('change', updateSelectiveSummary);
+  });
+
+  // 点击遮罩或按 ESC 关闭重置弹窗
+  ['project-reset-modal', 'selective-reset-modal'].forEach(function(id) {
+    var modal = document.getElementById(id);
+    if (modal) {
+      modal.addEventListener('click', function(e) {
+        if (e.target === modal) {
+          modal.classList.remove('active');
+          modal.style.display = 'none';
+        }
+      });
+    }
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+      closeProjectResetModal();
+      closeSelectiveResetModal();
+    }
   });
 });
 
@@ -704,17 +730,27 @@ function openSelectiveResetModal() {
 
   itemsDiv.innerHTML = html;
 
-  // 清空输入
-  document.getElementById('sr-confirm-text').value = '';
-  document.getElementById('sr-admin-password').value = '';
-  document.getElementById('sr-confirm-btn').disabled = true;
+  // 清空输入并重置按钮状态
+  var srConfirm = document.getElementById('sr-confirm-text');
+  var srPassword = document.getElementById('sr-admin-password');
+  var srBtn = document.getElementById('sr-confirm-btn');
+  srConfirm.value = '';
+  srPassword.value = '';
+  srBtn.disabled = true;
+  srBtn.textContent = '执行重置';
 
-  document.getElementById('selective-reset-modal').style.display = 'flex';
+  var srModal = document.getElementById('selective-reset-modal');
+  srModal.style.display = 'flex';
+  srModal.classList.add('active');
+  setTimeout(function() { srConfirm.focus(); }, 0);
 }
 
 // 关闭选择性重置弹窗
 function closeSelectiveResetModal() {
-  document.getElementById('selective-reset-modal').style.display = 'none';
+  var srModal = document.getElementById('selective-reset-modal');
+  if (!srModal) return;
+  srModal.classList.remove('active');
+  srModal.style.display = 'none';
 }
 
 // 执行选择性重置
@@ -745,20 +781,27 @@ function executeSelectiveReset() {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-csrf-token': getCsrfToken()
+      'x-csrf-token': getCsrfToken(),
+      'X-Requested-With': 'XMLHttpRequest'
     },
     body: JSON.stringify({ password: password, types: selectedTypes })
   })
-  .then(function(response) { return response.json(); })
+  .then(function(response) {
+    return response.json().catch(function() {
+      return { success: false, error: '请求失败 (HTTP ' + response.status + ')' };
+    });
+  })
   .then(function(data) {
     if (data.success) {
       alert('✅ 选择性重置成功！\n\n' + (data.message || ''));
+      resetBtn.disabled = false;
+      resetBtn.textContent = '执行重置';
       closeSelectiveResetModal();
       // 取消所有复选框
       checkboxes.forEach(function(cb) { cb.checked = false; });
       updateSelectiveSummary();
       // 重新加载项目列表
-      loadProjectsForSelect();
+      loadProjectsForSelect(currentProjectId);
     } else {
       alert('❌ 重置失败: ' + (data.error || '未知错误'));
       resetBtn.disabled = false;
@@ -772,21 +815,27 @@ function executeSelectiveReset() {
   });
 }
 
-function loadProjectsForSelect() {
-  fetch('/admin/projects/api/list')
-    .then(function(response) { return response.json(); })
+function loadProjectsForSelect(selectedId) {
+  return fetch('/admin/projects/api/list')
+    .then(function(response) {
+      return response.json().catch(function() { return { success: false }; });
+    })
     .then(function(data) {
       if (data.success && data.projects) {
         allProjects = data.projects;
         var select = document.getElementById('project-select');
         // 先清空，避免重置后重复加载产生重复选项
         select.innerHTML = '<option value="">-- 请选择项目 --</option>';
+        var matched = false;
         data.projects.forEach(function(p) {
           var opt = document.createElement('option');
           opt.value = p.id;
           opt.textContent = (p.icon || '📦') + ' ' + p.name + ' (' + (p.totalRecords || 0) + ' 条记录)';
+          if (selectedId && p.id === selectedId) matched = true;
           select.appendChild(opt);
         });
+        select.value = matched ? selectedId : '';
+        onProjectSelect();
       }
     })
     .catch(function(err) {
@@ -834,10 +883,14 @@ function openProjectResetModal() {
   var project = allProjects.find(function(p) { return p.id === currentProjectId; });
   if (!project) return;
 
-  // 清空输入
-  document.getElementById('pr-confirm-text').value = '';
-  document.getElementById('pr-admin-password').value = '';
-  document.getElementById('pr-confirm-btn').disabled = true;
+  // 清空输入并重置按钮状态
+  var prConfirm = document.getElementById('pr-confirm-text');
+  var prPassword = document.getElementById('pr-admin-password');
+  var prBtn = document.getElementById('pr-confirm-btn');
+  prConfirm.value = '';
+  prPassword.value = '';
+  prBtn.disabled = true;
+  prBtn.textContent = '执行重置';
 
   document.getElementById('pr-modal-alert').innerHTML = '<strong>⚠️ 危险操作：</strong>即将重置项目「<strong>' + escapeHtml(project.name) + '</strong>」的所有数据，此操作不可撤销！';
 
@@ -854,16 +907,23 @@ function openProjectResetModal() {
   });
   statsDiv.innerHTML = html || '<div style="text-align:center;color:var(--text-muted);padding:10px;">无数据</div>';
 
-  document.getElementById('project-reset-modal').style.display = 'flex';
+  var prModal = document.getElementById('project-reset-modal');
+  prModal.style.display = 'flex';
+  prModal.classList.add('active');
+  setTimeout(function() { prConfirm.focus(); }, 0);
 }
 
 function closeProjectResetModal() {
-  document.getElementById('project-reset-modal').style.display = 'none';
+  var prModal = document.getElementById('project-reset-modal');
+  if (!prModal) return;
+  prModal.classList.remove('active');
+  prModal.style.display = 'none';
 }
 
 function executeProjectReset() {
   if (!currentProjectId) return;
 
+  var resetProjectId = currentProjectId;
   var password = document.getElementById('pr-admin-password').value.trim();
   var confirmText = document.getElementById('pr-confirm-text').value.trim();
 
@@ -880,22 +940,28 @@ function executeProjectReset() {
   resetBtn.disabled = true;
   resetBtn.textContent = '重置中...';
 
-  fetch('/admin/projects/api/' + currentProjectId + '/reset', {
+  fetch('/admin/projects/api/' + resetProjectId + '/reset', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-csrf-token': getCsrfToken()
+      'x-csrf-token': getCsrfToken(),
+      'X-Requested-With': 'XMLHttpRequest'
     },
     body: JSON.stringify({ password: password, confirm: confirmText })
   })
-  .then(function(response) { return response.json(); })
+  .then(function(response) {
+    return response.json().catch(function() {
+      return { success: false, error: '请求失败 (HTTP ' + response.status + ')' };
+    });
+  })
   .then(function(data) {
     if (data.success) {
       alert('✅ 项目重置成功！\n\n' + (data.message || ''));
+      resetBtn.disabled = false;
+      resetBtn.textContent = '执行重置';
       closeProjectResetModal();
-      // 重新加载项目列表和统计数据
-      loadProjectsForSelect();
-      onProjectSelect();
+      // 等待项目列表刷新完成后再同步统计区
+      loadProjectsForSelect(resetProjectId);
     } else {
       alert('❌ 重置失败: ' + (data.error || '未知错误'));
       resetBtn.disabled = false;
@@ -953,15 +1019,22 @@ function executeServerReset() {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-csrf-token': getCsrfToken()
+      'x-csrf-token': getCsrfToken(),
+      'X-Requested-With': 'XMLHttpRequest'
     },
     body: JSON.stringify({ password: password })
   })
   .then(function(response) {
-    return response.json();
+    return response.json().catch(function() {
+      return { success: false, error: '请求失败 (HTTP ' + response.status + ')' };
+    });
   })
   .then(function(data) {
     if (data.success) {
+      if (resetBtn) {
+        resetBtn.disabled = false;
+        resetBtn.textContent = '执行重置';
+      }
       alert('✅ 服务器重置成功！\n\n系统已恢复到初始状态。\n\n点击确定后将跳转到仪表盘。');
       window.location.href = '/admin';
     } else {

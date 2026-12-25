@@ -57,8 +57,18 @@ const PROJECT_DEFINITIONS = {
 };
 
 // 需要按依赖顺序先删除的子表
-const DEPENDENT_TABLES = ['image_comments', 'image_logs', 'novel_chapters', 'comments', 'media_comments',
-  'prompt_categories', 'prompts', 'prompt_comments', 'ai_image_records', 'ai_image_user_keys'];
+const DEPENDENT_TABLES = [
+  'image_comments', 'image_logs', 'image_favorites', 'image_tag_relations', 'image_shares',
+  'novel_chapters', 'ai_novel_draft_chapters', 'comments', 'media_comments',
+  'ai_messages', 'ai_branches', 'ai_memories', 'ai_world_book', 'ai_knowledge_chunks',
+  'prompt_categories', 'prompts', 'prompt_comments',
+  'ai_image_records', 'ai_image_user_keys',
+  'spreadsheet_versions', 'spreadsheet_permissions', 'spreadsheet_comments', 'spreadsheet_charts', 'spreadsheet_cell_edits',
+  'ai_canvas_members',
+  'pm_task_assignees', 'pm_task_dependencies', 'pm_task_comments', 'pm_tasks',
+  'pm_columns', 'pm_members', 'pm_milestones', 'pm_sprints', 'pm_links',
+  'pm_automation_rules', 'pm_activities', 'pm_env_vars', 'pm_deployments', 'pm_runtime_configs'
+];
 
 // 所有业务数据表（用于全局重置）
 const ALL_TABLES = [

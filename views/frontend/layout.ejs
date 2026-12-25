@@ -99,6 +99,9 @@
           <% if (_showSpreadsheet) { %>
             <li><a href="/office" data-i18n="nav.spreadsheet">在线文档</a></li>
           <% } %>
+          <% if (typeof user !== 'undefined' && user && (user.role === 'super_admin' || user.role === 'admin' || (typeof canAccess === 'function' && canAccess('projects.access')))) { %>
+            <li><a href="/projects">项目管理</a></li>
+          <% } %>
           <% if (_showArticles) { %>
             <li><a href="/search" data-i18n="nav.search">搜索</a></li>
           <% } %>

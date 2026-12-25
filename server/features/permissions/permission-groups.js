@@ -141,6 +141,24 @@ const PERMISSION_BUNDLES = [
     warningTip: '提示词与生图/聊天后台通常协同配置，推荐整组按需申请临时时长。',
     perms: ['prompts.manage', 'imagegen.manage', 'aichat.manage']
   },
+  {
+    key: 'projects_collab',
+    name: '项目协作使用组',
+    category: 'basic',
+    icon: 'fa-project-diagram',
+    description: '访问前台项目管理工作台、创建项目并邀请成员协作。',
+    warningTip: '仅申请访问权限无法新建项目，推荐整组一起申请。',
+    perms: ['projects.access', 'projects.create']
+  },
+  {
+    key: 'projects_devops',
+    name: '项目治理与部署运维组',
+    category: 'system',
+    icon: 'fa-rocket',
+    description: '管理全站协作项目并执行 GitHub 构建部署、回滚与运行时托管（高危，需填写申请时长）。',
+    warningTip: '部署与环境变量管理涉及服务器进程运行，请按需申请临时时长。',
+    perms: ['projects.access', 'projects.manage', 'projects.deploy']
+  },
 
   // ---- 系统管理组 ----
   {

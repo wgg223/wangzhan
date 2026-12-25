@@ -121,7 +121,15 @@ app.use((req, res, next) => {
 
 // ============ Cookie / Body / Session ============
 app.use(cookieParser());
-app.use(express.json({ limit: '50mb', strict: true }));
+app.use(express.json({
+  limit: '50mb',
+  strict: true,
+  verify: (req, _res, buf) => {
+    if (req.originalUrl && req.originalUrl.startsWith('/projects/webhook/')) {
+      req.rawBody = buf;
+    }
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 const { SqliteSessionStore } = require('../../core/db/session-store');

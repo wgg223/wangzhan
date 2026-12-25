@@ -1679,6 +1679,241 @@ function createTables(db) {
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
+
+  // ============ 前沿双模项目管理平台伴生表（零 ALTER TABLE，保留既有 projects 系统模块表） ============
+  db.run(`CREATE TABLE IF NOT EXISTS pm_projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_key TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    icon TEXT DEFAULT '🚀',
+    color TEXT DEFAULT '#2563eb',
+    status TEXT DEFAULT 'active',
+    visibility TEXT DEFAULT 'private',
+    linked_system_project_id TEXT DEFAULT '',
+    github_url TEXT DEFAULT '',
+    default_branch TEXT DEFAULT 'main',
+    build_preset TEXT DEFAULT 'none',
+    webhook_secret_enc TEXT DEFAULT '',
+    webhook_enabled INTEGER DEFAULT 0,
+    ai_config_json TEXT DEFAULT '{}',
+    share_token TEXT DEFAULT '',
+    share_enabled INTEGER DEFAULT 0,
+    owner_id INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_projects_owner ON pm_projects(owner_id, updated_at DESC)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_projects_share ON pm_projects(share_token)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    role TEXT DEFAULT 'member',
+    joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (project_id, user_id),
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_members_user ON pm_members(user_id, project_id)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_columns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    col_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT DEFAULT 'todo',
+    color TEXT DEFAULT '#64748b',
+    wip_limit INTEGER DEFAULT 0,
+    sort_order INTEGER DEFAULT 0,
+    UNIQUE (project_id, col_key),
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_milestones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    start_date TEXT DEFAULT '',
+    due_date TEXT DEFAULT '',
+    status TEXT DEFAULT 'open',
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_sprints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    goal TEXT DEFAULT '',
+    start_date TEXT DEFAULT '',
+    end_date TEXT DEFAULT '',
+    status TEXT DEFAULT 'planned',
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    issue_num INTEGER DEFAULT 1,
+    issue_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    column_id INTEGER NOT NULL,
+    priority TEXT DEFAULT 'P2',
+    milestone_id INTEGER,
+    sprint_id INTEGER,
+    estimate_hours REAL DEFAULT 0,
+    spent_hours REAL DEFAULT 0,
+    start_date TEXT DEFAULT '',
+    due_date TEXT DEFAULT '',
+    position INTEGER DEFAULT 0,
+    labels_json TEXT DEFAULT '[]',
+    checklist_json TEXT DEFAULT '[]',
+    created_by INTEGER NOT NULL,
+    completed_at DATETIME,
+    due_notified_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (column_id) REFERENCES pm_columns(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_tasks_project_col ON pm_tasks(project_id, column_id, position ASC)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_tasks_due ON pm_tasks(due_date, completed_at, due_notified_at)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_tasks_sprint ON pm_tasks(sprint_id)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_task_assignees (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (task_id, user_id),
+    FOREIGN KEY (task_id) REFERENCES pm_tasks(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_task_dependencies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    depends_on_task_id INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (task_id, depends_on_task_id),
+    FOREIGN KEY (task_id) REFERENCES pm_tasks(id) ON DELETE CASCADE,
+    FOREIGN KEY (depends_on_task_id) REFERENCES pm_tasks(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_task_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    mentions_json TEXT DEFAULT '[]',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (task_id) REFERENCES pm_tasks(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    task_id INTEGER,
+    link_type TEXT NOT NULL,
+    target_id TEXT DEFAULT '',
+    title TEXT NOT NULL,
+    url TEXT DEFAULT '',
+    meta_json TEXT DEFAULT '{}',
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_automation_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    trigger_config_json TEXT DEFAULT '{}',
+    action_type TEXT NOT NULL,
+    action_config_json DEFAULT '{}',
+    enabled INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_activities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    task_id INTEGER,
+    user_id INTEGER,
+    action TEXT NOT NULL,
+    detail_json TEXT DEFAULT '{}',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_activities_project ON pm_activities(project_id, id DESC)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_env_vars (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    env_key TEXT NOT NULL,
+    env_value_enc TEXT NOT NULL,
+    scope TEXT DEFAULT 'prod',
+    updated_by INTEGER,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (project_id, env_key, scope),
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_deployments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL,
+    target_ref TEXT DEFAULT 'main',
+    commit_sha TEXT DEFAULT '',
+    commit_message TEXT DEFAULT '',
+    build_preset TEXT DEFAULT 'none',
+    trigger_source TEXT DEFAULT 'manual',
+    status TEXT DEFAULT 'pending',
+    log_text TEXT DEFAULT '',
+    triggered_by INTEGER,
+    started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    finished_at DATETIME,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_deployments_project ON pm_deployments(project_id, id DESC)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_runtime_configs (
+    project_id INTEGER PRIMARY KEY,
+    runtime_type TEXT DEFAULT 'auto',
+    start_command TEXT DEFAULT '',
+    static_dir TEXT DEFAULT '',
+    port INTEGER DEFAULT 0,
+    auto_start INTEGER DEFAULT 1,
+    preview_public INTEGER DEFAULT 0,
+    env_scope TEXT DEFAULT 'prod',
+    status TEXT DEFAULT 'stopped',
+    pid INTEGER DEFAULT 0,
+    last_started_at DATETIME,
+    last_error TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_module_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    system_project_id TEXT NOT NULL,
+    label TEXT DEFAULT '',
+    snapshot_path TEXT NOT NULL,
+    row_counts_json TEXT DEFAULT '{}',
+    size_bytes INTEGER DEFAULT 0,
+    created_by INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
 }
 
 module.exports = { createTables };

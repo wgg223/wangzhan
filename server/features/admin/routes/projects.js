@@ -378,4 +378,42 @@ router.get('/projects/api/:id/deploy-status', isAuthenticated, isSuperAdmin, (re
   });
 });
 
+// ============ 协作项目全局治理与系统模块快照 API ============
+router.get('/projects/api/collab/list', isAuthenticated, isSuperAdmin, (req, res) => {
+  const pmService = require('../../projects/pm.service');
+  res.json({ success: true, data: pmService.listAccessibleProjects(req.db, req.session.user) });
+});
+
+router.get('/projects/api/:id/snapshots', isAuthenticated, isSuperAdmin, (req, res) => {
+  const { queryAll } = require('../../../core/db/database');
+  const rows = queryAll(
+    req.db,
+    'SELECT id, system_project_id, label, row_counts_json, size_bytes, created_by, created_at FROM pm_module_snapshots WHERE system_project_id = ? ORDER BY id DESC LIMIT 20',
+    [req.params.id]
+  );
+  res.json({ success: true, data: rows });
+});
+
+router.post('/projects/api/:id/snapshots', isAuthenticated, isSuperAdmin, (req, res) => {
+  const project = getProjectInfo(req.db, req.params.id);
+  if (!project) return res.status(404).json({ success: false, error: '系统模块不存在' });
+  const devops = require('../../projects/devops.service');
+  try {
+    const snap = devops.createModuleSnapshot(req.db, project.id, project.tables, req.body.label || `${project.name} 快照`, req.session.user);
+    res.json({ success: true, data: snap });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/projects/api/snapshots/:snapId(\\d+)/restore', isAuthenticated, isSuperAdmin, (req, res) => {
+  const devops = require('../../projects/devops.service');
+  try {
+    const result = devops.restoreModuleSnapshot(req.db, parseInt(req.params.snapId, 10));
+    res.json({ success: true, data: result });
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, error: err.message });
+  }
+});
+
 module.exports = router;

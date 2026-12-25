@@ -331,6 +331,26 @@ router.post('/api/delete', doubleSubmitCookie, (req, res) => {
 router.get('/:token', (req, res) => {
   const db = req.db;
   const token = req.params.token;
+
+  // 项目管理公开只读进度页（token 前缀 pm_，不泄露环境变量/Webhook密钥/AI Key/成员邮箱）
+  if (typeof token === 'string' && token.startsWith('pm_')) {
+    const pmService = require('../projects/pm.service');
+    const sharedProj = pmService.getPublicSharedProject(db, token);
+    if (!sharedProj) {
+      return res.status(404).render('share/share-detail', {
+        layout: false,
+        state: 'gone',
+        user: req.session.user || null,
+        baseUrl: req.siteBaseUrl || (req.protocol + '://' + req.get('host'))
+      });
+    }
+    return res.render('share/project', {
+      layout: false,
+      data: sharedProj,
+      settings: res.locals.settings || {}
+    });
+  }
+
   const resolved = resolveShare(db, token);
   const baseUrl = req.siteBaseUrl || (req.protocol + '://' + req.get('host'));
 

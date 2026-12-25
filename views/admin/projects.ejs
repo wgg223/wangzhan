@@ -3,23 +3,84 @@
 <% var active = 'projects' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>📦 项目管理</h1>
+    <h1>📦 项目管理（双模治理台）</h1>
     <div class="actions">
-      <a href="/admin/projects/new" class="btn btn-primary">➕ 创建新项目</a>
+      <a href="/projects" class="btn btn-primary">🚀 进入协作工作台</a>
+      <a href="/admin/projects/new" class="btn">➕ 新增系统模块</a>
     </div>
   </div>
 
-  <div class="alert alert-info">
-    管理系统的各个业务模块。每个项目对应一组独立的数据表和文件目录，支持单独重置。
+  <div class="admin-settings-tabs" style="margin-bottom:16px;">
+    <button type="button" class="admin-settings-tab active" data-pm-admin-tab="collab" onclick="switchPmAdminTab('collab', this)">📋 协作项目与 DevOps 托管</button>
+    <button type="button" class="admin-settings-tab" data-pm-admin-tab="modules" onclick="switchPmAdminTab('modules', this)">🗄️ 系统模块数据与快照</button>
   </div>
 
-  <div class="projects-grid" id="projects-grid">
-    <!-- 项目卡片将通过JS动态加载 -->
-    <div class="empty-state" id="loading-state">
-      <p>⏳ 正在加载项目列表...</p>
+  <div id="pm-admin-panel-collab">
+    <div class="section-card">
+      <div class="section-body">
+        <div id="collab-projects-wrap" style="color:var(--text-muted);font-size:13px;">正在加载协作项目列表…</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="pm-admin-panel-modules" style="display:none;">
+    <div class="alert alert-info">
+      管理系统的各个业务模块。每个项目对应一组独立的数据表和文件目录，支持手动快照备份、安全还原与重置。
+    </div>
+
+    <div class="projects-grid" id="projects-grid">
+      <!-- 项目卡片将通过JS动态加载 -->
+      <div class="empty-state" id="loading-state">
+        <p>⏳ 正在加载项目列表...</p>
+      </div>
     </div>
   </div>
 </div>
+
+<script>
+function switchPmAdminTab(name, btn) {
+  document.querySelectorAll('[data-pm-admin-tab]').forEach(function (b) { b.classList.remove('active'); });
+  if (btn) btn.classList.add('active');
+  document.getElementById('pm-admin-panel-collab').style.display = name === 'collab' ? 'block' : 'none';
+  document.getElementById('pm-admin-panel-modules').style.display = name === 'modules' ? 'block' : 'none';
+}
+(function () {
+  var wrap = document.getElementById('collab-projects-wrap');
+  if (!wrap) return;
+  fetch('/admin/projects/api/collab/list', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+    .then(function (r) { return r.json(); })
+    .then(function (res) {
+      var list = (res && res.data) || [];
+      if (!list.length) {
+        wrap.innerHTML = '暂无协作项目，<a href="/projects" style="color:var(--primary);">前往前台工作台创建</a>';
+        return;
+      }
+      var table = document.createElement('table');
+      table.className = 'admin-table mobile-card-table';
+      table.innerHTML = '<thead><tr><th>项目</th><th>Key</th><th>进度</th><th>成员</th><th>运行状态</th><th>分享</th><th>操作</th></tr></thead><tbody></tbody>';
+      var tbody = table.querySelector('tbody');
+      list.forEach(function (p) {
+        var tr = document.createElement('tr');
+        var rtText = (p.runtime && p.runtime.status === 'running') ? ('🟢 运行中' + (p.runtime.port ? ' :' + p.runtime.port : '')) : '⚪ 已停止';
+        tr.innerHTML =
+          '<td data-label="项目"></td>' +
+          '<td data-label="Key"><code></code></td>' +
+          '<td data-label="进度">' + (p.progress || 0) + '% (' + (p.task_done || 0) + '/' + (p.task_total || 0) + ')</td>' +
+          '<td data-label="成员">' + (p.member_count || 0) + '</td>' +
+          '<td data-label="运行状态">' + rtText + '</td>' +
+          '<td data-label="分享">' + (p.share_enabled ? '已开启' : '未开启') + '</td>' +
+          '<td data-label="操作"><a class="btn btn-sm btn-primary" href="/projects/' + p.id + '">打开工作台 / DevOps</a></td>';
+        tr.children[0].textContent = (p.icon || '🚀') + ' ' + p.name;
+        tr.children[1].querySelector('code').textContent = p.project_key;
+        tbody.appendChild(tr);
+      });
+      wrap.innerHTML = '';
+      wrap.appendChild(table);
+      if (window.MobileNav && window.MobileNav.hydrateMobileTableLabels) window.MobileNav.hydrateMobileTableLabels();
+    })
+    .catch(function () { wrap.textContent = '加载失败，请刷新重试'; });
+})();
+</script>
 
 <!-- 重置项目确认弹窗 -->
 <div id="reset-modal" class="modal-overlay" style="display:none;">
@@ -197,17 +258,23 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.35);
   z-index: 9999;
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
+  opacity: 1;
   transition: opacity 0.2s ease;
+  animation: modalOverlayFadeIn 0.18s ease;
 }
 
 .modal-overlay.active {
   opacity: 1;
+}
+
+@keyframes modalOverlayFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .modal-content {
@@ -380,7 +447,23 @@ document.addEventListener('DOMContentLoaded', function() {
     confirmInput.addEventListener('input', checkResetForm);
     passwordInput.addEventListener('input', checkResetForm);
   }
+
+  var resetModal = document.getElementById('reset-modal');
+  if (resetModal) {
+    resetModal.addEventListener('click', function(e) {
+      if (e.target === resetModal) closeResetModal();
+    });
+  }
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closeResetModal();
+  });
 });
+
+function getCsrfTokenSafe() {
+  if (typeof getCsrfToken === 'function') return getCsrfToken();
+  var meta = document.querySelector('meta[name="csrf-token"]');
+  return meta ? meta.getAttribute('content') : '';
+}
 
 function loadProjects() {
   fetch('/admin/projects/api/list')
@@ -477,7 +560,7 @@ function renderProjects(projects) {
     html += '  <div class="project-card-footer">';
     html += '    <a href="/admin/projects/edit/' + project.id + '" class="btn btn-small">✏️ 编辑</a>';
     if (githubUrl) {
-      html += '    <button class="btn btn-small btn-deploy" onclick="deployProject(\'' + project.id + '\', \'' + escapeHtml(project.name) + '\')">🚀 部署</button>';
+      html += '    <button class="btn btn-small btn-deploy" onclick="deployProject(\'' + project.id + '\', \'' + escapeHtml(project.name) + '\', this)">🚀 部署</button>';
     }
     if (project.id !== 'system') {
       html += '    <button class="btn btn-small btn-danger" onclick="openResetModal(\'' + project.id + '\', \'' + escapeHtml(project.name) + '\')">🔄 重置</button>';
@@ -492,10 +575,14 @@ function renderProjects(projects) {
 function openResetModal(projectId, projectName) {
   currentResetProjectId = projectId;
   
-  // 清空输入
-  document.getElementById('reset-confirm-text').value = '';
-  document.getElementById('reset-admin-password').value = '';
-  document.getElementById('reset-confirm-btn').disabled = true;
+  // 清空输入并重置按钮状态
+  var confirmInput = document.getElementById('reset-confirm-text');
+  var passwordInput = document.getElementById('reset-admin-password');
+  var resetBtn = document.getElementById('reset-confirm-btn');
+  confirmInput.value = '';
+  passwordInput.value = '';
+  resetBtn.disabled = true;
+  resetBtn.textContent = '执行重置';
   
   // 显示项目名称
   document.getElementById('reset-modal-alert').innerHTML = '<strong>⚠️ 危险操作：</strong>即将重置项目「<strong>' + escapeHtml(projectName) + '</strong>」的所有数据，此操作不可撤销！';
@@ -504,7 +591,10 @@ function openResetModal(projectId, projectName) {
   var statsDiv = document.getElementById('reset-modal-stats');
   statsDiv.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:10px;">加载统计数据中...</div>';
   
-  document.getElementById('reset-modal').style.display = 'flex';
+  var resetModal = document.getElementById('reset-modal');
+  resetModal.style.display = 'flex';
+  resetModal.classList.add('active');
+  setTimeout(function() { confirmInput.focus(); }, 0);
   
   fetch('/admin/projects/api/' + projectId + '/stats')
     .then(function(response) { return response.json(); })
@@ -527,7 +617,11 @@ function openResetModal(projectId, projectName) {
 }
 
 function closeResetModal() {
-  document.getElementById('reset-modal').style.display = 'none';
+  var resetModal = document.getElementById('reset-modal');
+  if (resetModal) {
+    resetModal.classList.remove('active');
+    resetModal.style.display = 'none';
+  }
   currentResetProjectId = null;
 }
 
@@ -559,13 +653,23 @@ function executeProjectReset() {
   
   fetch('/admin/projects/api/' + currentResetProjectId + '/reset', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrf-token': getCsrfTokenSafe(),
+      'X-Requested-With': 'XMLHttpRequest'
+    },
     body: JSON.stringify({ password: password, confirm: confirmText })
   })
-  .then(function(response) { return response.json(); })
+  .then(function(response) {
+    return response.json().catch(function() {
+      return { success: false, error: '请求失败 (HTTP ' + response.status + ')' };
+    });
+  })
   .then(function(data) {
     if (data.success) {
       alert('✅ 项目重置成功！\n\n' + (data.message || ''));
+      resetBtn.disabled = false;
+      resetBtn.textContent = '执行重置';
       closeResetModal();
       loadProjects();
     } else {
@@ -590,21 +694,30 @@ function escapeHtml(text) {
 
 // ============ GitHub 部署相关 ============
 
-function deployProject(projectId, projectName) {
+function deployProject(projectId, projectName, btn) {
   if (!confirm('🚀 确定要部署/更新项目「' + projectName + '」吗？\n\n将从 GitHub 拉取最新代码到 deploy/projects/' + projectId + '/ 目录。')) {
     return;
   }
 
-  var btn = event.target;
-  btn.disabled = true;
-  btn.textContent = '部署中...';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '部署中...';
+  }
 
   fetch('/admin/projects/api/' + projectId + '/deploy', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrf-token': getCsrfTokenSafe(),
+      'X-Requested-With': 'XMLHttpRequest'
+    },
     body: JSON.stringify({})
   })
-  .then(function(response) { return response.json(); })
+  .then(function(response) {
+    return response.json().catch(function() {
+      return { success: false, error: '请求失败 (HTTP ' + response.status + ')' };
+    });
+  })
   .then(function(data) {
     if (data.success) {
       alert('✅ 部署成功！\n\n' + (data.message || ''));

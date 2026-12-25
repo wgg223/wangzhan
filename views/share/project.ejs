@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title><%= data.project.name %> - 项目公开进度</title>
+  <style>
+    :root { --bg: #f8fafc; --card: #ffffff; --border: #e2e8f0; --text: #0f172a; --muted: #64748b; --primary: <%= data.project.color || '#2563eb' %>; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif; background: var(--bg); color: var(--text); }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }
+    .hero { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 18px; }
+    .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .title { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; margin: 0; }
+    .key { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(37,99,235,.1); color: var(--primary); font-weight: 600; }
+    .desc { color: var(--muted); font-size: 14px; margin: 8px 0 14px; }
+    .progress-bar { height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+    .progress-fill { height: 100%; background: var(--primary); width: <%= data.project.progress %>%; }
+    .progress-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .milestones { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+    .ms-chip { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 13px; }
+    .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: start; }
+    .col { background: #f1f5f9; border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .col-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+    .task { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+    .task-key { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; margin-bottom: 4px; }
+    .task-title { font-size: 13px; font-weight: 500; }
+    .prio { font-weight: 700; }
+    .prio-P0 { color: #dc2626; } .prio-P1 { color: #d97706; } .prio-P2 { color: #2563eb; } .prio-P3 { color: #64748b; }
+    .foot { text-align: center; font-size: 12px; color: var(--muted); margin-top: 28px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <div class="hero-top">
+        <h1 class="title"><span><%= data.project.icon %></span><span><%= data.project.name %></span><span class="key"><%= data.project.project_key %></span></h1>
+        <span style="font-size:12px;color:var(--muted);">只读公开进度页 · 最近更新 <%= data.project.updated_at || '' %></span>
+      </div>
+      <% if (data.project.description) { %><p class="desc"><%= data.project.description %></p><% } %>
+      <div class="progress-bar"><div class="progress-fill"></div></div>
+      <div class="progress-meta"><span>总体完成进度：<%= data.project.progress %>%</span><span><%= data.project.task_done %> / <%= data.project.task_total %> 任务已完成</span></div>
+    </section>
+
+    <% if (data.milestones && data.milestones.length) { %>
+    <div class="milestones">
+      <% data.milestones.forEach(function (ms) { %>
+        <div class="ms-chip">🚩 <strong><%= ms.title %></strong><% if (ms.due_date) { %> <span style="color:var(--muted);">· <%= ms.due_date %></span><% } %></div>
+      <% }) %>
+    </div>
+    <% } %>
+
+    <section class="board">
+      <% data.columns.forEach(function (col) {
+        var colTasks = data.tasks.filter(function (t) { return t.column_id === col.id; }); %>
+        <div class="col">
+          <div class="col-head"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:<%= col.color %>;margin-right:6px;"></span><%= col.name %></span><span><%= colTasks.length %></span></div>
+          <% if (!colTasks.length) { %>
+            <div style="font-size:12px;color:var(--muted);padding:8px 0;">暂无任务</div>
+          <% } else { colTasks.forEach(function (t) { %>
+            <div class="task">
+              <div class="task-key"><span><%= t.issue_key %></span><span class="prio prio-<%= t.priority %>"><%= t.priority %></span></div>
+              <div class="task-title"><%= t.title %></div>
+              <% if (t.due_date) { %><div style="font-size:11px;color:var(--muted);margin-top:5px;">截止：<%= t.due_date %></div><% } %>
+            </div>
+          <% }); } %>
+        </div>
+      <% }) %>
+    </section>
+
+    <div class="foot">由 <%= (typeof settings !== 'undefined' && settings && settings.site_name) || 'this web' %> 项目管理平台提供只读分享</div>
+  </div>
+</body>
+</html>

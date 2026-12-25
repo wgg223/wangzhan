@@ -1,0 +1,136 @@
+<link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/projects.css') : '/css/projects.css' %>?v=20261226a">
+
+<div class="pm-hub">
+  <header class="pm-topbar">
+    <div class="pm-topbar-left">
+      <h1 class="pm-title">🚀 项目管理工作台</h1>
+      <span class="pm-key-badge"><%= projects.length %> 个项目</span>
+    </div>
+    <div class="pm-topbar-right">
+      <input type="text" id="pmHubSearch" placeholder="搜索项目名称 / Key…" style="padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);color:var(--text-primary);font-size:13px;">
+      <% if (user && user.role === 'super_admin') { %>
+        <a href="/admin/projects" class="btn">🛠 后台治理</a>
+      <% } %>
+      <% if (canCreate) { %>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('pmCreateModal').classList.add('is-open')">+ 新建项目</button>
+      <% } %>
+    </div>
+  </header>
+
+  <% if (!projects.length) { %>
+    <div class="pm-panel" style="text-align:center;padding:48px 20px;">
+      <p style="font-size:15px;color:var(--text-muted);margin-bottom:14px;">暂无可访问的协作项目</p>
+      <% if (canCreate) { %>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('pmCreateModal').classList.add('is-open')">创建第一个项目</button>
+      <% } %>
+    </div>
+  <% } else { %>
+    <div class="pm-grid" id="pmHubGrid">
+      <% projects.forEach(function (p) { %>
+        <a href="/projects/<%= p.id %>" class="pm-card" style="text-decoration:none;color:inherit;" data-search="<%= (p.name + ' ' + p.project_key + ' ' + (p.description || '')).toLowerCase() %>">
+          <div class="pm-card-head">
+            <div class="pm-card-icon" style="border-color:<%= p.color %>;"><%= p.icon %></div>
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong style="font-size:15px;"><%= p.name %></strong>
+                <span class="pm-key-badge"><%= p.project_key %></span>
+              </div>
+              <div style="margin-top:4px;display:flex;gap:6px;align-items:center;">
+                <span class="pm-status-pill <%= p.runtime && p.runtime.status === 'running' ? 'is-running' : (p.runtime && p.runtime.status === 'error' ? 'is-error' : '') %>">
+                  <%= p.runtime && p.runtime.status === 'running' ? '🟢 运行中' : (p.runtime && p.runtime.status === 'error' ? '🔴 异常' : '⚪ 未启动') %>
+                </span>
+                <span style="font-size:11px;color:var(--text-muted);">角色: <%= p.role || 'viewer' %></span>
+              </div>
+            </div>
+          </div>
+          <p class="pm-card-desc"><%= p.description || '暂无项目描述' %></p>
+          <div class="pm-progress"><div class="pm-progress-fill" style="width:<%= p.progress %>%;background:<%= p.color %>;"></div></div>
+          <div class="pm-card-meta">
+            <span>进度 <%= p.progress %>%（<%= p.task_done %>/<%= p.task_total %>）</span>
+            <span>👥 <%= p.member_count %> 人<% if (p.task_overdue > 0) { %> · <b style="color:#ef4444;">逾期 <%= p.task_overdue %></b><% } %></span>
+          </div>
+        </a>
+      <% }) %>
+    </div>
+  <% } %>
+</div>
+
+<div class="pm-modal-mask" id="pmCreateModal" onclick="if(event.target===this)this.classList.remove('is-open')">
+  <div class="pm-modal">
+    <h3 style="margin:0 0 14px;">✨ 新建协作项目</h3>
+    <form id="pmCreateForm">
+      <div class="pm-form-row">
+        <div class="pm-field"><label>项目名称 *</label><input name="name" required maxlength="80" placeholder="例如：Web 平台重构"></div>
+        <div class="pm-field"><label>项目 Key（任务前缀）</label><input name="project_key" maxlength="16" placeholder="如 WEB"></div>
+      </div>
+      <div class="pm-field"><label>项目简介</label><textarea name="description" rows="2" placeholder="简述项目目标与范围"></textarea></div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>图标</label><input name="icon" value="🚀" maxlength="4"></div>
+        <div class="pm-field"><label>主题色</label><input name="color" type="color" value="#2563eb" style="height:38px;padding:2px;"></div>
+      </div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>可见性</label><select name="visibility"><option value="private">私有（仅成员）</option><option value="public">公开（全站只读）</option></select></div>
+        <div class="pm-field"><label>关联系统模块（可选）</label>
+          <select name="linked_system_project_id">
+            <option value="">不关联</option>
+            <% (sysProjects || []).forEach(function (sp) { %>
+              <option value="<%= sp.id %>"><%= sp.icon || '📦' %> <%= sp.name %></option>
+            <% }) %>
+          </select>
+        </div>
+      </div>
+      <div class="pm-field"><label>GitHub 仓库 URL（可选，用于拉取部署并运行）</label><input name="github_url" placeholder="https://github.com/owner/repo"></div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>默认分支</label><input name="default_branch" value="main"></div>
+        <div class="pm-field"><label>构建预设</label>
+          <select name="build_preset">
+            <option value="none">仅同步代码</option>
+            <option value="npm-ci">安装生产依赖 (npm ci --omit=dev)</option>
+            <option value="npm-build">安装并构建 (npm ci && npm run build)</option>
+            <option value="npm-test">安装并测试 (npm ci && npm test)</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button type="button" class="btn" onclick="document.getElementById('pmCreateModal').classList.remove('is-open')">取消</button>
+        <button type="submit" class="btn btn-primary">创建项目</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var search = document.getElementById('pmHubSearch');
+  if (search) {
+    search.addEventListener('input', function () {
+      var q = search.value.trim().toLowerCase();
+      document.querySelectorAll('#pmHubGrid .pm-card').forEach(function (el) {
+        el.style.display = (!q || el.dataset.search.indexOf(q) !== -1) ? '' : 'none';
+      });
+    });
+  }
+  var form = document.getElementById('pmCreateForm');
+  if (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var fd = new FormData(form);
+      var payload = {};
+      fd.forEach(function (v, k) { payload[k] = v; });
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var csrf = meta ? meta.getAttribute('content') : '';
+      fetch('/projects/api/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify(payload)
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (j && j.success && j.data && j.data.id) {
+          location.href = '/projects/' + j.data.id;
+        } else {
+          alert((j && j.error) || '创建失败');
+        }
+      }).catch(function () { alert('网络异常，请重试'); });
+    });
+  }
+})();
+</script>

@@ -29,7 +29,14 @@ const TABLE_WHITELIST = new Set([
   'ai_memories', 'ai_branches', 'ai_chat_providers', 'oauth_providers', 'user_oauth_bindings',
   'ai_roles', 'ai_quota', 'ai_models', 'ai_settings', 'ai_knowledge_docs', 'ai_knowledge_chunks',
   'prompt_sections', 'prompt_categories', 'prompts', 'prompt_comments', 'article_attachments',
-  'api_tokens', 'api_access_logs', 'ai_image_providers', 'ai_image_records', 'ai_image_user_keys'
+  'api_tokens', 'api_access_logs', 'ai_image_providers', 'ai_image_records', 'ai_image_user_keys',
+  'spreadsheets', 'spreadsheet_versions', 'spreadsheet_permissions', 'spreadsheet_comments',
+  'spreadsheet_charts', 'spreadsheet_cell_edits', 'ai_canvas_projects', 'ai_canvas_members',
+  'ai_prompt_favorites', 'user_theme_prefs', 'music_tracks', 'ai_novel_projects',
+  'ai_novel_draft_chapters', 'pm_projects', 'pm_members', 'pm_columns', 'pm_milestones',
+  'pm_sprints', 'pm_tasks', 'pm_task_assignees', 'pm_task_dependencies', 'pm_task_comments',
+  'pm_links', 'pm_automation_rules', 'pm_activities', 'pm_env_vars', 'pm_deployments',
+  'pm_runtime_configs', 'pm_module_snapshots'
 ]);
 
 /**
