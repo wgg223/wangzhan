@@ -4,6 +4,7 @@
  *   {{char}} / {{user}} / {{persona}} / {{date}} / {{time}} / {{weekday}}
  *   {{random:A,B,C}} / {{roll:NdM}}（安全有界：1<=N<=20, 2<=M<=1000）
  */
+const { applyVarMacros } = require('./variables');
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
 function pad2(n) {
@@ -33,7 +34,7 @@ function expandMacros(text, ctx = {}) {
   const userName = String(ctx.user || '用户');
   const personaDesc = String(ctx.persona || '');
 
-  return src
+  let out = src
     .replace(/\{\{char\}\}/gi, charName)
     .replace(/\{\{user\}\}/gi, userName)
     .replace(/\{\{persona\}\}/gi, personaDesc)
@@ -49,6 +50,10 @@ function expandMacros(text, ctx = {}) {
       return items[Math.floor(Math.random() * items.length)];
     })
     .replace(/\{\{roll:([^{}]+)\}\}/gi, (_, diceExpr) => rollDice(diceExpr));
+  if (ctx.vars || /var::/i.test(out)) {
+    out = applyVarMacros(out, ctx.vars || {}, ctx.onVarMutate);
+  }
+  return out;
 }
 
 /**

@@ -6,8 +6,9 @@
  * 替换串支持 $& / $1 等捕获组引用（String.replace 原生语义）。
  */
 const { queryAll } = require('../../../core/db/database');
+const { getRoleMediaExt } = require('./role-media');
 
-const MAX_INPUT = 100000; // 单脚本单次替换输入字符上限（超长跳过，抑制 ReDoS 放大）
+const MAX_INPUT = 500000; // 单脚本单次替换输入字符上限（支持大型 HTML 互动卡片正则）
 const ALLOWED_FLAGS = ['g', 'i', 'm', 's', 'u', 'y'];
 
 function sanitizeFlags(flags) {
@@ -42,6 +43,17 @@ function applyOne(text, script) {
 // 取用户启用的脚本（按 sort_order, id 排序）
 function getRegexScripts(db, userId) {
   return queryAll(db, 'SELECT * FROM ai_regex_scripts WHERE user_id = ? AND enabled = 1 ORDER BY sort_order ASC, id ASC', [userId]);
+}
+
+// 合并用户全局正则 + 当前角色卡专属正则（character 作用域仅在该角色会话生效）
+function getEffectiveRegexScripts(db, userId, roleId) {
+  const globalList = getRegexScripts(db, userId);
+  const rid = parseInt(roleId, 10) || 0;
+  if (!rid) return globalList;
+  const mediaExt = getRoleMediaExt(db, rid);
+  const cardList = (mediaExt.card_regex_scripts || []).filter(s => s && s.enabled);
+  if (!cardList.length) return globalList;
+  return globalList.concat(cardList);
 }
 
 function placementIncludes(script, side) {
@@ -94,5 +106,5 @@ function applyDisplayRegex(text, scripts) {
 }
 
 module.exports = {
-  getRegexScripts, applyPromptRegex, applyDisplayRegex, applyOne, sanitizeFlags, compile, MAX_INPUT
+  getRegexScripts, getEffectiveRegexScripts, applyPromptRegex, applyDisplayRegex, applyOne, sanitizeFlags, compile, MAX_INPUT
 };

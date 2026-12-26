@@ -14,16 +14,22 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const {
+  normalizeOpeningConfig,
+  normalizeCardRegexScripts,
+  normalizeCardUiTemplates,
+  validateMediaUrl
+} = require('./role-media');
 
-// 字段长度上限（与 ai_roles 列语义一致）
+// 字段长度上限（与 ai_roles 列语义一致；放宽支持完整 HTML 互动开场卡）
 const LIMITS = {
   name: 50,
-  description: 500,
+  description: 8000,
   personality: 4000,
   scenario: 4000,
-  greeting: 2000,
-  alternate: 2000,
-  alternateMax: 5,
+  greeting: 64000,
+  alternate: 64000,
+  alternateMax: 15,
   system_prompt: 32000,
   post_history: 8000,
   examples: 8000,
@@ -38,18 +44,26 @@ const LIMITS = {
   license: 200,
   bookName: 100,
   bookDesc: 500,
-  bookEntries: 50,
-  bookEntryKey: 300,
+  bookEntries: 2000,
+  bookEntryKey: 500,
   bookEntryContent: 20000,
-  extensions: 4000
+  extensions: 64000
 };
 
-// 站内世界书位置（与 routes/frontend.js 的 WORLD_BOOK_POSITIONS 一致）
-const POSITIONS = ['system_top', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
-// SillyTavern lorebook 位置 → 站内位置（at_depth 对应站内 in_chat + depth）
+// 站内世界书位置（与 RP-Hub / ST 兼容，新增 global_note）
+const POSITIONS = ['system_top', 'global_note', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
+// SillyTavern lorebook 位置 → 站内位置（含数字位置 0..4 与字符串别名）
 const ST_POSITION_MAP = {
+  '0': 'before_char',
+  '1': 'after_char',
+  '2': 'global_note',
+  '3': 'after_char',
+  '4': 'in_chat',
   before_char: 'before_char',
   after_char: 'after_char',
+  global_note: 'global_note',
+  before_an: 'global_note',
+  after_an: 'global_note',
   at_depth: 'in_chat',
   in_chat: 'in_chat',
   system_top: 'system_top',
@@ -59,10 +73,11 @@ const ST_POSITION_MAP = {
 // 站内位置 → lorebook 位置（导出时还原）
 const INTERNAL_POSITION_MAP = {
   system_top: 'before_char',
+  global_note: 'global_note',
   before_char: 'before_char',
   after_char: 'after_char',
-  user_top: 'before_char',
-  assistant_top: 'after_char',
+  user_top: 'user_top',
+  assistant_top: 'assistant_top',
   in_chat: 'at_depth'
 };
 
@@ -162,24 +177,55 @@ function normalizeWorldBook(raw) {
     const content = txt(e.content, LIMITS.bookEntryContent);
     if (!content) return;
     const ext = (e.extensions && typeof e.extensions === 'object') ? e.extensions : {};
-    // key：优先 keys[]（ST），回退本站 key 字符串；都为空时用条目名（comment）兜底
+    // key：优先 keys[]（ST），回退本站 key 字符串；都为空时用条目名（comment）兜底（除非显式常驻）
     let key = Array.isArray(e.keys) ? joinKeys(e.keys) : joinKeys(e.key);
     const name = txt(e.comment || e.name || e.title, LIMITS.bookEntryKey);
-    if (!key && name) key = name.slice(0, LIMITS.bookEntryKey);
-    const rawPos = txt(e.position, 30) || txt(ext.position, 30);
+    const isConstant = bool01(e.constant);
+    if (!key && name && !isConstant) key = name.slice(0, LIMITS.bookEntryKey);
+    const rawPosVal = e.position != null ? e.position : ext.position;
+    const rawPos = rawPosVal != null ? String(rawPosVal).trim() : '';
     const position = ST_POSITION_MAP[rawPos] || 'before_char';
     const depth = intOr(e.depth != null ? e.depth : ext.depth, 4, 0, 200);
     const probability = intOr(e.probability != null ? e.probability : ext.probability, 100, 0, 100);
+    const useProbability = (e.use_probability === false || e.use_probability === 0 || e.useProbability === false || ext.useProbability === false) ? 0 : 1;
+    const useRegex = bool01(e.use_regex != null ? e.use_regex : (e.useRegex != null ? e.useRegex : ext.use_regex));
+    const rawEntryScanDepth = e.scan_depth != null ? e.scan_depth : (e.scanDepth != null ? e.scanDepth : ext.scan_depth);
+    const scanDepth = (rawEntryScanDepth !== null && rawEntryScanDepth !== undefined && rawEntryScanDepth !== '')
+      ? intOr(rawEntryScanDepth, null, 0, 200)
+      : null;
+    const rawRole = String(e.inject_role || e.role || ext.inject_role || '').trim().toLowerCase();
+    const injectRole = (rawRole === 'user' || rawRole === 'system') ? rawRole : '';
+    const rawUid = e.entry_uid != null ? e.entry_uid : (e.uid != null ? e.uid : (e.id != null ? e.id : ''));
+    let uid = txt(rawUid, 80).replace(/[^a-zA-Z0-9_.:-]/g, '_');
+    if (!uid) {
+      const h = crypto.createHash('sha1').update(`${i}|${name}|${key}|${content.slice(0, 80)}`).digest('hex').slice(0, 12);
+      uid = `wb_${i}_${h}`;
+    }
     entries.push({
+      uid,
       key: key.slice(0, LIMITS.bookEntryKey),
       name,
       secondary_keys: joinKeys(e.secondary_keys).slice(0, LIMITS.bookEntryKey),
       content,
-      constant: bool01(e.constant),
+      constant: isConstant,
       selective: bool01(e.selective),
       position,
       depth,
       probability,
+      use_probability: useProbability,
+      use_regex: useRegex,
+      scan_depth: scanDepth,
+      inject_role: injectRole,
+      inclusion_group: txt(e.group || e.inclusion_group || ext.group || '', 80),
+      group_weight: intOr(e.group_weight != null ? e.group_weight : (e.groupWeight != null ? e.groupWeight : ext.group_weight), 100, 1, 10000),
+      group_override: bool01(e.group_override != null ? e.group_override : (e.groupOverride != null ? e.groupOverride : ext.group_override)),
+      selective_logic: intOr(e.selective_logic != null ? e.selective_logic : (e.selectiveLogic != null ? e.selectiveLogic : ext.selectiveLogic), 0, 0, 3),
+      case_sensitive: bool01(e.case_sensitive != null ? e.case_sensitive : (e.caseSensitive != null ? e.caseSensitive : ext.case_sensitive)),
+      match_whole_words: bool01(e.match_whole_words != null ? e.match_whole_words : (e.matchWholeWords != null ? e.matchWholeWords : ext.match_whole_words)),
+      prevent_recursion: bool01(e.prevent_recursion != null ? e.prevent_recursion : (e.preventRecursion != null ? e.preventRecursion : ext.prevent_recursion)),
+      delay_until_recursion: bool01(e.delay_until_recursion != null ? e.delay_until_recursion : (e.delayUntilRecursion != null ? e.delayUntilRecursion : ext.delay_until_recursion)),
+      min_activations: intOr(e.min_activations != null ? e.min_activations : (e.minActivations != null ? e.minActivations : ext.min_activations), 0, 0, 100),
+      vectorized: bool01(e.vectorized != null ? e.vectorized : ext.vectorized),
       enabled: e.disable === true || e.disable === 1 || e.enabled === false || e.enabled === 0 ? 0 : 1,
       sort_order: intOr(e.order != null ? e.order : (e.sort_order != null ? e.sort_order : i), i, 0, 99999)
     });
@@ -237,6 +283,20 @@ function normalizeCard(card, fileName) {
   const rawBook = data.character_book || data.world_book || ext.world || null;
   const book = normalizeWorldBook(rawBook);
 
+  // 卡内正则脚本 / UI 模板 / 互动开场 / 开局视频（兼容 SillyTavern V2/V3 与 RP-Hub）
+  const rawRegex = ext.regex_scripts || data.regex_scripts || card.regex_scripts || [];
+  const cardRegexScripts = normalizeCardRegexScripts(rawRegex);
+  const rawUiTpls = data.uiTemplates || data.ui_templates || ext.ui_templates || ext.rp_hub_ui_templates || card.uiTemplates || card.ui_templates || [];
+  const cardUiTemplates = normalizeCardUiTemplates(rawUiTpls);
+  const openingConfig = normalizeOpeningConfig(ext.this_web_opening || data.opening_config || null);
+  const rawIntroVideo = ext.intro_video && typeof ext.intro_video === 'object' ? ext.intro_video : null;
+  const introVideo = rawIntroVideo ? {
+    intro_video_url: validateMediaUrl(rawIntroVideo.url || rawIntroVideo.intro_video_url),
+    intro_video_poster: validateMediaUrl(rawIntroVideo.poster || rawIntroVideo.intro_video_poster),
+    intro_video_autoplay: rawIntroVideo.autoplay === false || rawIntroVideo.autoplay === 0 ? 0 : 1,
+    intro_video_skippable: rawIntroVideo.skippable === false || rawIntroVideo.skippable === 0 ? 0 : 1
+  } : null;
+
   // extensions 只保留常见且体积可控的字段（talkativeness / fav / depth_prompt / world 概要）
   const safeExt = {};
   ['talkativeness', 'fav', 'favorite', 'depth_prompt', 'world'].forEach(k => {
@@ -266,6 +326,10 @@ function normalizeCard(card, fileName) {
     avatar: txt(data.avatar || data.avatar_url || data.image, LIMITS.avatar),
     world_book: book,
     extensions: extJson,
+    card_regex_scripts: cardRegexScripts,
+    card_ui_templates: cardUiTemplates,
+    opening_config: openingConfig,
+    intro_video: introVideo,
     spec: txt(card.spec || data.spec, 30)
   };
 }
@@ -318,8 +382,8 @@ function parseRolePayload(body) {
   return norm;
 }
 
-// 站内角色 → chara_card_v2 导出体（含 character_book，SillyTavern 可直接读取）
-function roleToCard(row) {
+// 站内角色 → chara_card_v2 导出体（含 character_book 与媒体扩展，SillyTavern / RP-Hub 可直接读取）
+function roleToCard(row, mediaExt) {
   const book = parseWorldBook(row);
   const tags = strArray(row && row.tags, LIMITS.tag, LIMITS.tagMax);
   const data = {
@@ -343,6 +407,36 @@ function roleToCard(row) {
   if (ext && typeof ext === 'object') {
     Object.keys(ext).forEach(k => { if (k !== 'world') data.extensions[k] = ext[k]; });
   }
+  if (mediaExt && typeof mediaExt === 'object') {
+    if (Array.isArray(mediaExt.card_regex_scripts) && mediaExt.card_regex_scripts.length) {
+      data.extensions.regex_scripts = mediaExt.card_regex_scripts.map(s => ({
+        scriptName: s.name,
+        findRegex: s.find_regex,
+        replaceString: s.replace_string,
+        regexFlags: s.flags,
+        placement: s.placement === 'prompt' ? [1] : (s.placement === 'display' ? [2] : [1, 2]),
+        markdownOnly: s.placement === 'display',
+        promptOnly: s.placement === 'prompt',
+        disabled: !s.enabled,
+        minDepth: s.min_depth,
+        maxDepth: s.max_depth
+      }));
+    }
+    if (Array.isArray(mediaExt.card_ui_templates) && mediaExt.card_ui_templates.length) {
+      data.extensions.ui_templates = mediaExt.card_ui_templates;
+    }
+    if (mediaExt.opening_config) {
+      data.extensions.this_web_opening = mediaExt.opening_config;
+    }
+    if (mediaExt.intro_video_url) {
+      data.extensions.intro_video = {
+        url: mediaExt.intro_video_url,
+        poster: mediaExt.intro_video_poster || '',
+        autoplay: Boolean(mediaExt.intro_video_autoplay),
+        skippable: Boolean(mediaExt.intro_video_skippable)
+      };
+    }
+  }
   if (book) {
     data.character_book = {
       name: book.name || row.name + ' Lorebook',
@@ -351,27 +445,50 @@ function roleToCard(row) {
       recursive_scanning: Boolean(book.recursive_scanning),
       book_version: '2.0',
       entries: book.entries.map(e => ({
+        uid: e.uid || undefined,
         keys: e.key ? String(e.key).split(',').map(s => s.trim()).filter(Boolean) : [],
         secondary_keys: e.secondary_keys ? String(e.secondary_keys).split(',').map(s => s.trim()).filter(Boolean) : [],
         comment: e.name || '',
         content: e.content,
         constant: Boolean(e.constant),
         selective: Boolean(e.selective),
+        use_regex: Boolean(e.use_regex),
+        scan_depth: e.scan_depth != null ? e.scan_depth : undefined,
+        use_probability: e.use_probability === 0 ? false : true,
         order: e.sort_order || 0,
         position: INTERNAL_POSITION_MAP[e.position] || 'before_char',
         disable: !e.enabled,
-        extensions: { depth: e.depth, probability: e.probability }
+        extensions: {
+          depth: e.depth,
+          probability: e.probability,
+          use_regex: Boolean(e.use_regex),
+          scan_depth: e.scan_depth != null ? e.scan_depth : undefined,
+          useProbability: e.use_probability === 0 ? false : true,
+          inject_role: e.inject_role || undefined,
+          group: e.inclusion_group || undefined,
+          group_weight: e.group_weight || 100,
+          group_override: Boolean(e.group_override),
+          selectiveLogic: e.selective_logic || 0,
+          case_sensitive: Boolean(e.case_sensitive),
+          match_whole_words: Boolean(e.match_whole_words),
+          prevent_recursion: Boolean(e.prevent_recursion),
+          delay_until_recursion: Boolean(e.delay_until_recursion),
+          min_activations: e.min_activations || 0,
+          vectorized: Boolean(e.vectorized)
+        }
       }))
     };
   }
   return { spec: 'chara_card_v2', spec_version: '2.0', data };
 }
 
-// 世界书条目 → 可直接写入 ai_world_book 的对象数组（会话注入用）
+// 世界书条目 → 可直接写入 ai_world_book 的对象数组（会话注入用，附扩展元数据）
 function bookEntriesForInjection(row) {
   const book = parseWorldBook(row);
   if (!book) return [];
   return book.entries.map(e => ({
+    uid: e.uid || '',
+    name: e.name || '',
     key: e.key,
     content: e.content,
     position: POSITIONS.indexOf(e.position) !== -1 ? e.position : 'before_char',
@@ -381,6 +498,10 @@ function bookEntriesForInjection(row) {
     secondary_keys: e.secondary_keys || '',
     selective: e.selective ? 1 : 0,
     probability: e.probability == null ? 100 : e.probability,
+    use_probability: e.use_probability === 0 ? 0 : 1,
+    use_regex: e.use_regex ? 1 : 0,
+    scan_depth: e.scan_depth != null ? e.scan_depth : null,
+    inject_role: e.inject_role || '',
     depth: e.depth == null ? 4 : e.depth
   }));
 }

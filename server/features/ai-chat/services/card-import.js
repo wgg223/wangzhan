@@ -13,7 +13,10 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const AdmZip = require('adm-zip');
 const characterCards = require('./characters');
+
+const MAX_ARCHIVE_UNZIP_BYTES = 50 * 1024 * 1024;
 
 const ROLE_AVATAR_DIR = path.join(require('../../../core/infra/app-root').projectRoot, 'public', 'uploads', 'avatars');
 const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -46,9 +49,21 @@ function pngChunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-// 从 PNG tEXt chunk 提取 chara 字段（base64 JSON，SillyTavern 角色卡标准）
+function decodeCharaPayload(rawVal) {
+  const s = String(rawVal || '').trim();
+  if (!s) return null;
+  if (s.startsWith('{') || s.startsWith('[')) return s;
+  try {
+    const decoded = Buffer.from(s, 'base64').toString('utf8').trim();
+    if (decoded.startsWith('{') || decoded.startsWith('[')) return decoded;
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+// 从 PNG tEXt / iTXt chunk 提取 chara 或 ccv3 字段（SillyTavern V2/V3 与 RP-Hub 兼容）
 function extractPngChara(buf) {
   if (!buf || buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) return null;
+  const chunks = {};
   let offset = 8;
   while (offset + 8 <= buf.length) {
     const len = buf.readUInt32BE(offset);
@@ -58,12 +73,42 @@ function extractPngChara(buf) {
     if (type === 'tEXt') {
       const data = buf.subarray(start, start + len);
       const idx = data.indexOf(0);
-      if (idx > 0 && data.toString('latin1', 0, idx) === 'chara') {
-        try { return Buffer.from(data.toString('latin1', idx + 1), 'base64').toString('utf8'); } catch (e) { return null; }
+      if (idx > 0) {
+        const key = data.toString('latin1', 0, idx);
+        chunks[key] = data.toString('utf8', idx + 1);
+      }
+    } else if (type === 'iTXt') {
+      const data = buf.subarray(start, start + len);
+      let cursor = 0;
+      while (cursor < data.length && data[cursor] !== 0) cursor++;
+      const key = data.toString('latin1', 0, cursor);
+      cursor++;
+      if (key && cursor + 2 <= data.length) {
+        const compressionFlag = data[cursor];
+        cursor += 2; // compression flag + method
+        while (cursor < data.length && data[cursor] !== 0) cursor++; // language tag
+        cursor++;
+        while (cursor < data.length && data[cursor] !== 0) cursor++; // translated keyword
+        cursor++;
+        if (compressionFlag === 0 && cursor < data.length) {
+          chunks[key] = data.toString('utf8', cursor);
+        }
       }
     }
     offset = start + len + 4;
     if (type === 'IEND') break;
+  }
+  const preferred = [chunks.chara, chunks.ccv3];
+  for (const cand of preferred) {
+    const decoded = decodeCharaPayload(cand);
+    if (decoded) return decoded;
+  }
+  for (const val of Object.values(chunks)) {
+    const s = String(val || '').trim();
+    if (s.length > 50 && (s.startsWith('{') || s.startsWith('ey'))) {
+      const decoded = decodeCharaPayload(s);
+      if (decoded) return decoded;
+    }
   }
   return null;
 }
@@ -117,7 +162,7 @@ function placeholderPng() {
 
 // 头像二进制落盘（校验 magic，防任意文件写入），返回 URL
 function saveRoleAvatarBuffer(buf) {
-  if (!buf || buf.length < 12 || buf.length > 5 * 1024 * 1024) return '';
+  if (!buf || buf.length < 12 || buf.length > 25 * 1024 * 1024) return '';
   let ext = '';
   if (buf.subarray(0, 8).equals(PNG_SIG)) ext = '.png';
   else if (buf[0] === 0xff && buf[1] === 0xd8) ext = '.jpg';
@@ -144,13 +189,137 @@ function resolveImportAvatar(raw, fallback) {
   return fallback || '';
 }
 
+// ============ .charx / .byaf / WebP 角色卡生态格式 ============
+
+function isSafeZipEntry(entryName) {
+  const s = String(entryName || '').replace(/\\/g, '/');
+  if (!s || s.startsWith('/') || s.includes('..') || /^[a-zA-Z]:/.test(s)) return false;
+  return true;
+}
+
+/**
+ * 解析 .charx（Character Card V3 ZIP 容器，含 Zip Slip 与解压炸弹防护）
+ */
+function extractCharxCard(buf) {
+  const zip = new AdmZip(buf);
+  const entries = zip.getEntries();
+  let totalSize = 0;
+  let cardJson = null;
+  const assets = [];
+  entries.forEach(ent => {
+    if (ent.isDirectory || !isSafeZipEntry(ent.entryName)) return;
+    totalSize += (ent.header && ent.header.size) || 0;
+    if (totalSize > MAX_ARCHIVE_UNZIP_BYTES) throw new Error('charx 解压总大小超过 50MB 安全限制');
+    const name = ent.entryName.replace(/\\/g, '/');
+    if (name === 'card.json' || /\/card\.json$/i.test(name)) {
+      cardJson = JSON.parse(ent.getData().toString('utf8'));
+    } else if (/^assets\/.*\.(png|jpe?g|webp)$/i.test(name)) {
+      assets.push({ name, data: ent.getData() });
+    }
+  });
+  if (!cardJson) throw new Error('.charx 中未找到 card.json');
+  let avatarUrl = '';
+  const expressions = [];
+  assets.forEach(a => {
+    const savedUrl = saveRoleAvatarBuffer(a.data);
+    if (!savedUrl) return;
+    if (!avatarUrl && /(?:icon|main|avatar|cover)/i.test(a.name)) avatarUrl = savedUrl;
+    if (/emotions|expressions|sprites/i.test(a.name)) {
+      const emo = path.basename(a.name, path.extname(a.name)).toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+      if (emo) expressions.push({ emotion_key: emo, label: emo, image_url: savedUrl });
+    }
+  });
+  if (!avatarUrl && assets.length) {
+    avatarUrl = saveRoleAvatarBuffer(assets[0].data) || '';
+  }
+  return { card: cardJson, avatarUrl, expressions };
+}
+
+/**
+ * 打包导出 .charx ZIP Buffer
+ */
+function buildCharxBuffer(cardObj, avatarBuf, expressions = []) {
+  const zip = new AdmZip();
+  zip.addFile('card.json', Buffer.from(JSON.stringify(cardObj, null, 2), 'utf8'));
+  if (avatarBuf && Buffer.isBuffer(avatarBuf)) {
+    zip.addFile('assets/icon/main.png', avatarBuf);
+  }
+  (expressions || []).forEach(ex => {
+    if (ex && ex.buf && ex.emotion_key) {
+      zip.addFile(`assets/expressions/${ex.emotion_key}.png`, ex.buf);
+    }
+  });
+  return zip.toBuffer();
+}
+
+/**
+ * 解析 .byaf（Backyard AI ZIP 格式）
+ */
+function extractByafCard(buf) {
+  const zip = new AdmZip(buf);
+  const entries = zip.getEntries();
+  let totalSize = 0;
+  let charJson = null;
+  let scenJson = null;
+  let avatarUrl = '';
+  entries.forEach(ent => {
+    if (ent.isDirectory || !isSafeZipEntry(ent.entryName)) return;
+    totalSize += (ent.header && ent.header.size) || 0;
+    if (totalSize > MAX_ARCHIVE_UNZIP_BYTES) throw new Error('byaf 解压总大小超过 50MB 安全限制');
+    const name = ent.entryName.replace(/\\/g, '/');
+    if (/characters\/.*\.json$/i.test(name) && !charJson) {
+      charJson = JSON.parse(ent.getData().toString('utf8'));
+    } else if (/scenarios\/.*\.json$/i.test(name) && !scenJson) {
+      scenJson = JSON.parse(ent.getData().toString('utf8'));
+    } else if (!avatarUrl && /\.(png|jpe?g|webp)$/i.test(name)) {
+      avatarUrl = saveRoleAvatarBuffer(ent.getData()) || '';
+    }
+  });
+  if (!charJson) throw new Error('.byaf 中未找到角色定义 JSON');
+  const data = {
+    name: charJson.displayName || charJson.name || 'BYAF Character',
+    description: charJson.persona || charJson.description || '',
+    scenario: (scenJson && (scenJson.narrative || scenJson.context)) || charJson.scenario || '',
+    first_mes: (scenJson && Array.isArray(scenJson.firstMessages) && scenJson.firstMessages[0] && scenJson.firstMessages[0].text) || charJson.greeting || '',
+    mes_example: charJson.exampleMessages || ''
+  };
+  return { card: { spec: 'chara_card_v2', spec_version: '2.0', data }, avatarUrl, expressions: [] };
+}
+
+/**
+ * 从 WebP RIFF 容器的 EXIF / XMP Chunk 提取 chara / ccv3 JSON
+ */
+function extractWebpChara(buf) {
+  if (!buf || buf.length < 16) return null;
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return null;
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const fourcc = buf.toString('ascii', offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (start + size > buf.length) break;
+    if (fourcc === 'EXIF' || fourcc === 'XMP ') {
+      const txt = buf.subarray(start, start + size).toString('utf8');
+      const m = txt.match(/(?:chara|ccv3)[:=]\s*([A-Za-z0-9+/=]{32,})/);
+      if (m) {
+        const decoded = decodeCharaPayload(m[1]);
+        if (decoded) return decoded;
+      }
+      const jStart = txt.indexOf('{"spec"');
+      if (jStart !== -1) {
+        const slice = txt.slice(jStart).replace(/\0+$/, '').trim();
+        if (slice.endsWith('}')) return slice;
+      }
+    }
+    offset = start + size + (size % 2);
+  }
+  return null;
+}
+
 // ============ 文件解析 ============
 
 /**
- * 把一批上传文件解析成归一后的角色卡
- * @param {Array<{originalname:string, buffer:Buffer}>} files - multer 内存存储文件
- * @returns {{items: Array<{norm: Object, fileName: string}>, errors: string[]}}
- *   items[].norm 为 characterCards.normalizeCard 结果（含 avatar 已解析），失败原因进 errors
+ * 把一批上传文件解析成归一后的角色卡（支持 .json / .png / .charx / .byaf / .webp）
  */
 function parseCardFiles(files) {
   const items = [];
@@ -159,13 +328,28 @@ function parseCardFiles(files) {
     const fname = file.originalname || 'file';
     const ext = path.extname(fname).toLowerCase();
     let cards = [];
-    let pngAvatarUrl = '';
+    let fallbackAvatarUrl = '';
+    let expressions = [];
     try {
       if (ext === '.png') {
         const json = extractPngChara(file.buffer);
         if (!json) { errors.push(fname + '：PNG 不含 chara 字段，不是角色卡'); return; }
         cards = [JSON.parse(json)];
-        pngAvatarUrl = saveRoleAvatarBuffer(file.buffer);
+        fallbackAvatarUrl = saveRoleAvatarBuffer(file.buffer);
+      } else if (ext === '.webp') {
+        const json = extractWebpChara(file.buffer);
+        if (!json) { errors.push(fname + '：WebP 不含 chara/ccv3 元数据'); return; }
+        cards = [JSON.parse(json)];
+        fallbackAvatarUrl = saveRoleAvatarBuffer(file.buffer);
+      } else if (ext === '.charx') {
+        const res = extractCharxCard(file.buffer);
+        cards = [res.card];
+        fallbackAvatarUrl = res.avatarUrl;
+        expressions = res.expressions || [];
+      } else if (ext === '.byaf') {
+        const res = extractByafCard(file.buffer);
+        cards = [res.card];
+        fallbackAvatarUrl = res.avatarUrl;
       } else if (ext === '.json') {
         const parsed = JSON.parse(file.buffer.toString('utf8'));
         if (Array.isArray(parsed)) cards = parsed;
@@ -173,7 +357,7 @@ function parseCardFiles(files) {
         else if (parsed && Array.isArray(parsed.characters)) cards = parsed.characters;
         else cards = [parsed];
       } else {
-        errors.push(fname + '：仅支持 .json / .png 角色卡');
+        errors.push(fname + '：仅支持 .json / .png / .webp / .charx / .byaf 角色卡');
         return;
       }
     } catch (e) {
@@ -183,7 +367,8 @@ function parseCardFiles(files) {
     cards.forEach(card => {
       const norm = characterCards.normalizeCard(card, fname);
       if (!norm) { errors.push(fname + '：缺少名称或设定/开场白，跳过'); return; }
-      norm.avatar = resolveImportAvatar(norm.avatar, pngAvatarUrl);
+      norm.avatar = resolveImportAvatar(norm.avatar, fallbackAvatarUrl);
+      if (expressions.length) norm.expressions = expressions;
       items.push({ norm, fileName: fname });
     });
   });
@@ -197,6 +382,10 @@ module.exports = {
   pngChunk,
   extractPngChara,
   rebuildPngWithChara,
+  extractCharxCard,
+  buildCharxBuffer,
+  extractByafCard,
+  extractWebpChara,
   placeholderPng,
   saveRoleAvatarBuffer,
   resolveImportAvatar,

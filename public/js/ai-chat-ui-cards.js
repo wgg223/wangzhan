@@ -94,6 +94,8 @@
     var safeVarsJson = JSON.stringify(vars || {}).replace(/</g, '\\u003c');
     var bridge = '<script>window.UI_VARS=' + safeVarsJson + ';' +
       'window.sendAction=function(t){parent.postMessage({type:"ac-card-action",actionText:String(t||"")},"*");};' +
+      'window.triggerSlash=function(t){parent.postMessage({type:"ac-card-action",actionText:String(t||"")},"*");};' +
+      'window.addEventListener("click",function(e){var el=e.target&&e.target.closest&&e.target.closest("[data-slash]");if(el){e.preventDefault();window.triggerSlash(el.getAttribute("data-slash"));}});' +
       '<\/script>';
     var body = String(htmlTpl || '').replace(/\{\{vars\.([a-zA-Z0-9_]+)\}\}/g, function (_, k) {
       return esc((vars && vars[k] != null) ? vars[k] : '');

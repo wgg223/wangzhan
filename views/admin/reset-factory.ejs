@@ -121,8 +121,9 @@
       </label>
       <input type="password" id="admin-password" placeholder="请输入管理员密码" style="border-color: var(--danger-bg); max-width: 400px;">
     </div>
+    <div id="factory-reset-status" class="factory-inline-status" style="display:none;"></div>
     <div class="form-actions">
-      <button type="button" class="btn btn-danger btn-large" id="reset-btn" onclick="executeFactoryReset()" disabled>🔥 执行恢复出厂设置</button>
+      <button type="button" class="btn btn-danger btn-large" id="reset-btn" onclick="executeFactoryReset()">🔥 执行恢复出厂设置</button>
       <a href="/admin/reset" class="btn">返回普通重置</a>
       <a href="/admin" class="btn">取消</a>
     </div>
@@ -221,24 +222,72 @@
 code {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
 }
+
+.factory-inline-status {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+  background: var(--gray-50);
+  color: var(--gray-700);
+  border: 1px solid var(--gray-200);
+}
+.factory-inline-status.is-error { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.factory-inline-status.is-warning { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.factory-inline-status.is-info { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 </style>
 
 <script>
-// 输入确认文本和密码后启用按钮
+var factoryResetArmed = false;
+var factoryResetTimer = null;
+
+function setFactoryStatus(msg, type) {
+  var el = document.getElementById('factory-reset-status');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+    el.className = 'factory-inline-status';
+    return;
+  }
+  el.textContent = msg;
+  el.className = 'factory-inline-status' + (type ? ' is-' + type : '');
+  el.style.display = 'block';
+}
+
+function disarmFactoryReset() {
+  factoryResetArmed = false;
+  if (factoryResetTimer) {
+    clearTimeout(factoryResetTimer);
+    factoryResetTimer = null;
+  }
+  var btn = document.getElementById('reset-btn');
+  if (btn && !btn.dataset.busy) btn.textContent = '🔥 执行恢复出厂设置';
+}
+
 document.addEventListener('DOMContentLoaded', function() {
+  ['reset-progress-overlay', 'reboot-overlay'].forEach(function(id) {
+    var node = document.getElementById(id);
+    if (node && node.parentNode !== document.body) {
+      document.body.appendChild(node);
+    }
+  });
+
   var confirmInput = document.getElementById('confirm-text');
   var passwordInput = document.getElementById('admin-password');
   var resetBtn = document.getElementById('reset-btn');
 
-  function checkForm() {
-    resetBtn.disabled = !(confirmInput.value.trim() === '恢复出厂设置' && passwordInput.value.trim().length >= 6);
-  }
+  var clearErr = function() {
+    setFactoryStatus('');
+    disarmFactoryReset();
+  };
 
   if (confirmInput && passwordInput && resetBtn) {
-    confirmInput.addEventListener('input', checkForm);
-    passwordInput.addEventListener('input', checkForm);
-
-    // 回车提交
+    confirmInput.addEventListener('input', clearErr);
+    confirmInput.addEventListener('change', clearErr);
+    passwordInput.addEventListener('input', clearErr);
+    passwordInput.addEventListener('change', clearErr);
     passwordInput.addEventListener('keydown', function(e) {
       if (e.key === 'Enter' && !resetBtn.disabled) {
         executeFactoryReset();
@@ -247,89 +296,92 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 });
 
-// 从页面 meta 标签获取 CSRF token
 function getCsrfToken() {
   var meta = document.querySelector('meta[name="csrf-token"]');
   return meta ? meta.getAttribute('content') : '';
 }
 
 function executeFactoryReset() {
+  var confirmInput = document.getElementById('confirm-text');
   var passwordInput = document.getElementById('admin-password');
+  var confirmText = confirmInput ? confirmInput.value.trim() : '';
   var password = passwordInput ? passwordInput.value.trim() : '';
-
-  if (!password) {
-    alert('⚠️ 请输入管理员密码');
-    return;
-  }
-
-  if (!confirm('☠️ 这是最后确认！\n\n此操作将完全删除数据库文件！\n所有数据（包括管理员账户、网站设置）将永久丢失！\n\n服务器需要手动重启才能重新使用！\n\n确定要继续吗？')) {
-    return;
-  }
-
-  // 二次确认
-  if (!confirm('🔥 再次确认：您确定要恢复出厂设置吗？\n\n此操作不可撤销！')) {
-    return;
-  }
-
-  // 显示进度遮罩
-  var overlay = document.getElementById('reset-progress-overlay');
-  if (overlay) {
-    overlay.style.display = 'flex';
-  }
-
-  // 禁用按钮
   var resetBtn = document.getElementById('reset-btn');
+
+  if (confirmText !== '恢复出厂设置') {
+    setFactoryStatus('请先在上方输入框准确填写「恢复出厂设置」', 'error');
+    if (confirmInput) confirmInput.focus();
+    return;
+  }
+  if (!password) {
+    setFactoryStatus('请输入当前管理员密码', 'error');
+    if (passwordInput) passwordInput.focus();
+    return;
+  }
+
+  if (!factoryResetArmed) {
+    factoryResetArmed = true;
+    setFactoryStatus('☠️ 即将删除数据库文件并清空全部数据！请在 8 秒内再次点击按钮确认彻底恢复出厂设置。', 'warning');
+    if (resetBtn) resetBtn.textContent = '⚠️ 再次点击确认彻底恢复出厂设置';
+    if (factoryResetTimer) clearTimeout(factoryResetTimer);
+    factoryResetTimer = setTimeout(function() {
+      disarmFactoryReset();
+      setFactoryStatus('已取消二次确认，请重新点击执行', 'info');
+    }, 8000);
+    return;
+  }
+
+  disarmFactoryReset();
+  var overlay = document.getElementById('reset-progress-overlay');
+  if (overlay) overlay.style.display = 'flex';
   if (resetBtn) {
     resetBtn.disabled = true;
+    resetBtn.dataset.busy = '1';
     resetBtn.textContent = '恢复出厂设置中...';
   }
+  setFactoryStatus('⏳ 正在删除数据库文件与媒体文件，请勿关闭页面...', 'info');
 
   fetch('/admin/reset/factory-execute', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-csrf-token': getCsrfToken()
+      'x-csrf-token': getCsrfToken(),
+      'X-Requested-With': 'XMLHttpRequest'
     },
     body: JSON.stringify({ password: password })
   })
   .then(function(response) {
-    if (!response.ok) {
-      return response.json().then(function(data) {
-        throw new Error(data.error || '请求失败');
-      });
-    }
-    return response.json();
+    return response.json().catch(function() {
+      return { success: false, error: '请求失败 (HTTP ' + response.status + ')' };
+    });
   })
   .then(function(data) {
+    if (resetBtn) {
+      delete resetBtn.dataset.busy;
+      resetBtn.disabled = false;
+      resetBtn.textContent = '🔥 执行恢复出厂设置';
+    }
     if (data.success) {
-      // 隐藏进度遮罩
       if (overlay) overlay.style.display = 'none';
-      
-      // 显示重启提示
       var rebootOverlay = document.getElementById('reboot-overlay');
       var rebootMessage = document.getElementById('reboot-message');
-      if (rebootOverlay) {
-        rebootOverlay.style.display = 'flex';
-      }
+      if (rebootOverlay) rebootOverlay.style.display = 'flex';
       if (rebootMessage) {
         rebootMessage.textContent = data.detail || '数据库文件已被删除，所有数据已清空。';
       }
     } else {
-      alert('❌ 恢复出厂设置失败: ' + (data.error || '未知错误'));
       if (overlay) overlay.style.display = 'none';
-      if (resetBtn) {
-        resetBtn.disabled = false;
-        resetBtn.textContent = '🔥 执行恢复出厂设置';
-      }
+      setFactoryStatus('❌ 恢复出厂设置失败：' + (data.error || '未知错误'), 'error');
     }
   })
   .catch(function(err) {
-    alert('❌ 错误: ' + err.message);
     if (overlay) overlay.style.display = 'none';
     if (resetBtn) {
+      delete resetBtn.dataset.busy;
       resetBtn.disabled = false;
       resetBtn.textContent = '🔥 执行恢复出厂设置';
     }
+    setFactoryStatus('❌ 网络错误：' + err.message, 'error');
   });
 }
 </script>

@@ -62,12 +62,19 @@
 <div class="ai-chat-panel active" id="tab-models">
   <div class="ai-chat-hint">全局模型对所有用户可用（免 Key 的模型无需填写 API Key；用户也可自填自己的模型）。默认模型将作为前台未指定时的首选。</div>
   <div id="modelList">
-    <% models.forEach(m => { %>
+    <% models.forEach(m => {
+         var mSafe = (typeof modelsSafe !== 'undefined' ? modelsSafe.find(function(x){ return x.id === m.id; }) : null);
+         var mCtx = (mSafe && mSafe.contextProfile && mSafe.contextProfile.context_window) || (mSafe && mSafe.inferredSpec && mSafe.inferredSpec.contextWindow) || 0;
+         var mCtxLabel = mCtx >= 1000000 ? (Math.round(mCtx / 100000) / 10 + 'M ctx') : (mCtx >= 1000 ? (Math.round(mCtx / 1000) + 'K ctx') : (mCtx ? mCtx + ' ctx' : ''));
+         var mReason = (mSafe && mSafe.contextProfile && mSafe.contextProfile.supports_reasoning) || (mSafe && mSafe.inferredSpec && mSafe.inferredSpec.supportsReasoning);
+    %>
     <div class="ai-chat-model-row" data-model-id="<%= m.id %>">
       <div class="info">
         <strong><%= m.name %></strong>
         <span><%= m.model_key %></span>
         <span><%= m.provider %></span>
+        <% if (mCtxLabel) { %><span class="badge-default" style="background:rgba(59,130,246,0.12);color:#2563eb;"><%= mCtxLabel %></span><% } %>
+        <% if (mReason) { %><span class="badge-default" style="background:rgba(139,92,246,0.12);color:#7c3aed;">思考</span><% } %>
         <% if (m.is_default) { %><span class="badge-default">默认</span><% } %>
         <% if (m.is_enabled === 0) { %><span class="badge-disabled">已停用</span><% } %>
         <span style="margin-left:8px;"><% if (m.has_key) { %><span class="badge-key">已配置 Key</span><% } else { %><span class="badge-nokey">未配置 Key</span><% } %></span>
@@ -114,7 +121,7 @@
         <% }) %>
       </select>
     </label>
-    <label>服务商标识（OpenAI 兼容）<input id="m_provider" placeholder="如：deepseek / openai / siliconflow"></label>
+    <label>服务商标识（支持 4 原生协议）<input id="m_provider" placeholder="openai / anthropic / gemini / ollama / deepseek / siliconflow"></label>
     <label>API 端点（留空用默认）<input id="m_api_endpoint" placeholder="如：https://api.deepseek.com/v1"></label>
     <label>API Key（留空不修改，新增可不填）<input id="m_api_key" type="password" placeholder="Bearer 密钥"></label>
     <div id="m_get_key_wrap" style="display:none;" class="full">
@@ -123,6 +130,19 @@
     </div>
     <label>max_tokens<input id="m_max_tokens" type="number" value="4096" min="256" max="32768"></label>
     <label>temperature<input id="m_temperature" type="number" value="0.7" step="0.1" min="0" max="2"></label>
+    <div class="full" style="border-top:1px solid var(--border-color); margin:6px 0 2px; padding-top:10px; font-weight:600; font-size:13px;">上下文画像与思考设置（留空按模型自动识别）</div>
+    <label>上下文窗口上限（context_window）<input id="m_context_window" type="number" min="0" max="2000000" step="1000" placeholder="留空按模型自动识别"></label>
+    <label>最大输出上限（max_output_tokens）<input id="m_max_output_tokens" type="number" min="0" max="128000" step="256" placeholder="留空自动识别"></label>
+    <label>默认思考强度<select id="m_default_reasoning_effort">
+      <option value="">不指定（默认）</option>
+      <option value="low">low（轻量思考）</option>
+      <option value="medium">medium（均衡思考）</option>
+      <option value="high">high（深度思考）</option>
+    </select></label>
+    <label style="display:flex; align-items:center; gap:8px; font-size:13px; flex-wrap:wrap;">
+      <input type="checkbox" id="m_supports_reasoning" style="width:auto; margin:0;"> 支持思考/思维链
+      <input type="checkbox" id="m_supports_system_in_chat" style="width:auto; margin:0 0 0 12px;" checked> 允许对话中插 system
+    </label>
     <label class="full" style="display:flex; align-items:center; gap:8px; font-size:13px;">
       <input type="checkbox" id="m_is_default" style="width:auto; margin:0;"> 设为默认模型
       <input type="checkbox" id="m_enabled" style="width:auto; margin:0 0 0 14px;" checked> 启用
@@ -289,9 +309,13 @@
     <label>递归最大层数<input id="s_ai_world_recursion_steps" type="number" min="1" max="10" value="<%= aiSettings.ai_world_recursion_steps || 4 %>"></label>
     <label>世界书预算占比 %<input id="s_ai_world_budget_percent" type="number" min="0" max="100" value="<%= aiSettings.ai_world_budget_percent != null ? aiSettings.ai_world_budget_percent : 25 %>"></label>
     <label>扫描深度（最近 N 条）<input id="s_ai_world_scan_depth" type="number" min="1" max="50" value="<%= aiSettings.ai_world_scan_depth || 6 %>"></label>
+    <label>世界书最大递归/扫描深度上限（0=不限）<input id="s_ai_world_max_depth" type="number" min="0" max="10" value="<%= aiSettings.ai_world_max_depth != null ? aiSettings.ai_world_max_depth : 0 %>"></label>
     <label>自动识别增强<select id="s_ai_world_auto_enhance"><option value="1" <%= aiSettings.ai_world_auto_enhance !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_world_auto_enhance === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <label>自动补二级触发词<select id="s_ai_world_auto_secondary"><option value="1" <%= aiSettings.ai_world_auto_secondary !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_world_auto_secondary === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <label>自动识别常驻<select id="s_ai_world_auto_constant"><option value="1" <%= aiSettings.ai_world_auto_constant !== '0' ? 'selected' : '' %>>开启</option><option value="0" <%= aiSettings.ai_world_auto_constant === '0' ? 'selected' : '' %>>关闭</option></select></label>
+    <div class="full" style="border-top:1px solid var(--border-color); margin:8px 0 4px; padding-top:12px; font-weight:600; font-size:14px;">语音朗读与消息翻译总控</div>
+    <label>服务端多通道 TTS 朗读<select id="s_ai_tts_enabled"><option value="1" <%= aiSettings.ai_tts_enabled !== '0' ? 'selected' : '' %>>启用</option><option value="0" <%= aiSettings.ai_tts_enabled === '0' ? 'selected' : '' %>>关闭</option></select></label>
+    <label>消息翻译管线<select id="s_ai_translate_enabled"><option value="1" <%= aiSettings.ai_translate_enabled !== '0' ? 'selected' : '' %>>启用</option><option value="0" <%= aiSettings.ai_translate_enabled === '0' ? 'selected' : '' %>>关闭</option></select></label>
     <div class="full ai-chat-hint" style="margin-top:2px;">自动识别只在<strong>扫描时叠加</strong>，不会改写用户填写的触发词/二级键/常驻勾选：未勾选「选择性」的条目会从内容里抽专名补成补充触发词（主键或二级键任一命中即注入）；触发词为空、全是「世界观/设定」这类全局标签、或条目名与内容自称全局设定的条目按常驻注入。前台世界书列表与「上下文查看器」会标注哪些条目是自动增强的结果。</div>
   </div>
   <div class="ai-chat-actions">
@@ -317,6 +341,7 @@
       <option value="user_top">user_top（用户消息前）</option>
       <option value="assistant_top">assistant_top（助手回复前）</option>
       <option value="in_chat">in_chat（按深度插入）</option>
+      <option value="global_note">global_note（全局系统注释）</option>
     </select>
     <button type="button" class="btn btn-sm" onclick="dwbBatchPosition()">应用位置</button>
     <button type="button" class="btn btn-sm btn-danger" onclick="dwbBatchDelete()">批量删除</button>
@@ -361,6 +386,7 @@
           <option value="user_top">user_top（用户消息前）</option>
           <option value="assistant_top">assistant_top（助手回复前）</option>
           <option value="in_chat">in_chat（按深度插入历史）</option>
+          <option value="global_note">global_note（全局系统注释）</option>
         </select>
       </label>
       <label id="dwb_depth_wrap" style="display:none;">插入深度（倒数第 N 条前）<input id="dwb_depth" type="number" value="4" min="0" max="200"></label>
@@ -441,7 +467,13 @@
     <% presets.forEach(p => { %>
     <div class="ai-chat-role-card" data-preset-id="<%= p.id %>">
       <h3><%= p.name %> <% if (p.is_default) { %><span class="badge-default">默认</span><% } %></h3>
-      <p>Temp <%= p.temperature %> · Top P <%= p.top_p %> · Top K <%= p.top_k %> · Freq <%= p.frequency_penalty %> · Pres <%= p.presence_penalty %> · Max <%= p.max_tokens %></p>
+      <% var pe = p.sampler_ext || {}; var extParts = [];
+         if (pe.min_p > 0) extParts.push('MinP ' + pe.min_p);
+         if (pe.top_a > 0) extParts.push('TopA ' + pe.top_a);
+         if (pe.repetition_penalty != null && pe.repetition_penalty !== 1) extParts.push('Rep ' + pe.repetition_penalty);
+         if (pe.seed != null) extParts.push('Seed ' + pe.seed);
+         if (pe.stop && pe.stop.length) extParts.push('Stop ' + pe.stop.join('/')); %>
+      <p>Temp <%= p.temperature %> · Top P <%= p.top_p %> · Top K <%= p.top_k %> · Freq <%= p.frequency_penalty %> · Pres <%= p.presence_penalty %> · Max <%= p.max_tokens %><% if (extParts.length) { %> · <%= extParts.join(' · ') %><% } %></p>
       <div class="ai-chat-actions">
         <button type="button" class="btn btn-sm" onclick="editPreset(<%= p.id %>)">编辑</button>
         <button type="button" class="btn btn-sm btn-danger" onclick="deletePreset(<%= p.id %>)">删除</button>
@@ -462,6 +494,11 @@
       <label>Freq Penalty<input id="p_frequency_penalty" type="number" step="0.1" min="-2" max="2" value="0"></label>
       <label>Pres Penalty<input id="p_presence_penalty" type="number" step="0.1" min="-2" max="2" value="0"></label>
       <label>Max Tokens<input id="p_max_tokens" type="number" step="256" min="256" max="32768" value="4096"></label>
+      <label>Min P<input id="p_min_p" type="number" step="0.01" min="0" max="1" value="0"></label>
+      <label>Top A<input id="p_top_a" type="number" step="0.01" min="0" max="1" value="0"></label>
+      <label>Repetition Penalty<input id="p_repetition_penalty" type="number" step="0.05" min="0.5" max="2" value="1"></label>
+      <label>Seed（留空随机）<input id="p_seed" type="number" step="1" placeholder="随机"></label>
+      <label class="full">Stop 停止词（逗号分隔）<input id="p_stop" placeholder="如：###,User:,</s>"></label>
       <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="p_is_default" style="width:auto;"> 设为默认</label>
     </div>
     <div class="ai-chat-actions">
@@ -496,6 +533,24 @@
       <label class="full">名称<input id="t_name" placeholder="如：角色扮演标准模板"></label>
       <label class="full">内容<textarea id="t_content" rows="8" placeholder="{{char}} 是一个...&#10;{{user}} 是...&#10;场景：{{scenario}}"></textarea></label>
       <label class="full">描述（可选）<input id="t_description" placeholder="简短说明模板用途"></label>
+      <div class="full" style="border-top:1px solid var(--border-color); margin:6px 0 2px; padding-top:10px; font-weight:600; font-size:13px;">模板上下文策略覆写（可选）</div>
+      <label>预算策略<select id="t_budget_mode">
+        <option value="">跟随会话/模型</option>
+        <option value="auto">auto（自适应模型）</option>
+        <option value="economy">economy（省流）</option>
+        <option value="balanced">balanced（均衡）</option>
+        <option value="long_rp">long_rp（超长沉浸）</option>
+        <option value="lore_heavy">lore_heavy（大世界书）</option>
+      </select></label>
+      <label>上下文预算 tokens<input id="t_context_size" type="number" min="0" max="1000000" step="1000" placeholder="留空跟随"></label>
+      <label>世界书占比 %<input id="t_world_budget_percent" type="number" min="0" max="100" placeholder="留空跟随"></label>
+      <label>最大输出 tokens<input id="t_max_output_tokens" type="number" min="0" max="128000" step="256" placeholder="留空跟随"></label>
+      <label>思考强度<select id="t_reasoning_effort">
+        <option value="">跟随模型</option>
+        <option value="low">low</option>
+        <option value="medium">medium</option>
+        <option value="high">high</option>
+      </select></label>
     </div>
     <div class="ai-chat-actions">
       <button type="button" class="btn btn-primary" onclick="saveTemplate()">保存</button>
@@ -678,6 +733,11 @@
       getWrap.style.display = 'none';
       document.getElementById('m_max_tokens').value = 4096;
       document.getElementById('m_temperature').value = 0.7;
+      document.getElementById('m_context_window').value = '';
+      document.getElementById('m_max_output_tokens').value = '';
+      document.getElementById('m_default_reasoning_effort').value = '';
+      document.getElementById('m_supports_reasoning').checked = false;
+      document.getElementById('m_supports_system_in_chat').checked = true;
       document.getElementById('m_is_default').checked = false;
       document.getElementById('m_enabled').checked = true;
       return;
@@ -703,6 +763,12 @@
     document.getElementById('m_api_key').value = '';
     document.getElementById('m_max_tokens').value = m.max_tokens || 4096;
     document.getElementById('m_temperature').value = m.temperature != null ? m.temperature : 0.7;
+    var cp = m.contextProfile || {};
+    document.getElementById('m_context_window').value = cp.context_window || '';
+    document.getElementById('m_max_output_tokens').value = cp.max_output_tokens || '';
+    document.getElementById('m_default_reasoning_effort').value = cp.default_reasoning_effort || '';
+    document.getElementById('m_supports_reasoning').checked = !!cp.supports_reasoning;
+    document.getElementById('m_supports_system_in_chat').checked = cp.supports_system_in_chat !== 0;
     document.getElementById('m_is_default').checked = !!m.is_default;
     document.getElementById('m_enabled').checked = m.is_enabled !== 0;
   };
@@ -747,9 +813,12 @@
     var fd = new FormData();
     [['id', 'm_id'], ['name', 'm_name'], ['model_key', 'm_model_key'], ['provider', 'm_provider'],
       ['api_endpoint', 'm_api_endpoint'], ['api_key', 'm_api_key'], ['max_tokens', 'm_max_tokens'],
-      ['temperature', 'm_temperature']].forEach(function (p) {
+      ['temperature', 'm_temperature'], ['context_window', 'm_context_window'],
+      ['max_output_tokens', 'm_max_output_tokens'], ['default_reasoning_effort', 'm_default_reasoning_effort']].forEach(function (p) {
       fd.append(p[0], document.getElementById(p[1]).value);
     });
+    fd.append('supports_reasoning', document.getElementById('m_supports_reasoning').checked ? '1' : '0');
+    fd.append('supports_system_in_chat', document.getElementById('m_supports_system_in_chat').checked ? '1' : '0');
     fd.append('is_default', document.getElementById('m_is_default').checked ? '1' : '0');
     fd.append('enabled', document.getElementById('m_enabled').checked ? '1' : '0');
     csrfFetch('/admin/ai-chat/models/save', {
@@ -1094,8 +1163,9 @@
       's_ai_memory_group_recent', 's_ai_memory_group_size', 's_ai_rag_enabled', 's_ai_rag_max_results', 's_ai_rag_min_score',
       's_ai_embedding_api_base', 's_ai_embedding_model', 's_ai_embedding_api_key',
       's_ai_context_size', 's_ai_history_window', 's_ai_reasoning_enabled', 's_ai_auto_continue', 's_ai_auto_continue_max',
-      's_ai_world_recursion', 's_ai_world_recursion_steps', 's_ai_world_budget_percent', 's_ai_world_scan_depth',
+      's_ai_world_recursion', 's_ai_world_recursion_steps', 's_ai_world_budget_percent', 's_ai_world_scan_depth', 's_ai_world_max_depth',
       's_ai_world_auto_enhance', 's_ai_world_auto_secondary', 's_ai_world_auto_constant',
+      's_ai_tts_enabled', 's_ai_translate_enabled',
       's_ai_predict_enabled', 's_ai_predict_count',
       's_ai_rp_default_format', 's_ai_rp_default_hud', 's_ai_rp_default_vn', 's_ai_rp_max_personas',
       's_ai_tools_enabled', 's_ai_web_search_enabled', 's_ai_tavily_api_key', 's_ai_transfer_enabled', 's_ai_transfer_expire_days'].forEach(function (id) {
@@ -1554,6 +1624,11 @@
       document.getElementById('p_frequency_penalty').value = 0;
       document.getElementById('p_presence_penalty').value = 0;
       document.getElementById('p_max_tokens').value = 4096;
+      document.getElementById('p_min_p').value = 0;
+      document.getElementById('p_top_a').value = 0;
+      document.getElementById('p_repetition_penalty').value = 1;
+      document.getElementById('p_seed').value = '';
+      document.getElementById('p_stop').value = '';
       document.getElementById('p_is_default').checked = false;
       return;
     }
@@ -1568,6 +1643,12 @@
     document.getElementById('p_frequency_penalty').value = p.frequency_penalty;
     document.getElementById('p_presence_penalty').value = p.presence_penalty;
     document.getElementById('p_max_tokens').value = p.max_tokens;
+    var ext = p.sampler_ext || {};
+    document.getElementById('p_min_p').value = ext.min_p != null ? ext.min_p : 0;
+    document.getElementById('p_top_a').value = ext.top_a != null ? ext.top_a : 0;
+    document.getElementById('p_repetition_penalty').value = ext.repetition_penalty != null ? ext.repetition_penalty : 1;
+    document.getElementById('p_seed').value = ext.seed != null ? ext.seed : '';
+    document.getElementById('p_stop').value = Array.isArray(ext.stop) ? ext.stop.join(',') : '';
     document.getElementById('p_is_default').checked = !!p.is_default;
   };
 
@@ -1581,6 +1662,11 @@
     fd.append('frequency_penalty', document.getElementById('p_frequency_penalty').value);
     fd.append('presence_penalty', document.getElementById('p_presence_penalty').value);
     fd.append('max_tokens', document.getElementById('p_max_tokens').value);
+    fd.append('min_p', document.getElementById('p_min_p').value);
+    fd.append('top_a', document.getElementById('p_top_a').value);
+    fd.append('repetition_penalty', document.getElementById('p_repetition_penalty').value);
+    fd.append('seed', document.getElementById('p_seed').value);
+    fd.append('stop', document.getElementById('p_stop').value);
     fd.append('is_default', document.getElementById('p_is_default').checked ? '1' : '0');
     var msg = document.getElementById('presetMsg');
     csrfFetch('/admin/ai-chat/presets/save', { method: 'POST', body: fd }, 20000)
@@ -1614,6 +1700,11 @@
       document.getElementById('t_name').value = '';
       document.getElementById('t_content').value = '';
       document.getElementById('t_description').value = '';
+      document.getElementById('t_budget_mode').value = '';
+      document.getElementById('t_context_size').value = '';
+      document.getElementById('t_world_budget_percent').value = '';
+      document.getElementById('t_max_output_tokens').value = '';
+      document.getElementById('t_reasoning_effort').value = '';
       return;
     }
     var t = templatesData.filter(function (x) { return x.id === id; })[0];
@@ -1623,6 +1714,12 @@
     document.getElementById('t_name').value = t.name;
     document.getElementById('t_content').value = t.content || '';
     document.getElementById('t_description').value = t.description || '';
+    var te = t.context_ext || {};
+    document.getElementById('t_budget_mode').value = te.budget_mode || '';
+    document.getElementById('t_context_size').value = te.context_size || '';
+    document.getElementById('t_world_budget_percent').value = te.world_budget_percent != null ? te.world_budget_percent : '';
+    document.getElementById('t_max_output_tokens').value = te.max_output_tokens || '';
+    document.getElementById('t_reasoning_effort').value = te.reasoning_effort || '';
   };
 
   window.saveTemplate = function () {
@@ -1631,6 +1728,11 @@
     fd.append('name', document.getElementById('t_name').value);
     fd.append('content', document.getElementById('t_content').value);
     fd.append('description', document.getElementById('t_description').value);
+    fd.append('budget_mode', document.getElementById('t_budget_mode').value);
+    fd.append('context_size', document.getElementById('t_context_size').value);
+    fd.append('world_budget_percent', document.getElementById('t_world_budget_percent').value);
+    fd.append('max_output_tokens', document.getElementById('t_max_output_tokens').value);
+    fd.append('reasoning_effort', document.getElementById('t_reasoning_effort').value);
     var msg = document.getElementById('templateMsg');
     csrfFetch('/admin/ai-chat/prompt-templates/save', { method: 'POST', body: fd }, 20000)
       .then(function (json) {

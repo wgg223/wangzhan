@@ -71,6 +71,80 @@ const EXTRACT_SCAN_LIMIT = 1500;
 const DEFAULT_MAX_SECONDARY = 8;
 const MAX_KEY_LEN = 20;
 const MAX_SECONDARY_LEN = 300;
+const MAX_REGEX_LEN = 240;
+const LARGE_BOOK_THRESHOLD = 30;
+
+// 轻量 LRU 缓存（避免大卡每轮重算 n-gram）
+const kwCache = new Map();
+const KW_CACHE_LIMIT = 500;
+
+function contentCacheKey(content, excludeList, max) {
+  const s = String(content || '').slice(0, EXTRACT_SCAN_LIMIT);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = (h * 16777619) >>> 0;
+  }
+  return `${s.length}:${h.toString(36)}:${max}:${(excludeList || []).join('\u0001')}`;
+}
+
+/**
+ * 编译世界书正则触发词（兼容 /pattern/flags 与裸正则；自动去除 g、补 i、含 \p{} 补 u）
+ * 长度限制 MAX_REGEX_LEN 防 ReDoS，构造失败返回 null
+ */
+function compileWorldRegex(pattern) {
+  const raw = String(pattern || '').trim();
+  if (!raw || raw.length > MAX_REGEX_LEN) return null;
+  let source = raw;
+  let flags = 'i';
+  if (source.startsWith('/') && source.lastIndexOf('/') > 0) {
+    const lastSlash = source.lastIndexOf('/');
+    const maybeFlags = source.slice(lastSlash + 1);
+    if (/^[dgimsuvy]*$/.test(maybeFlags)) {
+      source = source.slice(1, lastSlash);
+      flags = maybeFlags;
+    }
+  }
+  if (!source) return null;
+  flags = flags.replace(/g/g, '');
+  if (!flags.includes('i')) flags += 'i';
+  if (/\\[pP]\{/.test(source) && !flags.includes('u')) flags += 'u';
+  try {
+    return new RegExp(source, flags);
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * 判断单条关键词（支持 use_regex / case_sensitive / match_whole_words）是否命中文本
+ */
+function entryKeyMatchesText(entry, key, rawText, lowerText) {
+  const rawKey = String(key || '').trim();
+  if (!rawKey || !rawText) return false;
+  if (entry && entry.use_regex) {
+    const re = compileWorldRegex(rawKey);
+    if (!re) return false;
+    try {
+      return re.test(rawText);
+    } catch (e) {
+      return false;
+    }
+  }
+  const caseSensitive = Boolean(entry && entry.case_sensitive);
+  const wholeWords = Boolean(entry && entry.match_whole_words);
+  const target = caseSensitive ? String(rawText) : (lowerText !== undefined ? lowerText : String(rawText).toLowerCase());
+  const needle = caseSensitive ? rawKey : rawKey.toLowerCase();
+  if (wholeWords && !CJK_RE.test(needle)) {
+    const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try {
+      return new RegExp(`\\b${esc}\\b`, caseSensitive ? '' : 'i').test(target);
+    } catch (e) {
+      return target.indexOf(needle) !== -1;
+    }
+  }
+  return target.indexOf(needle) !== -1;
+}
 
 /**
  * 触发词字符串 → 小写关键词数组
@@ -124,8 +198,16 @@ function pushCandidate(list, seen, raw, weight) {
 function extractKeywords(content, opts = {}) {
   const text = String(content || '').slice(0, EXTRACT_SCAN_LIMIT);
   if (!text.trim()) return [];
-  const exclude = new Set((opts.exclude || []).map((k) => String(k).toLowerCase()));
+  const excludeArr = (opts.exclude || []).map((k) => String(k).toLowerCase());
+  const exclude = new Set(excludeArr);
   const max = Math.max(1, Math.min(parseInt(opts.max, 10) || DEFAULT_MAX_SECONDARY, 20));
+  const cKey = contentCacheKey(text, excludeArr, max);
+  if (kwCache.has(cKey)) {
+    const hit = kwCache.get(cKey);
+    kwCache.delete(cKey);
+    kwCache.set(cKey, hit);
+    return hit.slice();
+  }
   const list = [];
   const seen = new Set();
   const add = (raw, weight) => {
@@ -179,10 +261,16 @@ function extractKeywords(content, opts = {}) {
       y.word.toLowerCase().indexOf(lw) !== -1);
   });
 
-  return kept
+  const result = kept
     .sort((a, b) => b.weight - a.weight)
     .slice(0, max)
     .map((x) => x.word);
+  if (kwCache.size >= KW_CACHE_LIMIT) {
+    const firstKey = kwCache.keys().next().value;
+    kwCache.delete(firstKey);
+  }
+  kwCache.set(cKey, result);
+  return result.slice();
 }
 
 /**
@@ -203,14 +291,17 @@ function deriveSecondaryKeys(entry, opts = {}) {
 
 /**
  * 自动常驻识别
+ * @param {object} entry
+ * @param {object} [opts] { conservative: boolean } 大世界书保守模式：仅无触发词或纯元标签时自动常驻
  * @returns {{constant:boolean, reason:string}}
  */
-function detectConstant(entry) {
+function detectConstant(entry, opts = {}) {
   if (!entry) return { constant: false, reason: '' };
   if (entry.constant) return { constant: true, reason: '用户已设为常驻' };
   const keys = splitKeys(entry.key);
   if (!keys.length) return { constant: true, reason: '无触发词' };
   if (keys.every((k) => META_KEYS.has(k))) return { constant: true, reason: '触发词为全局标签（' + keys.join('/') + '）' };
+  if (opts.conservative) return { constant: false, reason: '' };
   const name = String(entry.name || entry.comment || '');
   if (name && GLOBAL_NAME_RE.test(name)) return { constant: true, reason: '条目名标注为全局设定（' + name.slice(0, 30) + '）' };
   const content = String(entry.content || '');
@@ -224,21 +315,28 @@ function detectConstant(entry) {
 
 /**
  * 批量增强（扫描期叠加，不落库）
+ * 大卡防误触发护栏：当条目总数超过 largeBookThreshold（默认 30）或存在显式 regex/角色卡结构化常驻区分时，
+ * 默认关闭激进的 autoSecondary，并切换 autoConstant 为保守模式，杜绝几百条设定误触发撑爆预算。
  * @param {Array} entries ai_world_book 行（或归一化条目）
- * @param {Object} opts { autoSecondary, autoConstant, max }
- * @returns {{entries:Array, autoConstantCount:number, autoSecondaryCount:number}}
- *   每个条目附加 _auto = { keys: string[], constant: boolean, reason: string }
+ * @param {Object} opts { autoSecondary, autoConstant, max, largeBookThreshold, forceAuto }
+ * @returns {{entries:Array, autoConstantCount:number, autoSecondaryCount:number, guardedLargeBook:boolean}}
  */
 function enhanceEntries(entries, opts = {}) {
-  const autoSecondary = opts.autoSecondary !== false;
+  const list = entries || [];
+  const threshold = Number.isFinite(opts.largeBookThreshold) ? opts.largeBookThreshold : LARGE_BOOK_THRESHOLD;
+  const hasExplicitRegex = list.some(e => e && e.use_regex);
+  const hasExplicitConstantMix = list.some(e => e && e.constant) && list.some(e => e && !e.constant);
+  const guardedLargeBook = !opts.forceAuto && (list.length > threshold || (hasExplicitRegex && list.length > 10) || (list.length > 15 && hasExplicitConstantMix));
+
+  const autoSecondary = opts.autoSecondary !== false && !guardedLargeBook;
   const autoConstant = opts.autoConstant !== false;
   let autoConstantCount = 0;
   let autoSecondaryCount = 0;
-  const out = (entries || []).map((e) => {
+  const out = list.map((e) => {
     const copy = Object.assign({}, e);
-    const auto = { keys: [], constant: false, reason: '' };
+    const auto = { keys: [], constant: false, reason: '', guarded: guardedLargeBook };
     if (autoConstant) {
-      const d = detectConstant(e);
+      const d = detectConstant(e, { conservative: guardedLargeBook });
       if (d.constant && !e.constant) {
         copy.constant = 1;
         auto.constant = true;
@@ -246,8 +344,8 @@ function enhanceEntries(entries, opts = {}) {
         autoConstantCount++;
       }
     }
-    // 只给「非选择性」条目补二级键：选择性条目是 AND 语义，凭空补二级键反而会收窄触发、造成漏注入
-    if (autoSecondary && !copy.constant && !e.selective) {
+    // 只给「非选择性、非正则、非大卡」条目补二级键：选择性条目是 AND 语义，大卡则避免误触发爆炸
+    if (autoSecondary && !copy.constant && !e.selective && !e.use_regex) {
       const derived = deriveSecondaryKeys(e, { max: opts.max });
       if (derived) {
         copy.secondary_keys = derived;
@@ -258,7 +356,7 @@ function enhanceEntries(entries, opts = {}) {
     copy._auto = auto;
     return copy;
   });
-  return { entries: out, autoConstantCount, autoSecondaryCount };
+  return { entries: out, autoConstantCount, autoSecondaryCount, guardedLargeBook };
 }
 
 /**
@@ -275,11 +373,14 @@ function autoInfo(entry, opts = {}) {
 
 module.exports = {
   splitKeys,
+  compileWorldRegex,
+  entryKeyMatchesText,
   extractKeywords,
   deriveSecondaryKeys,
   detectConstant,
   enhanceEntries,
   autoInfo,
   META_KEYS,
-  DEFAULT_MAX_SECONDARY
+  DEFAULT_MAX_SECONDARY,
+  LARGE_BOOK_THRESHOLD
 };

@@ -14,6 +14,8 @@ const pm = require('./pm.service');
 const ai = require('./ai-assistant.service');
 const devops = require('./devops.service');
 const runtime = require('./runtime.service');
+const sysRuntime = require('./sys-runtime.service');
+const { getProjectInfo } = require('../content/project-utils');
 const { recordActivity } = require('./automation.service');
 
 function canAccessProjects(req) {
@@ -81,6 +83,16 @@ function servePreview(req, res) {
 }
 router.all('/projects/app/:key', servePreview);
 router.all('/projects/app/:key/*', servePreview);
+
+// 系统模块托管项目统一访问入口（权限由单模块 access_level: public / login / admin 控制）
+function serveSysPreview(req, res) {
+  const project = getProjectInfo(req.db, req.params.id);
+  if (!project) return res.status(404).send('系统模块项目不存在');
+  const cfg = sysRuntime.getOrCreateSysConfig(req.db, project.id);
+  return sysRuntime.handleSysProjectRequest(req, res, project, cfg);
+}
+router.all('/projects/sys/:id', serveSysPreview);
+router.all('/projects/sys/:id/*', serveSysPreview);
 
 // ==================== GitHub Webhook（HMAC-SHA256 验签，免浏览器 CSRF） ====================
 router.post('/projects/webhook/:projectId(\\d+)', (req, res) => {
@@ -178,7 +190,7 @@ router.put('/projects/api/:id(\\d+)', isAuthenticated, requireProjectAccess, dou
   const icon = b.icon !== undefined ? (String(b.icon).trim().slice(0, 10) || '🚀') : p.icon;
   const color = b.color && /^#[0-9a-fA-F]{3,8}$/.test(b.color) ? b.color : p.color;
   const visibility = b.visibility === 'public' ? 'public' : (b.visibility === 'private' ? 'private' : p.visibility);
-  const status = ['active', 'paused', 'archived'].includes(b.status) ? b.status : p.status;
+  const status = ['active', 'paused', 'completed', 'archived'].includes(b.status) ? b.status : p.status;
   const githubUrl = b.github_url !== undefined ? String(b.github_url).trim().slice(0, 300) : p.github_url;
   const defaultBranch = b.default_branch !== undefined ? (String(b.default_branch).trim().slice(0, 80) || 'main') : p.default_branch;
   const buildPreset = devops.BUILD_PRESETS[b.build_preset] ? b.build_preset : p.build_preset;
@@ -199,11 +211,28 @@ router.put('/projects/api/:id(\\d+)', isAuthenticated, requireProjectAccess, dou
   res.json({ success: true, data: pm.enrichProjectSummary(req.db, updated, req.session.user) });
 });
 
+router.post('/projects/api/:id(\\d+)/complete', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), (req, res) => {
+  try {
+    const data = pm.completeProjectAndSubmitShowcase(req.db, req.pmProject.id, req.session.user, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/projects/api/:id(\\d+)/reopen', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), (req, res) => {
+  try {
+    const data = pm.reopenProject(req.db, req.pmProject.id, req.session.user);
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, error: err.message });
+  }
+});
+
 router.delete('/projects/api/:id(\\d+)', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('owner'), asyncHandler(async (req, res) => {
   await runtime.stopProjectApp(req.db, req.pmProject.id);
-  req.db.run('DELETE FROM pm_projects WHERE id = ?', [req.pmProject.id]);
-  saveDatabase();
-  res.json({ success: true });
+  const data = pm.deleteProject(req.db, req.pmProject.id, req.session.user);
+  res.json({ success: true, data });
 }));
 
 // ==================== 成员与自定义列 ====================

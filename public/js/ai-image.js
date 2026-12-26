@@ -939,15 +939,16 @@
   }
 
   function createShareLink(recordId) {
-    csrfFetch('/image-share/api/share-link', {
+    csrfFetch('/ai-canvas/api/share-link', {
       method: 'POST',
       body: JSON.stringify({ record_id: recordId })
     }, 20000).then(function (json) {
-      if (json.success && json.shareUrl) {
-        els.shareUrl.value = json.shareUrl;
+      var rawUrl = (json && (json.url || json.shareUrl)) || '';
+      if (json && json.success && rawUrl) {
+        els.shareUrl.value = /^https?:\/\//i.test(rawUrl) ? rawUrl : (window.location.origin + rawUrl);
         els.shareMask.style.display = 'flex';
       } else {
-        showToast(json.error || '生成分享链接失败', 'error');
+        showToast((json && json.error) || '生成分享链接失败', 'error');
       }
     }).catch(function () { showToast('生成分享链接请求失败', 'error'); });
   }

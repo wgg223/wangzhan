@@ -67,7 +67,7 @@ const DEPENDENT_TABLES = [
   'ai_canvas_members',
   'pm_task_assignees', 'pm_task_dependencies', 'pm_task_comments', 'pm_tasks',
   'pm_columns', 'pm_members', 'pm_milestones', 'pm_sprints', 'pm_links',
-  'pm_automation_rules', 'pm_activities', 'pm_env_vars', 'pm_deployments', 'pm_runtime_configs'
+  'pm_automation_rules', 'pm_activities', 'pm_env_vars', 'pm_deployments', 'pm_runtime_configs', 'pm_project_showcases', 'pm_sys_project_configs'
 ];
 
 // 所有业务数据表（用于全局重置）

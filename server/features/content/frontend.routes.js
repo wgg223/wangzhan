@@ -64,12 +64,23 @@ router.get('/', (req, res) => {
     : [];
   const pages = cachedQuery('nav_pages', db,
     "SELECT * FROM pages WHERE status = 'published' AND parent_id = 0 ORDER BY sort_order ASC");
+  let showcaseProjects = [];
+  try {
+    const pmService = require('../projects/pm.service');
+    const sysRuntime = require('../projects/sys-runtime.service');
+    const collabShowcases = pmService.listApprovedShowcases(db);
+    const sysShowcases = sysRuntime.listHomeSystemProjects(db);
+    showcaseProjects = [...collabShowcases, ...sysShowcases];
+  } catch (e) {
+    showcaseProjects = [];
+  }
 
   res.render('frontend/index', {
     user: req.session.user || null,
     settings: settings,
     articles: articles,
-    pages: pages
+    pages: pages,
+    showcaseProjects: showcaseProjects
   });
 });
 

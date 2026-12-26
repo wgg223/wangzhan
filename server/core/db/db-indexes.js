@@ -100,7 +100,18 @@ function createIndexes(db) {
 
     // AI 聊天：世界书 / 记忆 / 分支 / 消息分支索引
     db.run('CREATE INDEX IF NOT EXISTS idx_ai_world_book_conv ON ai_world_book(conversation_id, enabled)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_conv_wb_overrides_conv ON ai_conv_wb_overrides(conversation_id, role_id)');
     db.run('CREATE INDEX IF NOT EXISTS idx_ai_memories_conv ON ai_memories(conversation_id, type)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_memory_branches_branch ON ai_memory_branches(branch_id)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_msg_ui_snapshots_conv ON ai_message_ui_snapshots(conversation_id, branch_id)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_ui_tpl_logs_conv ON ai_ui_template_logs(conversation_id, id DESC)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_user ON ai_usage_logs(user_id, created_at DESC)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_conv_vars_conv ON ai_conv_vars(conversation_id, branch_id)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_st_presets_user ON ai_st_presets(user_id, is_global)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_quick_replies_user ON ai_quick_replies(user_id, scope, role_id)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_bookmarks_conv ON ai_message_bookmarks(conversation_id, branch_id)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_role_expr_role ON ai_role_expressions(role_id, sort_order)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_ai_transfer_chunks_user ON ai_transfer_chunks(user_id, expires_at)');
     db.run('CREATE INDEX IF NOT EXISTS idx_ai_branches_conv ON ai_branches(conversation_id)');
     db.run('CREATE INDEX IF NOT EXISTS idx_ai_messages_branch ON ai_messages(conversation_id, branch_id, id)');
 

@@ -1020,6 +1020,28 @@ function createTables(db) {
     FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
   )`);
 
+  // 角色卡媒体扩展伴生表（开局视频/互动开场网格/卡内正则/卡内UI模板；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_role_media_ext (
+    role_id INTEGER PRIMARY KEY,
+    intro_video_url TEXT DEFAULT '',
+    intro_video_poster TEXT DEFAULT '',
+    intro_video_autoplay INTEGER DEFAULT 1,
+    intro_video_skippable INTEGER DEFAULT 1,
+    opening_config_json TEXT DEFAULT '',
+    card_regex_json TEXT DEFAULT '[]',
+    card_ui_templates_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (role_id) REFERENCES ai_roles(id) ON DELETE CASCADE
+  )`);
+
+  // 会话级模块化 RP 规则伴生表（防抢话/防神化/防重复/去User中心化/互动面板/人称；零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_rp_rules (
+    conversation_id INTEGER PRIMARY KEY,
+    rules_json TEXT DEFAULT '{}',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
   // 消息段间插图记录伴随表
   db.run(`CREATE TABLE IF NOT EXISTS ai_message_illustrations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1913,6 +1935,305 @@ function createTables(db) {
     size_bytes INTEGER DEFAULT 0,
     created_by INTEGER,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_project_showcases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER UNIQUE NOT NULL,
+    showcase_title TEXT NOT NULL,
+    showcase_summary TEXT DEFAULT '',
+    demo_url TEXT NOT NULL,
+    approval_status TEXT DEFAULT 'pending',
+    submitted_by INTEGER,
+    submitted_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by INTEGER,
+    reviewed_at DATETIME,
+    review_note TEXT DEFAULT '',
+    sort_order INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS idx_pm_showcases_status ON pm_project_showcases(approval_status, sort_order, reviewed_at DESC)');
+
+  db.run(`CREATE TABLE IF NOT EXISTS pm_sys_project_configs (
+    system_project_id TEXT PRIMARY KEY,
+    entry_url TEXT DEFAULT '',
+    runtime_type TEXT DEFAULT 'auto',
+    build_preset TEXT DEFAULT 'none',
+    start_command TEXT DEFAULT '',
+    static_dir TEXT DEFAULT '',
+    port INTEGER DEFAULT 0,
+    auto_start INTEGER DEFAULT 1,
+    access_level TEXT DEFAULT 'public',
+    show_on_home INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'stopped',
+    pid INTEGER DEFAULT 0,
+    last_started_at DATETIME,
+    last_error TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  // ============ AI 聊天动态上下文与世界书扩展伴随表（零 ALTER TABLE） ============
+  // 模型级上下文窗口与能力画像
+  db.run(`CREATE TABLE IF NOT EXISTS ai_model_profiles (
+    model_id INTEGER PRIMARY KEY,
+    context_window INTEGER DEFAULT 0,
+    max_output_tokens INTEGER DEFAULT 0,
+    history_ratio REAL DEFAULT 0,
+    world_budget_percent INTEGER DEFAULT 0,
+    msg_token_limit INTEGER DEFAULT -1,
+    supports_reasoning INTEGER DEFAULT -1,
+    default_reasoning_effort TEXT DEFAULT '',
+    supports_system_in_chat INTEGER DEFAULT -1,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (model_id) REFERENCES ai_models(id) ON DELETE CASCADE
+  )`);
+
+  // 提示词模板扩展：模板级上下文策略与预设积木
+  db.run(`CREATE TABLE IF NOT EXISTS ai_prompt_template_ext (
+    template_id INTEGER PRIMARY KEY,
+    context_config_json TEXT DEFAULT '{}',
+    preset_blocks_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (template_id) REFERENCES ai_prompt_templates(id) ON DELETE CASCADE
+  )`);
+
+  // 世界书条目扩展元数据（条目名、正则开关、单条扫描深度、概率开关、注入角色、稳定 UID）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_world_book_ext (
+    entry_id INTEGER PRIMARY KEY,
+    name TEXT DEFAULT '',
+    use_regex INTEGER DEFAULT 0,
+    scan_depth INTEGER,
+    use_probability INTEGER DEFAULT 1,
+    inject_role TEXT DEFAULT '',
+    entry_uid TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (entry_id) REFERENCES ai_world_book(id) ON DELETE CASCADE
+  )`);
+
+  // 会话对角色卡实时世界书的覆盖状态（免复制 800+ 行入库）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_wb_overrides (
+    conversation_id INTEGER NOT NULL,
+    role_id INTEGER NOT NULL,
+    entry_uid TEXT NOT NULL,
+    enabled INTEGER DEFAULT 1,
+    position TEXT DEFAULT '',
+    depth INTEGER,
+    sort_order INTEGER,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (conversation_id, role_id, entry_uid),
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // 会话级场景预设、上下文覆写与模块化提示词积木
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_preset_blocks (
+    conversation_id INTEGER PRIMARY KEY,
+    preset_key TEXT DEFAULT 'auto',
+    context_override_json TEXT DEFAULT '{}',
+    blocks_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // Phase 2: 记忆分支隔离表
+  db.run(`CREATE TABLE IF NOT EXISTS ai_memory_branches (
+    memory_id INTEGER PRIMARY KEY,
+    branch_id INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (memory_id) REFERENCES ai_memories(id) ON DELETE CASCADE
+  )`);
+
+  // Phase 2: 消息楼层动态 UI 状态快照
+  db.run(`CREATE TABLE IF NOT EXISTS ai_message_ui_snapshots (
+    message_id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL,
+    branch_id INTEGER DEFAULT 0,
+    template_key TEXT NOT NULL,
+    vars_json TEXT DEFAULT '{}',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (message_id) REFERENCES ai_messages(id) ON DELETE CASCADE
+  )`);
+
+  // Phase 2: UI 模板执行日志与纠错回流记录
+  db.run(`CREATE TABLE IF NOT EXISTS ai_ui_template_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL,
+    message_id INTEGER,
+    template_key TEXT DEFAULT '',
+    mode TEXT DEFAULT 'main',
+    status TEXT DEFAULT 'ok',
+    summary TEXT DEFAULT '',
+    error_reason TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // Phase 4: 请求级 Token 与世界书占比审计日志
+  db.run(`CREATE TABLE IF NOT EXISTS ai_usage_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    conversation_id INTEGER,
+    model TEXT,
+    prompt_tokens INTEGER DEFAULT 0,
+    completion_tokens INTEGER DEFAULT 0,
+    cached_tokens INTEGER DEFAULT 0,
+    world_book_tokens INTEGER DEFAULT 0,
+    latency_ms INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // ============ 三方对标 P0/P1/P2 新增伴随表（零 ALTER TABLE） ============
+  // P0-2: 世界书 ST 高级规则伴随表（包含组 / 权重 / 4种选择性逻辑 / 大小写 / 全词 / 递归控制 / 最小激活 / 向量化）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_world_book_rules (
+    entry_id INTEGER PRIMARY KEY,
+    inclusion_group TEXT DEFAULT '',
+    group_weight INTEGER DEFAULT 100,
+    group_override INTEGER DEFAULT 0,
+    selective_logic INTEGER DEFAULT 0,
+    case_sensitive INTEGER DEFAULT 0,
+    match_whole_words INTEGER DEFAULT 0,
+    prevent_recursion INTEGER DEFAULT 0,
+    delay_until_recursion INTEGER DEFAULT 0,
+    min_activations INTEGER DEFAULT 0,
+    vectorized INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (entry_id) REFERENCES ai_world_book(id) ON DELETE CASCADE
+  )`);
+
+  // P0-3: 会话级变量表（按分支隔离）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_vars (
+    conversation_id INTEGER NOT NULL,
+    branch_id INTEGER NOT NULL DEFAULT 0,
+    var_key TEXT NOT NULL,
+    var_value TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (conversation_id, branch_id, var_key),
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // P0-4: SillyTavern 预设与逐条预算 PromptManager
+  db.run(`CREATE TABLE IF NOT EXISTS ai_st_presets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    name TEXT NOT NULL,
+    prompts_json TEXT DEFAULT '[]',
+    prompt_order_json TEXT DEFAULT '[]',
+    sampler_json TEXT DEFAULT '{}',
+    is_global INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // P0-6: Quick Replies 快捷回复组
+  db.run(`CREATE TABLE IF NOT EXISTS ai_quick_replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    set_name TEXT NOT NULL,
+    scope TEXT DEFAULT 'global',
+    role_id INTEGER DEFAULT 0,
+    items_json TEXT DEFAULT '[]',
+    enabled INTEGER DEFAULT 1,
+    sort_order INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // P0-7: 消息楼层命名书签
+  db.run(`CREATE TABLE IF NOT EXISTS ai_message_bookmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id INTEGER NOT NULL,
+    branch_id INTEGER NOT NULL DEFAULT 0,
+    message_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // P1-2: 角色表情差分立绘
+  db.run(`CREATE TABLE IF NOT EXISTS ai_role_expressions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role_id INTEGER NOT NULL,
+    emotion_key TEXT NOT NULL,
+    label TEXT DEFAULT '',
+    image_url TEXT NOT NULL,
+    sort_order INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(role_id, emotion_key),
+    FOREIGN KEY (role_id) REFERENCES ai_roles(id) ON DELETE CASCADE
+  )`);
+
+  // P1-1: 用户服务端 TTS 配置（Edge-TTS / GPT-SoVITS / ElevenLabs）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_user_tts_config (
+    user_id INTEGER PRIMARY KEY,
+    driver TEXT DEFAULT 'browser',
+    endpoint TEXT DEFAULT '',
+    api_key TEXT DEFAULT '',
+    voice_id TEXT DEFAULT '',
+    role_voice_map_json TEXT DEFAULT '{}',
+    speed REAL DEFAULT 1.0,
+    enabled INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+
+  // P1-3: 消息译文缓存（绝不污染原文）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_message_translations (
+    message_id INTEGER PRIMARY KEY,
+    target_lang TEXT DEFAULT 'zh-CN',
+    translated_text TEXT DEFAULT '',
+    model TEXT DEFAULT '',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (message_id) REFERENCES ai_messages(id) ON DELETE CASCADE
+  )`);
+
+  // P1-4: 预设扩展采样参数伴随表
+  db.run(`CREATE TABLE IF NOT EXISTS ai_preset_sampler_ext (
+    preset_id INTEGER PRIMARY KEY,
+    top_a REAL DEFAULT 0,
+    min_p REAL DEFAULT 0,
+    repetition_penalty REAL DEFAULT 1.0,
+    seed INTEGER,
+    stop_json TEXT DEFAULT '[]',
+    sampler_order_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (preset_id) REFERENCES ai_presets(id) ON DELETE CASCADE
+  )`);
+
+  // 会话级扩展采样参数伴随表（零 ALTER TABLE）
+  db.run(`CREATE TABLE IF NOT EXISTS ai_conv_sampler_ext (
+    conversation_id INTEGER PRIMARY KEY,
+    top_a REAL DEFAULT 0,
+    min_p REAL DEFAULT 0,
+    repetition_penalty REAL DEFAULT 1.0,
+    seed INTEGER,
+    stop_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+  )`);
+
+  // P2-5: 世界书条目向量索引
+  db.run(`CREATE TABLE IF NOT EXISTS ai_world_book_vectors (
+    entry_id INTEGER PRIMARY KEY,
+    emb_model TEXT DEFAULT '',
+    embedding_json TEXT DEFAULT '[]',
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (entry_id) REFERENCES ai_world_book(id) ON DELETE CASCADE
+  )`);
+
+  // P2-4: 1GB 迁移包分片上传会话
+  db.run(`CREATE TABLE IF NOT EXISTS ai_transfer_chunks (
+    upload_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    filename TEXT DEFAULT '',
+    total_chunks INTEGER DEFAULT 0,
+    received_json TEXT DEFAULT '[]',
+    total_bytes INTEGER DEFAULT 0,
+    temp_dir TEXT DEFAULT '',
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`);
 }
 

@@ -34,6 +34,8 @@ const { first, toInt } = require('../../../core/utils/common');
 const { ensureTokenQuotaTable, todayStr } = require('../../ai-chat/services/quota');
 const { getDefaultWorldBookTimingMap, saveDefaultWorldBookTiming } = require('../../ai-chat/services/rp');
 const characterCards = require('../../ai-chat/services/characters');
+const contextProfileSvc = require('../../ai-chat/services/context-profile');
+const stPresetSvc = require('../../ai-chat/services/st-preset');
 
 // ============ AI 聊天管理（模型/角色/设置/知识库/配额） ============
 
@@ -55,7 +57,9 @@ router.get('/ai-chat', isAuthenticated, hasPermission('aichat.manage'), (req, re
     is_default: m.is_default ? 1 : 0,
     is_enabled: m.is_enabled === 0 ? 0 : 1,
     sort_order: toInt(m.sort_order, 0),
-    has_key: m.has_key
+    has_key: m.has_key,
+    contextProfile: contextProfileSvc.getModelProfile(db, m.id),
+    inferredSpec: contextProfileSvc.inferModelContextSpec(m.model_key, m.provider, settings.ai_context_size)
   }));
   const roles = queryAll(db, "SELECT * FROM ai_roles WHERE is_official = 1 ORDER BY sort_order ASC, id ASC");
   const roleCategories = Array.from(new Set(roles.map(r => r.category || 'default')));
@@ -96,7 +100,9 @@ router.get('/ai-chat', isAuthenticated, hasPermission('aichat.manage'), (req, re
     FROM ai_quota q LEFT JOIN users u ON q.user_id = u.id
     ORDER BY q.id DESC LIMIT 100`);
   const presets = queryAll(db, 'SELECT * FROM ai_presets WHERE is_global = 1 ORDER BY is_default DESC, id ASC');
+  presets.forEach(p => { p.sampler_ext = stPresetSvc.getPresetSamplerExt(db, p.id); });
   const promptTemplates = queryAll(db, 'SELECT * FROM ai_prompt_templates WHERE is_global = 1 ORDER BY sort_order ASC, id ASC');
+  promptTemplates.forEach(t => { t.context_ext = contextProfileSvc.getTemplateContextExt(db, t.id); });
   const providers = queryAll(db, 'SELECT provider_key, name, api_base, default_model, models, api_key_url FROM ai_chat_providers ORDER BY sort_order ASC, id ASC');
   providers.forEach(p => {
     try { p.models = JSON.parse(p.models || '[]'); } catch (e) { p.models = []; }
@@ -175,12 +181,26 @@ router.post('/ai-chat/models/save', isAuthenticated, hasPermission('aichat.manag
     apiKey = encrypt(rawKey);
   }
 
+  let savedId = existing ? existing.id : 0;
   if (existing) {
     db.run('UPDATE ai_models SET name = ?, model_key = ?, provider = ?, api_endpoint = ?, api_key = ?, max_tokens = ?, temperature = ?, is_default = ?, is_enabled = ? WHERE id = ?',
       [name, modelKey, provider, apiEndpoint, apiKey, maxTokens, temperature, isDefault, enabled, existing.id]);
   } else {
     db.run('INSERT INTO ai_models (name, model_key, provider, api_endpoint, api_key, max_tokens, temperature, is_enabled, is_default, user_id, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)',
       [name, modelKey, provider, apiEndpoint, apiKey, maxTokens, temperature, enabled, isDefault]);
+    const ins = queryOne(db, 'SELECT id FROM ai_models WHERE id = last_insert_rowid()');
+    savedId = ins ? ins.id : 0;
+  }
+  if (savedId && (req.body.context_window !== undefined || req.body.max_output_tokens !== undefined ||
+      req.body.supports_reasoning !== undefined || req.body.supports_system_in_chat !== undefined ||
+      req.body.default_reasoning_effort !== undefined)) {
+    contextProfileSvc.saveModelProfile(db, savedId, {
+      context_window: first(req.body.context_window),
+      max_output_tokens: first(req.body.max_output_tokens),
+      supports_reasoning: first(req.body.supports_reasoning),
+      supports_system_in_chat: first(req.body.supports_system_in_chat),
+      default_reasoning_effort: first(req.body.default_reasoning_effort)
+    });
   }
   if (isDefault) {
     db.run('UPDATE ai_models SET is_default = 0 WHERE user_id IS NULL AND model_key != ?', [modelKey]);
@@ -381,7 +401,7 @@ function loadRolePngBase(row) {
 
 const roleImportUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 20 },
+  limits: { fileSize: 25 * 1024 * 1024, files: 20 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
     if (ext !== '.json' && ext !== '.png') return cb(new Error('仅支持 .json / .png 角色卡'));
@@ -513,7 +533,7 @@ router.post('/ai-chat/roles/avatar', isAuthenticated, hasPermission('aichat.mana
 
 // ============ 默认世界书（全局模板，新会话自动复制） ============
 
-const DEFAULT_WORLD_BOOK_POSITIONS = ['system_top', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
+const DEFAULT_WORLD_BOOK_POSITIONS = ['system_top', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat', 'global_note'];
 
 router.post('/ai-chat/world-book-defaults/save', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
   const db = req.db;
@@ -645,7 +665,7 @@ router.post('/ai-chat/world-book-defaults/batch-position', isAuthenticated, hasP
 // 默认世界书文件导入（SillyTavern lorebook JSON / Markdown，支持多文件批量，按 key 去重）
 const worldBookImportUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 20 },
+  limits: { fileSize: 25 * 1024 * 1024, files: 20 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
     if (ext !== '.json' && ext !== '.md' && ext !== '.markdown') return cb(new Error('仅支持 .json / .md 世界书文件'));
@@ -668,24 +688,31 @@ router.post('/ai-chat/world-book-defaults/import', isAuthenticated, hasPermissio
       let entries = [];
       try { entries = parseWorldBook(file.buffer, fname); } catch (e) { errors.push(fname + '：解析失败（' + e.message + '）'); return; }
       if (!entries.length) { errors.push(fname + '：未找到可导入的条目'); return; }
-      entries.forEach((e, i) => {
-        const key = String(e.key || '').trim().slice(0, 200);
-        const content = String(e.content || '').trim().slice(0, 8000);
-        if (!content || (key && existing.has(key.toLowerCase()))) { skipped++; return; }
-        const position = DEFAULT_WORLD_BOOK_POSITIONS.indexOf(e.position) !== -1 ? e.position : 'before_char';
-        const enabled = e.enabled === 0 ? 0 : 1;
-        const constant = e.constant === 1 ? 1 : 0;
-        const sortOrder = parseInt(e.sort_order, 10) || i;
-        const secondaryKeys = String(e.secondary_keys || '').trim().slice(0, 300);
-        const selective = e.selective === 1 ? 1 : 0;
-        const probability = Math.min(Math.max(parseInt(e.probability, 10) || 100, 0), 100);
-        const depth = Math.min(Math.max(parseInt(e.depth, 10) || 4, 0), 200);
-        db.run(`INSERT INTO ai_default_world_book (key, content, position, sort_order, enabled, constant,
-            secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [key, content, position, sortOrder, enabled, constant, secondaryKeys, selective, probability, depth]);
-        if (key) existing.add(key.toLowerCase());
-        imported++;
-      });
+      db.run('BEGIN');
+      try {
+        entries.forEach((e, i) => {
+          const key = String(e.key || '').trim().slice(0, 500);
+          const content = String(e.content || '').trim().slice(0, 20000);
+          if (!content || (key && existing.has(key.toLowerCase()))) { skipped++; return; }
+          const position = DEFAULT_WORLD_BOOK_POSITIONS.indexOf(e.position) !== -1 ? e.position : 'before_char';
+          const enabled = e.enabled === 0 ? 0 : 1;
+          const constant = e.constant === 1 ? 1 : 0;
+          const sortOrder = parseInt(e.sort_order, 10) || i;
+          const secondaryKeys = String(e.secondary_keys || '').trim().slice(0, 500);
+          const selective = e.selective === 1 ? 1 : 0;
+          const probability = Math.min(Math.max(parseInt(e.probability, 10) || 100, 0), 100);
+          const depth = Math.min(Math.max(parseInt(e.depth, 10) || 4, 0), 200);
+          db.run(`INSERT INTO ai_default_world_book (key, content, position, sort_order, enabled, constant,
+              secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [key, content, position, sortOrder, enabled, constant, secondaryKeys, selective, probability, depth]);
+          if (key) existing.add(key.toLowerCase());
+          imported++;
+        });
+        db.run('COMMIT');
+      } catch (txErr) {
+        try { db.run('ROLLBACK'); } catch (rbErr) { /* ignore */ }
+        errors.push(fname + '：写入失败（' + txErr.message + '）');
+      }
     });
     saveDatabase();
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'ai_default_world_book', target_title: '批量导入', detail: `导入默认世界书：成功 ${imported}，跳过 ${skipped}`, ip: req.ip });
@@ -741,6 +768,9 @@ router.post('/ai-chat/settings/save', isAuthenticated, hasPermission('aichat.man
     ai_world_recursion_steps: String(Math.min(Math.max(toInt(first(req.body.ai_world_recursion_steps), 4), 1), 10)),
     ai_world_budget_percent: String(Math.min(Math.max(toInt(first(req.body.ai_world_budget_percent), 25), 0), 100)),
     ai_world_scan_depth: String(Math.min(Math.max(toInt(first(req.body.ai_world_scan_depth), 6), 1), 50)),
+    ai_world_max_depth: String(Math.min(Math.max(toInt(first(req.body.ai_world_max_depth), 0), 0), 10)),
+    ai_tts_enabled: first(req.body.ai_tts_enabled) === '0' ? '0' : '1',
+    ai_translate_enabled: first(req.body.ai_translate_enabled) === '0' ? '0' : '1',
     // 世界书自动识别（扫描期叠加，不改用户原始条目）：只有显式传 '0' 才关闭，
     // 字段缺失（旧页面缓存/旧库无该设置行）时保持默认开启，避免静默关掉召回增强。
     ai_world_auto_enhance: first(req.body.ai_world_auto_enhance) === '0' ? '0' : '1',
@@ -1020,6 +1050,7 @@ router.post('/ai-chat/presets/save', isAuthenticated, hasPermission('aichat.mana
   const presPen = Math.min(Math.max(parseFloat(first(req.body.presence_penalty)) || 0, -2), 2);
   const maxTokens = Math.min(Math.max(toInt(first(req.body.max_tokens), 4096), 256), 32768);
   const isDefault = first(req.body.is_default) === '1' || first(req.body.is_default) === 'on' ? 1 : 0;
+  let savedId = id;
   if (id) {
     const existing = queryOne(db, 'SELECT id FROM ai_presets WHERE id = ? AND is_global = 1', [id]);
     if (!existing) return res.status(404).json({ error: '预设不存在' });
@@ -1028,6 +1059,17 @@ router.post('/ai-chat/presets/save', isAuthenticated, hasPermission('aichat.mana
   } else {
     db.run('INSERT INTO ai_presets (user_id, name, temperature, top_p, top_k, frequency_penalty, presence_penalty, max_tokens, is_default, is_global) VALUES (NULL,?,?,?,?,?,?,?,?,1)',
       [name, temperature, topP, topK, freqPen, presPen, maxTokens, isDefault]);
+    const ins = queryOne(db, 'SELECT id FROM ai_presets WHERE id = last_insert_rowid()');
+    savedId = ins ? ins.id : 0;
+  }
+  if (savedId && (req.body.min_p !== undefined || req.body.top_a !== undefined || req.body.repetition_penalty !== undefined || req.body.seed !== undefined || req.body.stop !== undefined)) {
+    stPresetSvc.savePresetSamplerExt(db, savedId, {
+      min_p: first(req.body.min_p),
+      top_a: first(req.body.top_a),
+      repetition_penalty: first(req.body.repetition_penalty),
+      seed: first(req.body.seed),
+      stop: first(req.body.stop)
+    });
   }
   if (isDefault) db.run('UPDATE ai_presets SET is_default = 0 WHERE is_global = 1 AND name != ?', [name]);
   saveDatabase();
@@ -1053,12 +1095,26 @@ router.post('/ai-chat/prompt-templates/save', isAuthenticated, hasPermission('ai
   const content = (first(req.body.content) || '').trim().slice(0, 8000);
   const description = (first(req.body.description) || '').trim().slice(0, 200);
   if (!name || !content) return res.status(400).json({ error: '名称和内容不能为空' });
+  let savedId = id;
   if (id) {
     const existing = queryOne(db, 'SELECT id FROM ai_prompt_templates WHERE id = ? AND is_global = 1', [id]);
     if (!existing) return res.status(404).json({ error: '模板不存在' });
     db.run('UPDATE ai_prompt_templates SET name=?, content=?, description=? WHERE id=?', [name, content, description, id]);
   } else {
     db.run('INSERT INTO ai_prompt_templates (user_id, name, content, description, is_global) VALUES (NULL,?,?,?,1)', [name, content, description]);
+    const ins = queryOne(db, 'SELECT id FROM ai_prompt_templates WHERE id = last_insert_rowid()');
+    savedId = ins ? ins.id : 0;
+  }
+  if (savedId && (req.body.budget_mode !== undefined || req.body.context_size !== undefined ||
+      req.body.world_budget_percent !== undefined || req.body.max_output_tokens !== undefined ||
+      req.body.reasoning_effort !== undefined)) {
+    contextProfileSvc.saveTemplateContextExt(db, savedId, {
+      budget_mode: first(req.body.budget_mode),
+      context_size: first(req.body.context_size),
+      world_budget_percent: first(req.body.world_budget_percent),
+      max_output_tokens: first(req.body.max_output_tokens),
+      reasoning_effort: first(req.body.reasoning_effort)
+    });
   }
   saveDatabase();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'ai_prompt_template', target_title: name, detail: `保存提示词模板：${name}`, ip: req.ip });

@@ -18,6 +18,14 @@
   <div id="pm-admin-panel-collab">
     <div class="section-card">
       <div class="section-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;" id="collabFilterBtns">
+            <button type="button" class="btn btn-small btn-primary" data-sc-filter="all">全部项目</button>
+            <button type="button" class="btn btn-small" data-sc-filter="pending">⏳ 待审批</button>
+            <button type="button" class="btn btn-small" data-sc-filter="approved">✅ 已上架首页</button>
+          </div>
+          <span id="collab-action-status" style="font-size:12px;color:var(--text-muted);"></span>
+        </div>
         <div id="collab-projects-wrap" style="color:var(--text-muted);font-size:13px;">正在加载协作项目列表…</div>
       </div>
     </div>
@@ -46,39 +54,205 @@ function switchPmAdminTab(name, btn) {
 }
 (function () {
   var wrap = document.getElementById('collab-projects-wrap');
+  var statusEl = document.getElementById('collab-action-status');
+  var filterBtns = document.getElementById('collabFilterBtns');
+  var cachedCollab = [];
+  var currentFilter = 'all';
   if (!wrap) return;
-  fetch('/admin/projects/api/collab/list', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      var list = (res && res.data) || [];
-      if (!list.length) {
-        wrap.innerHTML = '暂无协作项目，<a href="/projects" style="color:var(--primary);">前往前台工作台创建</a>';
-        return;
+
+  function csrfToken() {
+    if (typeof getCsrfToken === 'function') return getCsrfToken();
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute('content') : '';
+  }
+
+  function setStatus(msg) {
+    if (statusEl) statusEl.textContent = msg || '';
+  }
+
+  function renderCollabTable() {
+    var list = cachedCollab.filter(function (p) {
+      if (currentFilter === 'pending') return p.showcase && p.showcase.approval_status === 'pending';
+      if (currentFilter === 'approved') return p.showcase && p.showcase.approval_status === 'approved';
+      return true;
+    });
+    if (!list.length) {
+      wrap.innerHTML = currentFilter === 'all'
+        ? '暂无协作项目，<a href="/projects" style="color:var(--primary);">前往前台工作台创建</a>'
+        : '当前筛选条件下暂无项目';
+      return;
+    }
+    var table = document.createElement('table');
+    table.className = 'admin-table mobile-card-table';
+    table.innerHTML = '<thead><tr><th>项目</th><th>Key</th><th>进度</th><th>完工 / 首页展示</th><th>运行状态</th><th>操作</th></tr></thead><tbody></tbody>';
+    var tbody = table.querySelector('tbody');
+    list.forEach(function (p) {
+      var tr = document.createElement('tr');
+      var rtText = (p.runtime && p.runtime.status === 'running') ? ('🟢 运行中' + (p.runtime.port ? ' :' + p.runtime.port : '')) : '⚪ 已停止';
+      var sc = p.showcase || null;
+
+      var tdName = document.createElement('td'); tdName.setAttribute('data-label', '项目');
+      tdName.textContent = (p.icon || '🚀') + ' ' + p.name;
+
+      var tdKey = document.createElement('td'); tdKey.setAttribute('data-label', 'Key');
+      var codeEl = document.createElement('code'); codeEl.textContent = p.project_key;
+      tdKey.appendChild(codeEl);
+
+      var tdProg = document.createElement('td'); tdProg.setAttribute('data-label', '进度');
+      tdProg.textContent = (p.progress || 0) + '% (' + (p.task_done || 0) + '/' + (p.task_total || 0) + ')';
+
+      var tdSc = document.createElement('td'); tdSc.setAttribute('data-label', '完工 / 首页展示');
+      if (sc && p.status === 'completed') {
+        var stSpan = document.createElement('span');
+        stSpan.style.fontWeight = '600';
+        stSpan.textContent = sc.approval_status === 'approved' ? '✅ 已上架首页' : (sc.approval_status === 'rejected' ? '❌ 已驳回/下架' : '⏳ 待审批');
+        tdSc.appendChild(stSpan);
+        if (sc.demo_url) {
+          var br = document.createElement('br');
+          var link = document.createElement('a');
+          link.href = sc.demo_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.style.fontSize = '12px';
+          link.style.color = 'var(--primary)';
+          link.textContent = sc.demo_url;
+          tdSc.appendChild(br);
+          tdSc.appendChild(link);
+        }
+      } else {
+        tdSc.textContent = '进行中（未完工）';
       }
-      var table = document.createElement('table');
-      table.className = 'admin-table mobile-card-table';
-      table.innerHTML = '<thead><tr><th>项目</th><th>Key</th><th>进度</th><th>成员</th><th>运行状态</th><th>分享</th><th>操作</th></tr></thead><tbody></tbody>';
-      var tbody = table.querySelector('tbody');
-      list.forEach(function (p) {
-        var tr = document.createElement('tr');
-        var rtText = (p.runtime && p.runtime.status === 'running') ? ('🟢 运行中' + (p.runtime.port ? ' :' + p.runtime.port : '')) : '⚪ 已停止';
-        tr.innerHTML =
-          '<td data-label="项目"></td>' +
-          '<td data-label="Key"><code></code></td>' +
-          '<td data-label="进度">' + (p.progress || 0) + '% (' + (p.task_done || 0) + '/' + (p.task_total || 0) + ')</td>' +
-          '<td data-label="成员">' + (p.member_count || 0) + '</td>' +
-          '<td data-label="运行状态">' + rtText + '</td>' +
-          '<td data-label="分享">' + (p.share_enabled ? '已开启' : '未开启') + '</td>' +
-          '<td data-label="操作"><a class="btn btn-sm btn-primary" href="/projects/' + p.id + '">打开工作台 / DevOps</a></td>';
-        tr.children[0].textContent = (p.icon || '🚀') + ' ' + p.name;
-        tr.children[1].querySelector('code').textContent = p.project_key;
-        tbody.appendChild(tr);
-      });
-      wrap.innerHTML = '';
-      wrap.appendChild(table);
-      if (window.MobileNav && window.MobileNav.hydrateMobileTableLabels) window.MobileNav.hydrateMobileTableLabels();
+
+      var tdRt = document.createElement('td'); tdRt.setAttribute('data-label', '运行状态');
+      tdRt.textContent = rtText;
+
+      var tdAct = document.createElement('td'); tdAct.setAttribute('data-label', '操作');
+      tdAct.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;';
+      var openA = document.createElement('a');
+      openA.className = 'btn btn-small btn-primary';
+      openA.href = '/projects/' + p.id;
+      openA.textContent = '工作台';
+      tdAct.appendChild(openA);
+
+      if (sc && p.status === 'completed') {
+        if (sc.approval_status !== 'approved') {
+          var approveBtn = document.createElement('button');
+          approveBtn.type = 'button';
+          approveBtn.className = 'btn btn-small';
+          approveBtn.textContent = '✅ 通过展示';
+          approveBtn.addEventListener('click', function () { reviewShowcase(p.id, 'approve'); });
+          tdAct.appendChild(approveBtn);
+        }
+        if (sc.approval_status === 'pending') {
+          var rejectBtn = document.createElement('button');
+          rejectBtn.type = 'button';
+          rejectBtn.className = 'btn btn-small btn-warning';
+          rejectBtn.textContent = '❌ 驳回';
+          rejectBtn.addEventListener('click', function () { reviewShowcase(p.id, 'reject'); });
+          tdAct.appendChild(rejectBtn);
+        }
+        if (sc.approval_status === 'approved') {
+          var offBtn = document.createElement('button');
+          offBtn.type = 'button';
+          offBtn.className = 'btn btn-small btn-warning';
+          offBtn.textContent = '⬇ 下架';
+          offBtn.addEventListener('click', function () { reviewShowcase(p.id, 'offline'); });
+          tdAct.appendChild(offBtn);
+        }
+      }
+
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-small btn-danger';
+      delBtn.textContent = '🗑️ 删除';
+      delBtn.addEventListener('click', function () { deleteCollabProject(p.id, p.name, delBtn); });
+      tdAct.appendChild(delBtn);
+
+      tr.appendChild(tdName); tr.appendChild(tdKey); tr.appendChild(tdProg); tr.appendChild(tdSc); tr.appendChild(tdRt); tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    });
+    wrap.innerHTML = '';
+    wrap.appendChild(table);
+    if (window.MobileNav && window.MobileNav.hydrateMobileTableLabels) window.MobileNav.hydrateMobileTableLabels();
+  }
+
+  function loadCollabProjects() {
+    return fetch('/admin/projects/api/collab/list', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        cachedCollab = (res && res.data) || [];
+        renderCollabTable();
+      })
+      .catch(function () { wrap.textContent = '加载失败，请刷新重试'; });
+  }
+
+  function reviewShowcase(id, action) {
+    setStatus('正在提交审批…');
+    fetch('/admin/projects/api/collab/' + encodeURIComponent(id) + '/showcase/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken(), 'X-Requested-With': 'XMLHttpRequest' },
+      body: JSON.stringify({ action: action })
     })
-    .catch(function () { wrap.textContent = '加载失败，请刷新重试'; });
+      .then(function (r) { return r.json().catch(function () { return { success: false, error: 'HTTP ' + r.status }; }); })
+      .then(function (res) {
+        if (res && res.success) {
+          setStatus(action === 'approve' ? '✅ 已通过审批并展示至首页「网站页面」' : (action === 'offline' ? '已从首页下架' : '已驳回展示申请'));
+          loadCollabProjects();
+        } else {
+          setStatus('❌ ' + ((res && res.error) || '审批失败'));
+        }
+      })
+      .catch(function () { setStatus('❌ 网络错误'); });
+  }
+
+  function deleteCollabProject(id, name, btn) {
+    if (!btn.dataset.armed) {
+      btn.dataset.armed = '1';
+      btn.textContent = '确认删除？';
+      setStatus('再次点击「确认删除？」将永久删除协作项目「' + name + '」');
+      setTimeout(function () {
+        if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '🗑️ 删除'; }
+      }, 6000);
+      return;
+    }
+    delete btn.dataset.armed;
+    btn.disabled = true;
+    btn.textContent = '删除中…';
+    fetch('/admin/projects/api/collab/' + encodeURIComponent(id), {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken(), 'X-Requested-With': 'XMLHttpRequest' }
+    })
+      .then(function (r) { return r.json().catch(function () { return { success: false, error: 'HTTP ' + r.status }; }); })
+      .then(function (res) {
+        if (res && res.success) {
+          setStatus('✅ 已删除协作项目「' + name + '」');
+          loadCollabProjects();
+        } else {
+          btn.disabled = false;
+          btn.textContent = '🗑️ 删除';
+          setStatus('❌ ' + ((res && res.error) || '删除失败'));
+        }
+      })
+      .catch(function () {
+        btn.disabled = false;
+        btn.textContent = '🗑️ 删除';
+        setStatus('❌ 网络错误');
+      });
+  }
+
+  if (filterBtns) {
+    filterBtns.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sc-filter]');
+      if (!b) return;
+      currentFilter = b.getAttribute('data-sc-filter');
+      filterBtns.querySelectorAll('[data-sc-filter]').forEach(function (x) {
+        x.classList.toggle('btn-primary', x === b);
+      });
+      renderCollabTable();
+    });
+  }
+
+  loadCollabProjects();
 })();
 </script>
 
@@ -106,10 +280,50 @@ function switchPmAdminTab(name, btn) {
         </label>
         <input type="password" id="reset-admin-password" placeholder="请输入管理员密码" style="border-color: var(--danger-bg); max-width: 300px;">
       </div>
+      <div id="reset-modal-status" class="reset-inline-status" style="display:none;"></div>
     </div>
     <div class="modal-footer">
-      <button type="button" class="btn btn-danger" id="reset-confirm-btn" onclick="executeProjectReset()" disabled>执行重置</button>
+      <button type="button" class="btn btn-danger" id="reset-confirm-btn" onclick="executeProjectReset()">执行重置</button>
       <button type="button" class="btn" onclick="closeResetModal()">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 系统模块快照备份与还原弹窗 -->
+<div id="snapshot-modal" class="modal-overlay" style="display:none;">
+  <div class="modal-content" style="max-width:600px;">
+    <div class="modal-header">
+      <h3 id="snapshot-modal-title">📸 模块快照备份与还原</h3>
+      <button class="modal-close" onclick="closeSnapshotModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+        <input type="text" id="snapshot-label-input" placeholder="快照备注（可选，例如：重置前备份）" style="flex:1;min-width:180px;">
+        <button type="button" class="btn btn-primary btn-small" id="snapshot-create-btn" onclick="createModuleSnapshotUI()">+ 创建快照</button>
+      </div>
+      <div id="snapshot-modal-status" class="reset-inline-status" style="display:none;margin-bottom:12px;"></div>
+      <div id="snapshot-list-wrap" style="font-size:13px;color:var(--text-muted);">加载中…</div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" onclick="closeSnapshotModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 系统模块运行日志弹窗 -->
+<div id="sys-log-modal" class="modal-overlay" style="display:none;">
+  <div class="modal-content" style="max-width:680px;">
+    <div class="modal-header">
+      <h3 id="sys-log-modal-title">📟 运行与部署日志</h3>
+      <button class="modal-close" onclick="closeSysLogModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="sys-log-meta" style="font-size:12px;color:var(--text-muted);margin-bottom:8px;"></div>
+      <pre id="sys-log-content" style="margin:0;padding:12px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:12px;line-height:1.5;max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-word;">暂无日志</pre>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-small" id="sys-log-refresh-btn" onclick="refreshSysLogModal()">刷新日志</button>
+      <button type="button" class="btn" onclick="closeSysLogModal()">关闭</button>
     </div>
   </div>
 </div>
@@ -359,6 +573,21 @@ function switchPmAdminTab(name, btn) {
   color: var(--danger-dark);
 }
 
+.reset-inline-status {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 10px;
+  background: var(--gray-50);
+  color: var(--gray-700);
+  border: 1px solid var(--gray-200);
+}
+.reset-inline-status.is-error { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+.reset-inline-status.is-warning { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.reset-inline-status.is-success { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+.reset-inline-status.is-info { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+
 .project-deploy-info {
   display: flex;
   justify-content: space-between;
@@ -432,30 +661,97 @@ function switchPmAdminTab(name, btn) {
 </style>
 
 <script>
+var initialProjects = <%- jsJson(projects || []) %>;
 var currentResetProjectId = null;
-var currentDeployProjectId = null;
+var currentSnapshotProjectId = null;
+
+function setModalStatus(id, msg, type) {
+  var el = document.getElementById(id);
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+    el.className = 'reset-inline-status';
+    return;
+  }
+  el.textContent = msg;
+  el.className = 'reset-inline-status' + (type ? ' is-' + type : '');
+  el.style.display = 'block';
+}
+
+function notifyMsg(msg, type) {
+  if (typeof showToast === 'function') showToast(msg, type || 'info');
+}
 
 document.addEventListener('DOMContentLoaded', function() {
+  // 提升弹窗至 body，避免被祖先层叠上下文遮挡或裁剪
+  ['reset-modal', 'snapshot-modal', 'sys-log-modal'].forEach(function(id) {
+    var node = document.getElementById(id);
+    if (node && node.parentNode !== document.body) {
+      document.body.appendChild(node);
+    }
+  });
+
+  // 使用服务端直出数据立即渲染，同时异步刷新
+  if (Array.isArray(initialProjects) && initialProjects.length > 0) {
+    renderProjects(initialProjects);
+  }
   loadProjects();
-  
-  // 重置确认输入监听
+
+  // 事件委托处理卡片操作，避免项目名称含引号导致 inline onclick 失效
+  var grid = document.getElementById('projects-grid');
+  if (grid) {
+    grid.addEventListener('click', function(e) {
+      var btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      var action = btn.getAttribute('data-action');
+      var pid = btn.getAttribute('data-project-id');
+      var pname = btn.getAttribute('data-project-name') || pid;
+      if (action === 'reset') openResetModal(pid, pname);
+      else if (action === 'deploy') deployProject(pid, pname, btn);
+      else if (action === 'snapshot') openSnapshotModal(pid, pname);
+      else if (action === 'rt-start') sysRuntimeAction(pid, 'start', btn);
+      else if (action === 'rt-restart') sysRuntimeAction(pid, 'restart', btn);
+      else if (action === 'rt-stop') sysRuntimeAction(pid, 'stop', btn);
+      else if (action === 'rt-logs') openSysLogModal(pid, pname);
+      else if (action === 'toggle-home') toggleSysHomeShowcase(pid, btn);
+    });
+  }
+
+  // 重置确认输入监听（清除提示并支持回车提交）
   var confirmInput = document.getElementById('reset-confirm-text');
   var passwordInput = document.getElementById('reset-admin-password');
   var resetBtn = document.getElementById('reset-confirm-btn');
-  
-  if (confirmInput && passwordInput && resetBtn) {
-    confirmInput.addEventListener('input', checkResetForm);
-    passwordInput.addEventListener('input', checkResetForm);
-  }
 
-  var resetModal = document.getElementById('reset-modal');
-  if (resetModal) {
-    resetModal.addEventListener('click', function(e) {
-      if (e.target === resetModal) closeResetModal();
+  if (confirmInput && passwordInput && resetBtn) {
+    var clearErr = function() { setModalStatus('reset-modal-status', ''); };
+    confirmInput.addEventListener('input', clearErr);
+    confirmInput.addEventListener('change', clearErr);
+    passwordInput.addEventListener('input', clearErr);
+    passwordInput.addEventListener('change', clearErr);
+    passwordInput.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !resetBtn.disabled) executeProjectReset();
     });
   }
+
+  ['reset-modal', 'snapshot-modal', 'sys-log-modal'].forEach(function(id) {
+    var modal = document.getElementById(id);
+    if (modal) {
+      modal.addEventListener('click', function(e) {
+        if (e.target === modal) {
+          if (id === 'reset-modal') closeResetModal();
+          else if (id === 'snapshot-modal') closeSnapshotModal();
+          else closeSysLogModal();
+        }
+      });
+    }
+  });
   document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') closeResetModal();
+    if (e.key === 'Escape') {
+      closeResetModal();
+      closeSnapshotModal();
+      closeSysLogModal();
+    }
   });
 });
 
@@ -502,37 +798,53 @@ function renderProjects(projects) {
     
     var totalRecords = project.totalRecords || 0;
     
-    // 部署状态显示
+    // 部署状态与运行时入口显示
     var deployStatusHtml = '';
     var githubUrl = project.github_url || '';
     var deployStatus = project.deploy_status || 'none';
-    
-    if (githubUrl) {
+    var rt = project.runtime || {};
+    var entryUrl = project.entryUrl || rt.entry_url || '';
+    var isDeployed = Boolean(project.deployed || rt.deployed);
+    var accessLevel = rt.access_level || (project.sysConfig && project.sysConfig.access_level) || 'public';
+    var showOnHome = Boolean(rt.show_on_home || (project.sysConfig && project.sysConfig.show_on_home));
+    var accessLabel = accessLevel === 'admin' ? '🛡️ 仅管理' : (accessLevel === 'login' ? '🔑 登录' : '🌐 公开');
+
+    if (githubUrl || isDeployed) {
       var statusIcon = '⏳';
       var statusText = '未部署';
       var statusClass = 'deploy-status-none';
-      if (deployStatus === 'success') {
-        statusIcon = '✅';
-        statusText = '已部署';
+      if (rt.status === 'running') {
+        statusIcon = '🟢';
+        statusText = rt.effective_type === 'static' ? '静态就绪' : ('运行中' + (rt.port ? ' :' + rt.port : ''));
         statusClass = 'deploy-status-success';
-      } else if (deployStatus === 'failed') {
-        statusIcon = '❌';
-        statusText = '部署失败';
+      } else if (rt.status === 'error' || deployStatus === 'failed') {
+        statusIcon = '🔴';
+        statusText = rt.status === 'error' ? '运行异常' : '部署失败';
         statusClass = 'deploy-status-failed';
-      } else if (deployStatus === 'deploying') {
-        statusIcon = '🔄';
-        statusText = '部署中...';
-        statusClass = 'deploy-status-deploying';
+      } else if (deployStatus === 'success' || isDeployed) {
+        statusIcon = '⚪';
+        statusText = '已部署(未启动)';
+        statusClass = 'deploy-status-none';
       }
-      
-      deployStatusHtml = '<div class="project-deploy-info">';
-      deployStatusHtml += '  <span class="project-deploy-url" title="' + escapeHtml(githubUrl) + '">';
-      deployStatusHtml += '    <a href="' + escapeHtml(githubUrl) + '" target="_blank" rel="noopener">🔗 GitHub</a>';
+
+      deployStatusHtml = '<div class="project-deploy-info" style="flex-wrap:wrap;gap:6px;">';
+      deployStatusHtml += '  <span class="project-deploy-url" title="' + escapeHtml(githubUrl || entryUrl) + '">';
+      if (githubUrl) deployStatusHtml += '<a href="' + escapeHtml(githubUrl) + '" target="_blank" rel="noopener">🔗 GitHub</a> · ';
+      deployStatusHtml += '<span>' + accessLabel + '</span>';
+      if (showOnHome) deployStatusHtml += ' · <span style="color:var(--primary);font-weight:600;">🏠 首页已展示</span>';
       deployStatusHtml += '  </span>';
       deployStatusHtml += '  <span class="' + statusClass + '">' + statusIcon + ' ' + statusText + '</span>';
       deployStatusHtml += '</div>';
+      if (rt.last_error && rt.status === 'error') {
+        deployStatusHtml += '<div style="margin-top:6px;font-size:12px;color:#b91c1c;">⚠️ ' + escapeHtml(rt.last_error) + '</div>';
+      }
+    } else if (showOnHome || entryUrl) {
+      deployStatusHtml = '<div class="project-deploy-info" style="flex-wrap:wrap;gap:6px;background:var(--gray-50);border-color:var(--gray-200);">';
+      deployStatusHtml += '  <span style="font-size:12px;color:var(--gray-600);">入口：<code>' + escapeHtml(entryUrl) + '</code></span>';
+      if (showOnHome) deployStatusHtml += '  <span style="font-size:12px;color:var(--primary);font-weight:600;">🏠 首页已展示</span>';
+      deployStatusHtml += '</div>';
     }
-    
+
     html += '<div class="project-card">';
     html += '  <div class="project-card-header">';
     html += '    <div class="project-icon">' + (project.icon || '📦') + '</div>';
@@ -557,13 +869,29 @@ function renderProjects(projects) {
       html += '    </div>';
     }
     html += '  </div>';
-    html += '  <div class="project-card-footer">';
-    html += '    <a href="/admin/projects/edit/' + project.id + '" class="btn btn-small">✏️ 编辑</a>';
+    html += '  <div class="project-card-footer" style="flex-wrap:wrap;gap:6px;">';
+    if (entryUrl) {
+      html += '    <a href="' + escapeHtml(entryUrl) + '" target="_blank" rel="noopener noreferrer" class="btn btn-small btn-primary">🌐 进入项目</a>';
+    }
+    html += '    <a href="/admin/projects/edit/' + encodeURIComponent(project.id) + '" class="btn btn-small">✏️ 编辑</a>';
+    html += '    <button type="button" class="btn btn-small" data-action="snapshot" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">📸 快照</button>';
+    if (entryUrl) {
+      html += '    <button type="button" class="btn btn-small" data-action="toggle-home" data-show-on-home="' + (showOnHome ? '1' : '0') + '" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">' + (showOnHome ? '取消首页' : '🏠 首页展示') + '</button>';
+    }
     if (githubUrl) {
-      html += '    <button class="btn btn-small btn-deploy" onclick="deployProject(\'' + project.id + '\', \'' + escapeHtml(project.name) + '\', this)">🚀 部署</button>';
+      html += '    <button type="button" class="btn btn-small btn-deploy" data-action="deploy" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">🚀 部署</button>';
+    }
+    if (isDeployed) {
+      if (rt.status === 'running') {
+        html += '    <button type="button" class="btn btn-small" data-action="rt-restart" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">🔄 重启</button>';
+        html += '    <button type="button" class="btn btn-small" data-action="rt-stop" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">⏹ 停止</button>';
+      } else {
+        html += '    <button type="button" class="btn btn-small" data-action="rt-start" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">▶ 启动</button>';
+      }
+      html += '    <button type="button" class="btn btn-small" data-action="rt-logs" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">📟 日志</button>';
     }
     if (project.id !== 'system') {
-      html += '    <button class="btn btn-small btn-danger" onclick="openResetModal(\'' + project.id + '\', \'' + escapeHtml(project.name) + '\')">🔄 重置</button>';
+      html += '    <button type="button" class="btn btn-small btn-danger" data-action="reset" data-project-id="' + escapeHtml(project.id) + '" data-project-name="' + escapeHtml(project.name) + '">🔄 重置</button>';
     }
     html += '  </div>';
     html += '</div>';
@@ -574,29 +902,27 @@ function renderProjects(projects) {
 
 function openResetModal(projectId, projectName) {
   currentResetProjectId = projectId;
-  
-  // 清空输入并重置按钮状态
+
   var confirmInput = document.getElementById('reset-confirm-text');
   var passwordInput = document.getElementById('reset-admin-password');
   var resetBtn = document.getElementById('reset-confirm-btn');
   confirmInput.value = '';
   passwordInput.value = '';
-  resetBtn.disabled = true;
+  resetBtn.disabled = false;
   resetBtn.textContent = '执行重置';
-  
-  // 显示项目名称
+  setModalStatus('reset-modal-status', '输入「确认重置」并填写当前管理员密码后点击「执行重置」', 'info');
+
   document.getElementById('reset-modal-alert').innerHTML = '<strong>⚠️ 危险操作：</strong>即将重置项目「<strong>' + escapeHtml(projectName) + '</strong>」的所有数据，此操作不可撤销！';
-  
-  // 加载统计数据
+
   var statsDiv = document.getElementById('reset-modal-stats');
   statsDiv.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:10px;">加载统计数据中...</div>';
-  
+
   var resetModal = document.getElementById('reset-modal');
   resetModal.style.display = 'flex';
   resetModal.classList.add('active');
   setTimeout(function() { confirmInput.focus(); }, 0);
-  
-  fetch('/admin/projects/api/' + projectId + '/stats')
+
+  fetch('/admin/projects/api/' + encodeURIComponent(projectId) + '/stats')
     .then(function(response) { return response.json(); })
     .then(function(data) {
       if (data.success && data.project) {
@@ -604,7 +930,7 @@ function openResetModal(projectId, projectName) {
         var stats = data.project.stats || {};
         Object.keys(stats).forEach(function(table) {
           html += '<div class="reset-stat-item">';
-          html += '  <span class="reset-stat-label">' + table + '</span>';
+          html += '  <span class="reset-stat-label">' + escapeHtml(table) + '</span>';
           html += '  <span class="reset-stat-value">' + stats[table] + '</span>';
           html += '</div>';
         });
@@ -622,36 +948,38 @@ function closeResetModal() {
     resetModal.classList.remove('active');
     resetModal.style.display = 'none';
   }
+  setModalStatus('reset-modal-status', '');
   currentResetProjectId = null;
 }
 
-function checkResetForm() {
+function executeProjectReset() {
+  if (!currentResetProjectId) {
+    setModalStatus('reset-modal-status', '未选中项目，请关闭弹窗后重试', 'error');
+    return;
+  }
+
   var confirmInput = document.getElementById('reset-confirm-text');
   var passwordInput = document.getElementById('reset-admin-password');
-  var resetBtn = document.getElementById('reset-confirm-btn');
-  resetBtn.disabled = !(confirmInput.value.trim() === '确认重置' && passwordInput.value.trim().length >= 6);
-}
+  var confirmText = confirmInput.value.trim();
+  var password = passwordInput.value.trim();
 
-function executeProjectReset() {
-  if (!currentResetProjectId) return;
-  
-  var password = document.getElementById('reset-admin-password').value.trim();
-  var confirmText = document.getElementById('reset-confirm-text').value.trim();
-  
+  if (confirmText !== '确认重置') {
+    setModalStatus('reset-modal-status', '请先在上方输入框准确填写「确认重置」', 'error');
+    confirmInput.focus();
+    return;
+  }
   if (!password) {
-    alert('⚠️ 请输入管理员密码');
+    setModalStatus('reset-modal-status', '请输入当前管理员密码', 'error');
+    passwordInput.focus();
     return;
   }
-  
-  if (!confirm('⚠️ 这是最后确认！\n\n确定要重置该项目的所有数据吗？此操作不可撤销！')) {
-    return;
-  }
-  
+
   var resetBtn = document.getElementById('reset-confirm-btn');
   resetBtn.disabled = true;
   resetBtn.textContent = '重置中...';
-  
-  fetch('/admin/projects/api/' + currentResetProjectId + '/reset', {
+  setModalStatus('reset-modal-status', '⏳ 正在重置项目数据，请稍候...', 'info');
+
+  fetch('/admin/projects/api/' + encodeURIComponent(currentResetProjectId) + '/reset', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -666,22 +994,155 @@ function executeProjectReset() {
     });
   })
   .then(function(data) {
+    resetBtn.disabled = false;
+    resetBtn.textContent = '执行重置';
     if (data.success) {
-      alert('✅ 项目重置成功！\n\n' + (data.message || ''));
-      resetBtn.disabled = false;
-      resetBtn.textContent = '执行重置';
+      var extra = (data.failedTables && data.failedTables.length)
+        ? '（部分表跳过：' + data.failedTables.map(function(x) { return x.table; }).join(', ') + '）'
+        : '';
+      notifyMsg('✅ 项目重置成功：' + (data.message || '') + extra, data.failedTables && data.failedTables.length ? 'warning' : 'success');
       closeResetModal();
       loadProjects();
     } else {
-      alert('❌ 重置失败: ' + (data.error || '未知错误'));
-      resetBtn.disabled = false;
-      resetBtn.textContent = '执行重置';
+      setModalStatus('reset-modal-status', '❌ 重置失败：' + (data.error || '未知错误'), 'error');
+      notifyMsg('❌ 重置失败：' + (data.error || '未知错误'), 'error');
     }
   })
   .catch(function(err) {
-    alert('❌ 网络错误: ' + err.message);
     resetBtn.disabled = false;
     resetBtn.textContent = '执行重置';
+    setModalStatus('reset-modal-status', '❌ 网络错误：' + err.message, 'error');
+    notifyMsg('❌ 网络错误：' + err.message, 'error');
+  });
+}
+
+// ============ 模块快照备份与还原 ============
+function openSnapshotModal(projectId, projectName) {
+  currentSnapshotProjectId = projectId;
+  document.getElementById('snapshot-modal-title').textContent = '📸 快照备份与还原 · ' + (projectName || projectId);
+  document.getElementById('snapshot-label-input').value = '';
+  setModalStatus('snapshot-modal-status', '');
+  var modal = document.getElementById('snapshot-modal');
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+  loadModuleSnapshots(projectId);
+}
+
+function closeSnapshotModal() {
+  var modal = document.getElementById('snapshot-modal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+  currentSnapshotProjectId = null;
+}
+
+function loadModuleSnapshots(projectId) {
+  var wrap = document.getElementById('snapshot-list-wrap');
+  if (!wrap) return;
+  wrap.textContent = '正在加载快照列表…';
+  fetch('/admin/projects/api/' + encodeURIComponent(projectId) + '/snapshots', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+    .then(function(r) { return r.json().catch(function() { return { success: false }; }); })
+    .then(function(res) {
+      var list = (res && res.data) || [];
+      if (!list.length) {
+        wrap.textContent = '暂无快照，点击上方「+ 创建快照」立即备份当前模块数据。';
+        return;
+      }
+      var table = document.createElement('table');
+      table.className = 'admin-table';
+      table.innerHTML = '<thead><tr><th>备注</th><th>大小</th><th>创建时间</th><th>操作</th></tr></thead><tbody></tbody>';
+      var tbody = table.querySelector('tbody');
+      list.forEach(function(s) {
+        var tr = document.createElement('tr');
+        var kb = ((s.size_bytes || 0) / 1024).toFixed(1) + ' KB';
+        var td1 = document.createElement('td'); td1.textContent = s.label || s.snapshot_path;
+        var td2 = document.createElement('td'); td2.textContent = kb;
+        var td3 = document.createElement('td'); td3.textContent = s.created_at || '';
+        var td4 = document.createElement('td');
+        var restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.className = 'btn btn-small btn-warning';
+        restoreBtn.textContent = '还原';
+        restoreBtn.addEventListener('click', function() { restoreModuleSnapshotUI(s.id, restoreBtn); });
+        td4.appendChild(restoreBtn);
+        tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+        tbody.appendChild(tr);
+      });
+      wrap.innerHTML = '';
+      wrap.appendChild(table);
+    })
+    .catch(function() {
+      wrap.textContent = '快照列表加载失败，请重试。';
+    });
+}
+
+function createModuleSnapshotUI() {
+  if (!currentSnapshotProjectId) return;
+  var btn = document.getElementById('snapshot-create-btn');
+  var label = document.getElementById('snapshot-label-input').value.trim();
+  btn.disabled = true;
+  btn.textContent = '备份中...';
+  setModalStatus('snapshot-modal-status', '⏳ 正在创建快照备份...', 'info');
+  fetch('/admin/projects/api/' + encodeURIComponent(currentSnapshotProjectId) + '/snapshots', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfTokenSafe(), 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify({ label: label })
+  })
+  .then(function(r) { return r.json().catch(function() { return { success: false, error: 'HTTP ' + r.status }; }); })
+  .then(function(res) {
+    btn.disabled = false;
+    btn.textContent = '+ 创建快照';
+    if (res.success) {
+      document.getElementById('snapshot-label-input').value = '';
+      setModalStatus('snapshot-modal-status', '✅ 快照创建成功', 'success');
+      notifyMsg('快照创建成功', 'success');
+      loadModuleSnapshots(currentSnapshotProjectId);
+    } else {
+      setModalStatus('snapshot-modal-status', '❌ 创建失败：' + (res.error || '未知错误'), 'error');
+    }
+  })
+  .catch(function(err) {
+    btn.disabled = false;
+    btn.textContent = '+ 创建快照';
+    setModalStatus('snapshot-modal-status', '❌ 网络错误：' + err.message, 'error');
+  });
+}
+
+function restoreModuleSnapshotUI(snapId, btn) {
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '确认还原？';
+    setModalStatus('snapshot-modal-status', '⚠️ 将以该快照数据覆盖当前模块表，请在 6 秒内再次点击「确认还原？」', 'warning');
+    setTimeout(function() {
+      if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '还原'; }
+    }, 6000);
+    return;
+  }
+  delete btn.dataset.armed;
+  btn.disabled = true;
+  btn.textContent = '还原中...';
+  setModalStatus('snapshot-modal-status', '⏳ 正在还原快照...', 'info');
+  fetch('/admin/projects/api/snapshots/' + encodeURIComponent(snapId) + '/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfTokenSafe(), 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify({})
+  })
+  .then(function(r) { return r.json().catch(function() { return { success: false, error: 'HTTP ' + r.status }; }); })
+  .then(function(res) {
+    btn.disabled = false;
+    btn.textContent = '还原';
+    if (res.success) {
+      setModalStatus('snapshot-modal-status', '✅ 快照已还原成功', 'success');
+      notifyMsg('快照已还原', 'success');
+      loadProjects();
+    } else {
+      setModalStatus('snapshot-modal-status', '❌ 还原失败：' + (res.error || '未知错误'), 'error');
+    }
+  })
+  .catch(function(err) {
+    btn.disabled = false;
+    btn.textContent = '还原';
+    setModalStatus('snapshot-modal-status', '❌ 网络错误：' + err.message, 'error');
   });
 }
 
@@ -692,19 +1153,27 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
-// ============ GitHub 部署相关 ============
+// ============ GitHub 部署与运行控制 ============
+var currentSysLogProjectId = null;
 
 function deployProject(projectId, projectName, btn) {
-  if (!confirm('🚀 确定要部署/更新项目「' + projectName + '」吗？\n\n将从 GitHub 拉取最新代码到 deploy/projects/' + projectId + '/ 目录。')) {
+  if (btn && !btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = '确认部署？';
+    notifyMsg('再次点击「确认部署？」将拉取「' + projectName + '」最新代码并按预设构建/启动', 'info');
+    setTimeout(function() {
+      if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '🚀 部署'; }
+    }, 6000);
     return;
   }
-
   if (btn) {
+    delete btn.dataset.armed;
     btn.disabled = true;
     btn.textContent = '部署中...';
   }
+  notifyMsg('⏳ 正在拉取部署「' + projectName + '」，请稍候…', 'info');
 
-  fetch('/admin/projects/api/' + projectId + '/deploy', {
+  fetch('/admin/projects/api/' + encodeURIComponent(projectId) + '/deploy', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -720,21 +1189,103 @@ function deployProject(projectId, projectName, btn) {
   })
   .then(function(data) {
     if (data.success) {
-      alert('✅ 部署成功！\n\n' + (data.message || ''));
-      if (data.output) {
-        console.log('部署输出:', data.output);
-      }
+      notifyMsg('✅ ' + (data.message || '部署成功'), 'success');
     } else {
-      alert('❌ 部署失败: ' + (data.error || '未知错误'));
-      if (data.output) {
-        console.log('错误输出:', data.output);
-      }
+      notifyMsg('❌ 部署失败：' + (data.error || '未知错误'), 'error');
     }
+    if (data.output) console.log('部署输出:', data.output);
     loadProjects();
   })
   .catch(function(err) {
-    alert('❌ 网络错误: ' + err.message);
+    notifyMsg('❌ 网络错误：' + err.message, 'error');
     loadProjects();
+  });
+}
+
+function sysRuntimeAction(projectId, action, btn) {
+  if (btn) btn.disabled = true;
+  fetch('/admin/projects/api/' + encodeURIComponent(projectId) + '/runtime/' + action, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrf-token': getCsrfTokenSafe(),
+      'X-Requested-With': 'XMLHttpRequest'
+    },
+    body: JSON.stringify({})
+  })
+  .then(function(r) { return r.json().catch(function() { return { success: false, error: 'HTTP ' + r.status }; }); })
+  .then(function(res) {
+    if (res.success) notifyMsg('✅ 操作成功：' + action, 'success');
+    else notifyMsg('❌ 操作失败：' + (res.error || '未知错误'), 'error');
+    loadProjects();
+  })
+  .catch(function(err) {
+    notifyMsg('❌ 网络错误：' + err.message, 'error');
+    loadProjects();
+  });
+}
+
+function toggleSysHomeShowcase(projectId, btn) {
+  var cur = btn.getAttribute('data-show-on-home') === '1';
+  btn.disabled = true;
+  fetch('/admin/projects/api/' + encodeURIComponent(projectId) + '/sys-config', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrf-token': getCsrfTokenSafe(),
+      'X-Requested-With': 'XMLHttpRequest'
+    },
+    body: JSON.stringify({ show_on_home: !cur })
+  })
+  .then(function(r) { return r.json().catch(function() { return { success: false, error: 'HTTP ' + r.status }; }); })
+  .then(function(res) {
+    if (res.success) notifyMsg(!cur ? '✅ 已展示到首页「网站页面」区' : '已取消首页展示', 'success');
+    else notifyMsg('❌ 更新失败：' + (res.error || '未知错误'), 'error');
+    loadProjects();
+  })
+  .catch(function(err) {
+    notifyMsg('❌ 网络错误：' + err.message, 'error');
+    loadProjects();
+  });
+}
+
+function openSysLogModal(projectId, projectName) {
+  currentSysLogProjectId = projectId;
+  document.getElementById('sys-log-modal-title').textContent = '📟 运行与部署日志 · ' + (projectName || projectId);
+  var modal = document.getElementById('sys-log-modal');
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+  refreshSysLogModal();
+}
+
+function closeSysLogModal() {
+  var modal = document.getElementById('sys-log-modal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+  currentSysLogProjectId = null;
+}
+
+function refreshSysLogModal() {
+  if (!currentSysLogProjectId) return;
+  var metaEl = document.getElementById('sys-log-meta');
+  var contentEl = document.getElementById('sys-log-content');
+  contentEl.textContent = '加载中…';
+  fetch('/admin/projects/api/' + encodeURIComponent(currentSysLogProjectId) + '/runtime/status', {
+    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(res) {
+    if (!res || !res.success || !res.data) {
+      contentEl.textContent = '日志读取失败';
+      return;
+    }
+    var d = res.data;
+    metaEl.textContent = '状态：' + d.status + ' ｜ 类型：' + (d.effective_type || d.runtime_type) + (d.port ? ' ｜ 端口：' + d.port : '') + (d.entry_url ? ' ｜ 入口：' + d.entry_url : '');
+    contentEl.textContent = (d.logs && d.logs.length) ? d.logs.join('\n') : '暂无运行日志';
+  })
+  .catch(function() {
+    contentEl.textContent = '网络错误，无法读取日志';
   });
 }
 </script>

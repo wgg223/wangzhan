@@ -391,6 +391,41 @@
       }).catch(function () {});
   }
 
+  function simulateWorkshopWorldBook() {
+    var input = $('acCwSimInput');
+    var box = $('acCwSimResult');
+    if (!input || !box) return;
+    var text = String(input.value || '').trim();
+    var wbRaw = $('acCwWorldBook') ? String($('acCwWorldBook').value || '').trim() : '';
+    var entries = [];
+    if (wbRaw) {
+      try { entries = JSON.parse(wbRaw); } catch (e) { return toast('世界书 JSON 格式有误：' + e.message, 'error'); }
+    }
+    var roleId = $('acCwRoleSelect') ? (parseInt($('acCwRoleSelect').value, 10) || 0) : 0;
+    box.hidden = false;
+    box.textContent = '正在模拟扫描…';
+    apiFetch('/ai-chat/api/world-book/simulate', {
+      method: 'POST',
+      body: JSON.stringify({
+        text: text || '（测试）',
+        entries: Array.isArray(entries) && entries.length ? entries : undefined,
+        role_id: roleId || undefined
+      })
+    }).then(function (res) {
+      if (!res || !res.success) { box.textContent = (res && res.error) || '模拟失败'; return; }
+      var d = res.data;
+      var hits = (d.details || []).filter(function (x) { return x.activated; });
+      var head = '命中 ' + d.activatedCount + '/' + d.total + ' 条 · Token ' + d.budgetUsed + '/' + d.budgetTokens +
+        (d.guardedLargeBook ? ' · 已启用大卡防误触发保护' : '');
+      var items = hits.slice(0, 20).map(function (h) {
+        return '<div class="ac-cw-sim-item"><strong>' + esc(h.name || h.key || '常驻') + '</strong> <span>' +
+          esc(h.reason || '') + (h.matchedKeys && h.matchedKeys.length ? (' [' + h.matchedKeys.join(', ') + ']') : '') +
+          ' · ' + (h.tokens || 0) + ' tok</span></div>';
+      }).join('');
+      box.innerHTML = '<div style="margin-bottom:6px;font-weight:600;">' + esc(head) + '</div>' + (items || '<div style="opacity:.7;">无命中条目</div>');
+    }).catch(function (err) { box.textContent = err.message || '模拟失败'; });
+  }
+
   function init(h) {
     hooks = h;
     document.querySelectorAll('.ac-view-tab').forEach(function (btn) {
@@ -399,6 +434,7 @@
       });
     });
     if ($('acCwGenerateBtn')) $('acCwGenerateBtn').addEventListener('click', generateCardFromConcept);
+    if ($('acCwSimBtn')) $('acCwSimBtn').addEventListener('click', simulateWorkshopWorldBook);
     if ($('acCwDiffBtn')) $('acCwDiffBtn').addEventListener('click', runCardDiffModify);
     if ($('acCwApplyDiffBtn')) $('acCwApplyDiffBtn').addEventListener('click', applyCheckedDiffs);
     if ($('acCwSaveBtn')) $('acCwSaveBtn').addEventListener('click', saveWorkshopCard);

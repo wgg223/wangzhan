@@ -9,11 +9,11 @@ const { queryOne, queryAll, saveDatabase } = require('../../../core/db/database'
 const { getSettings } = require('../../../core/utils/settings');
 const { resolveModel, resolveSlotModel, resolveUtilityModel, resolveUserOrGlobalEmbeddings, callChatCompletion, callEmbeddings } = require('./provider');
 const { checkQuota, acquireQuotaSlot, consumeQuota } = require('./quota');
-const { buildContext, getGroupMembers, stripThinkBlocks, getTokenModeConfig } = require('./context');
+const { buildContext, buildContextDetailed, getGroupMembers, stripThinkBlocks, getTokenModeConfig } = require('./context');
 const { expandMacros } = require('./macros');
 const { getConvAdvancedConfig } = require('./advanced-config');
 const { MAX_TOOL_ROUNDS, getActiveToolSchemas, executeToolCall } = require('./tools');
-const { extractUiStateBlocks, mergeAndSaveConvUiState } = require('./ui-templates');
+const { extractUiStateBlocks, mergeAndSaveConvUiState, saveMessageUiSnapshot, logUiTemplateEvent, getPendingUiCorrectionPrompt } = require('./ui-templates');
 const { parseIllustAnchors } = require('./auto-illust');
 const {
   resolvePersona,
@@ -23,7 +23,9 @@ const {
   saveWorldBookTiming,
   pickNaturalGroupSpeakers
 } = require('./rp');
-const { summarizeRound, embedRound, getRounds, markReplyStart, markReplyEnd } = require('./memory');
+const { summarizeRound, embedRound, getRounds, markReplyStart, markReplyEnd, copyMemoriesToBranch } = require('./memory');
+const { copyVarsToBranch } = require('./variables');
+const { getConvSamplerExt } = require('./st-preset');
 const { estimateTokens, normalizeError } = require('./utils');
 const characterCards = require('./characters');
 
@@ -257,6 +259,8 @@ function forkConversation(db, conv, msg) {
     FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id > ?`,
   [branch.id, conv.id, branchId, msg.id]);
   db.run('UPDATE ai_conversations SET current_branch_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [branch.id, conv.id]);
+  try { copyMemoriesToBranch(db, conv.id, branchId, branch.id, msg.id); } catch (e) { /* 忽略记忆拷贝异常 */ }
+  try { copyVarsToBranch(db, conv.id, branchId, branch.id); } catch (e) { /* 忽略变量拷贝异常 */ }
   saveDatabase();
   return branch;
 }
@@ -284,7 +288,7 @@ function deleteBranch(db, conv, branchId) {
 
 // ============ 发送 ============
 
-function extractGenParams(conv) {
+function extractGenParams(conv, db) {
   const gp = {};
   if (conv.gen_temperature != null) gp.temperature = conv.gen_temperature;
   if (conv.gen_top_p != null) gp.top_p = conv.gen_top_p;
@@ -292,6 +296,18 @@ function extractGenParams(conv) {
   if (conv.gen_frequency_penalty != null) gp.frequency_penalty = conv.gen_frequency_penalty;
   if (conv.gen_presence_penalty != null) gp.presence_penalty = conv.gen_presence_penalty;
   if (conv.gen_max_tokens != null) gp.max_tokens = conv.gen_max_tokens;
+  if (db && conv && conv.id) {
+    try {
+      const ext = getConvSamplerExt(db, conv.id);
+      if (ext) {
+        if (ext.min_p > 0) gp.min_p = ext.min_p;
+        if (ext.top_a > 0) gp.top_a = ext.top_a;
+        if (ext.repetition_penalty != null && ext.repetition_penalty !== 1) gp.repetition_penalty = ext.repetition_penalty;
+        if (ext.seed != null) gp.seed = ext.seed;
+        if (Array.isArray(ext.stop) && ext.stop.length) gp.stop = ext.stop;
+      }
+    } catch (e) { /* ignore missing companion table */ }
+  }
   return Object.keys(gp).length ? gp : undefined;
 }
 
@@ -310,13 +326,20 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const activeTools = (toolsAllowedGlobal && advConfig.tools_mode !== 'off')
     ? getActiveToolSchemas(db, user.id, advConfig.enabled_tools, webAllowedGlobal)
     : [];
-  const genParams = Object.assign({}, extractGenParams(conv) || {});
-  if (modeCfg.maxOutputTokens != null) {
+  const genParams = Object.assign({}, extractGenParams(conv, db) || {});
+  const ctxProfile = opts.contextProfile || null;
+  if (ctxProfile && ctxProfile.maxOutputTokens > 0 && genParams.max_tokens == null) {
+    genParams.max_tokens = ctxProfile.maxOutputTokens;
+  } else if (modeCfg.maxOutputTokens != null) {
     const curMax = genParams.max_tokens != null ? genParams.max_tokens : (modelInfo.max_tokens || 4096);
     genParams.max_tokens = Math.min(curMax, modeCfg.maxOutputTokens);
   }
+  if (ctxProfile && ctxProfile.reasoningEffort && !genParams.reasoning_effort) {
+    genParams.reasoning_effort = ctxProfile.reasoningEffort;
+  }
   const hasGenParams = Object.keys(genParams).length ? genParams : undefined;
-  const autoContinue = modeCfg.allowAutoContinue && String(settings.ai_auto_continue ?? '1') !== '0';
+  const allowAutoCont = ctxProfile ? ctxProfile.allowAutoContinue !== false : modeCfg.allowAutoContinue;
+  const autoContinue = allowAutoCont && String(settings.ai_auto_continue ?? '1') !== '0';
   const maxContinue = Math.min(Math.max(parseInt(settings.ai_auto_continue_max, 10) || 3, 0), 5);
   let full = '';
   let reasoning = '';
@@ -366,17 +389,29 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
         : [];
       if (realCalls.length > 0 && toolRounds < MAX_TOOL_ROUNDS && !(signal && signal.aborted)) {
         toolRounds++;
-        workMsgs.push({
+        const assistantToolMsg = {
           role: 'assistant',
           content: result.content || null,
           tool_calls: realCalls
-        });
+        };
+        if (result.reasoning) assistantToolMsg.reasoning_content = result.reasoning;
+        if (result.reasoning_details) assistantToolMsg.reasoning_details = result.reasoning_details;
+        if (result.extra_content) assistantToolMsg.extra_content = result.extra_content;
+        workMsgs.push(assistantToolMsg);
         for (const tc of realCalls) {
+          const tcStart = Date.now();
           if (onToolEvent) onToolEvent({ phase: 'call', name: tc.function.name, arguments: tc.function.arguments || '{}' });
           const toolOut = await executeToolCall(db, user.id, conv, tc);
+          const tcMs = Math.max(0, Date.now() - tcStart);
           const outStr = JSON.stringify(toolOut);
-          toolTrace.push({ name: tc.function.name, result: toolOut });
-          if (onToolEvent) onToolEvent({ phase: 'result', name: tc.function.name, result: toolOut });
+          toolTrace.push({
+            name: tc.function.name,
+            arguments: String(tc.function.arguments || '{}').slice(0, 1000),
+            result: toolOut,
+            duration_ms: tcMs,
+            status: (toolOut && toolOut.error) ? 'error' : 'ok'
+          });
+          if (onToolEvent) onToolEvent({ phase: 'result', name: tc.function.name, result: toolOut, duration_ms: tcMs });
           workMsgs.push({
             role: 'tool',
             tool_call_id: tc.id || ('call_' + toolRounds),
@@ -430,13 +465,20 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
     throw Object.assign(new Error(reason), { status: 502, messageId: msgId });
   }
 
-  // 提取并持久化动态 UI 状态卡变量更新
+  // 提取并持久化动态 UI 状态卡变量更新 + 楼层快照 + 失败日志
   let uiStates = null;
+  let uiUpdatePayload = null;
   if (advConfig.ui_template_enabled) {
     const extractedUi = extractUiStateBlocks(full);
     full = extractedUi.cleanText;
     if (extractedUi.updates.length) {
       uiStates = mergeAndSaveConvUiState(db, conv.id, conv.current_branch_id || 0, extractedUi.updates);
+      uiUpdatePayload = extractedUi.updates;
+    }
+    if (Array.isArray(extractedUi.errors) && extractedUi.errors.length) {
+      extractedUi.errors.forEach(er => {
+        try { logUiTemplateEvent(db, conv.id, null, er.template_key, 'main', 'error', '', er.reason); } catch (e) { /* ignore */ }
+      });
     }
   }
   const illustAnchors = advConfig.auto_illust_enabled ? parseIllustAnchors(full, advConfig.auto_illust_count) : [];
@@ -458,6 +500,22 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
 
   const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'done', '', opts.speakerRoleId, inputTokens, outputTokens,
     { reasoning, countDelta: opts.countDelta, genInfo });
+  if (uiUpdatePayload && uiUpdatePayload.length) {
+    try {
+      uiUpdatePayload.forEach(up => {
+        const snapVars = (uiStates && uiStates[up.template_key]) || up.vars;
+        saveMessageUiSnapshot(db, msgId, conv.id, conv.current_branch_id || 0, up.template_key, snapVars);
+        logUiTemplateEvent(db, conv.id, msgId, up.template_key, 'main', 'ok', Object.keys(up.vars || {}).join(', '), '');
+      });
+    } catch (e) { /* ignore */ }
+  }
+  // 记录请求级 Token 与世界书占比审计日志（Phase 4 伴随表，容错不阻塞主流程）
+  try {
+    db.run(`INSERT INTO ai_usage_logs (user_id, conversation_id, model, prompt_tokens, completion_tokens, cached_tokens, world_book_tokens, latency_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [user.id, conv.id, modelInfo ? modelInfo.model_key : '', inputTokens, outputTokens, cachedTokens, opts.worldBookTokens || 0, durationMs]);
+    saveDatabase();
+  } catch (e) { /* 旧测试库无该表时静默跳过 */ }
   consumeQuota(db, user, { tokens: totalTokens, cachedTokens, count: true, ownApi: modelInfo.is_own });
   if (quotaCheck && typeof quotaCheck.release === 'function') quotaCheck.release();
   return {
@@ -563,8 +621,10 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
       }
     }
 
-    const content = String(userContent || '').trim() || (savedAttachmentsMeta.length ? '[附件消息]' : '');
-    if (!content) throw Object.assign(new Error('消息内容不能为空'), { status: 400 });
+    const cardInteraction = String(opts.cardInteraction || '').trim().slice(0, 4000);
+    const rawContent = String(userContent || '').trim();
+    const content = rawContent || (savedAttachmentsMeta.length ? '[附件消息]' : (cardInteraction ? '' : ''));
+    if (!content && !cardInteraction) throw Object.assign(new Error('消息内容不能为空'), { status: 400 });
     if (content.length > 8000) throw Object.assign(new Error('消息过长（最多 8000 字）'), { status: 400 });
 
     let quotedMessage = null;
@@ -573,42 +633,66 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
       const q = queryOne(db, 'SELECT id, role, content FROM ai_messages WHERE id = ? AND conversation_id = ?', [quotedId, conv.id]);
       if (q) quotedMessage = q;
     }
-    const userGenInfoStr = savedAttachmentsMeta.length ? JSON.stringify({ attachments: savedAttachmentsMeta }) : '';
 
-    // 用户消息落库（复用 quoted_message_id 与 gen_info，零表结构变更）
-    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status, quoted_message_id, gen_info) VALUES (?, ?, 'user', ?, 'done', ?, ?)`,
-      [conv.id, conv.current_branch_id || 0, content, quotedMessage ? quotedMessage.id : null, userGenInfoStr]);
-    const userMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+    const branchId = conv.current_branch_id || 0;
+    const insertedUserMessages = [];
+    let lastUserMsg = null;
+
+    // 卡片交互挂起命令：单独落库为可折叠气泡（复用 gen_info.card_interaction，零表结构变更）
+    if (cardInteraction) {
+      const cardGenInfo = JSON.stringify({ card_interaction: true });
+      db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status, gen_info) VALUES (?, ?, 'user', ?, 'done', ?)`,
+        [conv.id, branchId, cardInteraction, cardGenInfo]);
+      lastUserMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+      insertedUserMessages.push({ id: lastUserMsg.id, role: 'user', content: cardInteraction, gen_info: cardGenInfo });
+    }
+
+    if (content) {
+      const userGenInfoStr = savedAttachmentsMeta.length ? JSON.stringify({ attachments: savedAttachmentsMeta }) : '';
+      // 用户消息落库（复用 quoted_message_id 与 gen_info，零表结构变更）
+      db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, status, quoted_message_id, gen_info) VALUES (?, ?, 'user', ?, 'done', ?, ?)`,
+        [conv.id, branchId, content, quotedMessage ? quotedMessage.id : null, userGenInfoStr]);
+      lastUserMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+      insertedUserMessages.push({ id: lastUserMsg.id, role: 'user', content, gen_info: userGenInfoStr });
+    }
+
+    const userMsg = lastUserMsg;
+    const contextUserText = content || cardInteraction;
 
     // 向量记忆 / RAG 用：对用户消息做嵌入（配置缺失自动跳过）
-    const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, content);
+    const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, contextUserText);
 
     // 群聊：round=成员按序各回一条；manual=仅落用户消息，由用户点角色触发回复
     if (conv.is_group) {
       quotaSlot.release();
       releasedForGroup = true;
       if (conv.group_mode === 'manual' && !opts.speakerRoleId) {
-        db.run('UPDATE ai_conversations SET message_count = message_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
+        db.run('UPDATE ai_conversations SET message_count = message_count + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+          [insertedUserMessages.length, conv.id]);
         saveDatabase();
-        return { noReply: true, aborted: false };
+        return { noReply: true, aborted: false, userMessages: insertedUserMessages };
       }
-      return await sendGroupRound(db, user, conv, content, opts, {
+      const grpRes = await sendGroupRound(db, user, conv, contextUserText, opts, {
         excludeMsgId: userMsg.id, embCfg, queryEmbedding, tokenMode: opts.tokenMode
       });
+      return Object.assign({}, grpRes, { userMessages: insertedUserMessages });
     }
 
-    const messages = buildContext(db, conv, content, {
+    const detailed = buildContextDetailed(db, conv, contextUserText, {
       excludeMsgId: userMsg.id,
+      modelInfo,
       embCfg,
       queryEmbedding,
       quotedMessage,
       imageDataUris,
       textFiles,
       tokenMode: opts.tokenMode,
-      recordTriggers: true
+      recordTriggers: true,
+      uiCorrectionPrompt: getPendingUiCorrectionPrompt(db, conv.id)
     });
 
-    const result = await runCompletion(db, user, conv, modelInfo, messages, opts, quotaSlot);
+    const result = await runCompletion(db, user, conv, modelInfo, detailed.messages,
+      Object.assign({}, opts, { contextProfile: detailed.contextProfile, worldBookTokens: detailed.worldBookTokens }), quotaSlot);
     quotaSlot.release();
 
     // 异步记忆后处理（不阻塞响应）：优先使用轻量辅助模型生成逐轮总结 +（增强模式）逐轮向量
@@ -633,7 +717,7 @@ async function sendMessageInner(db, user, conv, userContent, opts = {}) {
         .catch(err => console.error('[ai-chat] 逐轮记忆失败:', err.message));
     }
 
-    return result;
+    return Object.assign({}, result, { userMessages: insertedUserMessages });
   } finally {
     if (!releasedForGroup) quotaSlot.release();
   }
@@ -671,9 +755,9 @@ async function sendGroupRound(db, user, conv, userMsg, opts, ctxOpts) {
     }
     try {
       if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
-      const messages = buildContext(db, conv, userMsg, Object.assign({}, ctxOpts, { speakerRoleId: sp.id, recordTriggers: firstSpeaker }));
-      last = await runCompletion(db, user, conv, modelInfo, messages,
-        Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: firstSpeaker ? 2 : 1 }), quotaSlot);
+      const detailed = buildContextDetailed(db, conv, userMsg, Object.assign({}, ctxOpts, { modelInfo, speakerRoleId: sp.id, recordTriggers: firstSpeaker }));
+      last = await runCompletion(db, user, conv, modelInfo, detailed.messages,
+        Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: firstSpeaker ? 2 : 1, contextProfile: detailed.contextProfile, worldBookTokens: detailed.worldBookTokens }), quotaSlot);
     } finally {
       quotaSlot.release();
     }
@@ -712,11 +796,11 @@ async function groupReplyInner(db, user, conv, roleId, opts = {}) {
   try {
     const lastUser = queryOne(db, "SELECT content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
       [conv.id, conv.current_branch_id || 0]);
-    const messages = buildContext(db, conv, lastUser ? lastUser.content : '', { speakerRoleId: sp.id, noUserMsg: true, tokenMode: opts.tokenMode });
+    const detailed = buildContextDetailed(db, conv, lastUser ? lastUser.content : '', { modelInfo, speakerRoleId: sp.id, noUserMsg: true, tokenMode: opts.tokenMode });
     if (opts.onSpeaker) opts.onSpeaker({ role_id: sp.id, name: sp.name, avatar: sp.avatar || '' });
     // 手动顶帖不新增用户消息，仅落一条 AI 回复 → +1
-    const result = await runCompletion(db, user, conv, modelInfo, messages,
-      Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: 1 }), quotaSlot);
+    const result = await runCompletion(db, user, conv, modelInfo, detailed.messages,
+      Object.assign({}, opts, { speakerRoleId: sp.id, countDelta: 1, contextProfile: detailed.contextProfile, worldBookTokens: detailed.worldBookTokens }), quotaSlot);
     return { result, speaker: sp };
   } finally {
     quotaSlot.release();
@@ -775,8 +859,9 @@ async function regenerateMessageInner(db, user, conv, targetMsgId, opts = {}) {
 
     // 与 sendMessage 一致：重新生成同样做向量记忆/RAG 检索；群聊保留原说话人
     const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, prevUser.content);
-    const messages = buildContext(db, conv, prevUser.content, {
+    const detailed = buildContextDetailed(db, conv, prevUser.content, {
       excludeMsgId: prevUser.id,
+      modelInfo,
       embCfg,
       queryEmbedding,
       speakerRoleId: target.speaker_role_id || undefined,
@@ -784,8 +869,8 @@ async function regenerateMessageInner(db, user, conv, targetMsgId, opts = {}) {
     });
 
     // 重生成不新增用户消息，仅追加一条 AI 回复 → +1
-    return await runCompletion(db, user, conv, modelInfo, messages,
-      Object.assign({}, opts, { speakerRoleId: target.speaker_role_id || undefined, countDelta: 1 }), quotaSlot);
+    return await runCompletion(db, user, conv, modelInfo, detailed.messages,
+      Object.assign({}, opts, { speakerRoleId: target.speaker_role_id || undefined, countDelta: 1, contextProfile: detailed.contextProfile, worldBookTokens: detailed.worldBookTokens }), quotaSlot);
   } finally {
     quotaSlot.release();
   }

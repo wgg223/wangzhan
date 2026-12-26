@@ -104,6 +104,65 @@
     renderGantt();
     renderSprints();
     renderDevopsMeta();
+    renderShowcaseState();
+  }
+
+  function renderShowcaseState() {
+    var p = state.bundle.project || {};
+    var sc = p.showcase || null;
+    var badge = $('pmShowcaseBadge');
+    var statusText = $('pmShowcaseStatusText');
+    var noteEl = $('pmShowcaseNote');
+    var reopenBtn = $('pmReopenBtn');
+    var previewLink = $('pmShowcasePreviewLink');
+
+    if (badge) {
+      if (p.status === 'completed' && sc) {
+        badge.style.display = 'inline-flex';
+        if (sc.approval_status === 'approved') {
+          badge.className = 'pm-status-pill is-running';
+          badge.textContent = '🏁 已完工 · 已上架首页';
+        } else if (sc.approval_status === 'rejected') {
+          badge.className = 'pm-status-pill is-error';
+          badge.textContent = '🏁 展示已驳回';
+        } else {
+          badge.className = 'pm-status-pill';
+          badge.textContent = '🏁 已完工 · 待管理员审批';
+        }
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+    if (statusText) {
+      if (!sc || p.status !== 'completed') statusText.textContent = '尚未提交完工（提交后需管理员审批才能展示在首页「网站页面」）';
+      else if (sc.approval_status === 'approved') statusText.textContent = '✅ 已通过管理员审批，当前已在首页「网站页面」公开展示';
+      else if (sc.approval_status === 'rejected') statusText.textContent = '❌ 管理员已驳回或下架，可修改后重新提交审批';
+      else statusText.textContent = '⏳ 已提交完工，等待超级管理员审批后自动展示在首页';
+    }
+    if (noteEl) {
+      if (sc && sc.review_note) {
+        noteEl.textContent = '审批备注：' + sc.review_note;
+        noteEl.style.display = 'block';
+      } else {
+        noteEl.style.display = 'none';
+      }
+    }
+    if (reopenBtn) {
+      reopenBtn.style.display = (p.status === 'completed') ? '' : 'none';
+    }
+    if (previewLink) {
+      if (sc && sc.demo_url) {
+        previewLink.href = sc.demo_url;
+        previewLink.style.display = '';
+      } else {
+        previewLink.style.display = 'none';
+      }
+    }
+    if (sc) {
+      if ($('pmShowcaseTitle') && !$('pmShowcaseTitle').value) $('pmShowcaseTitle').value = sc.showcase_title || p.name || '';
+      if ($('pmShowcaseUrl') && !$('pmShowcaseUrl').value) $('pmShowcaseUrl').value = sc.demo_url || '';
+      if ($('pmShowcaseSummary') && !$('pmShowcaseSummary').value) $('pmShowcaseSummary').value = sc.showcase_summary || '';
+    }
   }
 
   function renderBoard() {
@@ -600,6 +659,71 @@
       }).then(function (r) {
         if (r && r.success) { $('pmEnvKey').value = ''; $('pmEnvVal').value = ''; loadRuntimeAndEnv(); toast('已加密保存'); }
         else toast((r && r.error) || '保存失败');
+      });
+    });
+  }
+
+  if ($('pmCompleteBtn')) {
+    $('pmCompleteBtn').addEventListener('click', function () {
+      var btn = $('pmCompleteBtn');
+      btn.disabled = true;
+      btn.textContent = '提交中…';
+      api('/projects/api/' + projectId + '/complete', {
+        method: 'POST',
+        body: {
+          showcase_title: $('pmShowcaseTitle').value.trim(),
+          showcase_summary: $('pmShowcaseSummary').value.trim(),
+          demo_url: $('pmShowcaseUrl').value.trim()
+        }
+      }).then(function (r) {
+        btn.disabled = false;
+        btn.textContent = '🏁 标记完工并提交审批';
+        if (r && r.success) {
+          toast('已标记完工并提交管理员审批');
+          reloadWorkspace();
+        } else {
+          toast((r && r.error) || '提交失败');
+        }
+      });
+    });
+  }
+
+  if ($('pmReopenBtn')) {
+    $('pmReopenBtn').addEventListener('click', function () {
+      api('/projects/api/' + projectId + '/reopen', { method: 'POST' }).then(function (r) {
+        if (r && r.success) {
+          toast('已撤回完工状态，项目恢复进行中');
+          reloadWorkspace();
+        } else {
+          toast((r && r.error) || '操作失败');
+        }
+      });
+    });
+  }
+
+  if ($('pmDeleteProjectBtn')) {
+    $('pmDeleteProjectBtn').addEventListener('click', function () {
+      var btn = $('pmDeleteProjectBtn');
+      if (!btn.dataset.armed) {
+        btn.dataset.armed = '1';
+        btn.textContent = '⚠️ 再次点击确认永久删除';
+        setTimeout(function () {
+          if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '🗑️ 删除此协作项目'; }
+        }, 6000);
+        return;
+      }
+      delete btn.dataset.armed;
+      btn.disabled = true;
+      btn.textContent = '删除中…';
+      api('/projects/api/' + projectId, { method: 'DELETE' }).then(function (r) {
+        if (r && r.success) {
+          toast('协作项目已删除，正在返回列表…');
+          setTimeout(function () { location.href = '/projects'; }, 400);
+        } else {
+          btn.disabled = false;
+          btn.textContent = '🗑️ 删除此协作项目';
+          toast((r && r.error) || '删除失败');
+        }
       });
     });
   }

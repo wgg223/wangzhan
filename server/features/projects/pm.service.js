@@ -107,6 +107,16 @@ function enrichProjectSummary(db, p, user) {
   ) || { total: 0, done: 0, overdue: 0 };
   const memberCount = (queryOne(db, 'SELECT COUNT(*) AS c FROM pm_members WHERE project_id = ?', [p.id]) || {}).c || 0;
   const rt = queryOne(db, 'SELECT runtime_type, port, status, preview_public FROM pm_runtime_configs WHERE project_id = ?', [p.id]);
+  let showcase = null;
+  try {
+    showcase = queryOne(
+      db,
+      'SELECT id, project_id, showcase_title, showcase_summary, demo_url, approval_status, submitted_by, submitted_at, reviewed_by, reviewed_at, review_note, sort_order, updated_at FROM pm_project_showcases WHERE project_id = ?',
+      [p.id]
+    );
+  } catch (e) {
+    showcase = null;
+  }
   const total = Number(taskStats.total || 0);
   const done = Number(taskStats.done || 0);
   return {
@@ -133,6 +143,7 @@ function enrichProjectSummary(db, p, user) {
     task_overdue: Number(taskStats.overdue || 0),
     progress: total > 0 ? Math.round((done / total) * 100) : 0,
     runtime: rt || { runtime_type: 'auto', port: 0, status: 'stopped', preview_public: 0 },
+    showcase: showcase || null,
     created_at: p.created_at,
     updated_at: p.updated_at
   };
@@ -708,6 +719,182 @@ function addProjectLink(db, projectId, user, payload = {}) {
   return queryOne(db, 'SELECT * FROM pm_links WHERE id = ?', [res.lastInsertRowid]);
 }
 
+function validateDemoUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s || s.length > 400 || /[\r\n\t\0]/.test(s)) return '';
+  if (/^https?:\/\/[a-zA-Z0-9][^\s]*$/i.test(s)) return s;
+  if (/^\/projects\/app\/[A-Za-z0-9_-]+(?:\/[^\s]*)?$/.test(s)) return s;
+  return '';
+}
+
+function completeProjectAndSubmitShowcase(db, projectId, user, payload = {}) {
+  const proj = queryOne(db, 'SELECT * FROM pm_projects WHERE id = ?', [projectId]);
+  if (!proj) throw Object.assign(new Error('项目不存在'), { status: 404 });
+
+  const rt = queryOne(db, 'SELECT status, port, runtime_type FROM pm_runtime_configs WHERE project_id = ?', [projectId]);
+  let demoUrl = '';
+  if (payload.demo_url !== undefined && String(payload.demo_url).trim() !== '') {
+    demoUrl = validateDemoUrl(payload.demo_url);
+    if (!demoUrl) {
+      throw Object.assign(new Error('体验地址仅支持 http(s):// 网址或站内预览路径 /projects/app/<Key>/'), { status: 400 });
+    }
+  } else if (rt && (rt.status === 'running' || Number(rt.port) > 0 || proj.github_url)) {
+    demoUrl = `/projects/app/${proj.project_key}/`;
+  } else if (proj.github_url) {
+    demoUrl = validateDemoUrl(proj.github_url);
+  }
+  if (!demoUrl) {
+    throw Object.assign(new Error('请填写可访问的项目体验网址（如 https://... 或 /projects/app/' + proj.project_key + '/）'), { status: 400 });
+  }
+
+  const title = String(payload.showcase_title || proj.name || '').trim().slice(0, 80) || proj.name;
+  const summary = String(payload.showcase_summary !== undefined ? payload.showcase_summary : (proj.description || '')).trim().slice(0, 400);
+
+  db.run("UPDATE pm_projects SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [projectId]);
+  db.run(
+    `INSERT INTO pm_project_showcases (
+      project_id, showcase_title, showcase_summary, demo_url, approval_status,
+      submitted_by, submitted_at, reviewed_by, reviewed_at, review_note, updated_at
+    ) VALUES (?, ?, ?, ?, 'pending', ?, CURRENT_TIMESTAMP, NULL, NULL, '', CURRENT_TIMESTAMP)
+    ON CONFLICT(project_id) DO UPDATE SET
+      showcase_title = excluded.showcase_title,
+      showcase_summary = excluded.showcase_summary,
+      demo_url = excluded.demo_url,
+      approval_status = 'pending',
+      submitted_by = excluded.submitted_by,
+      submitted_at = CURRENT_TIMESTAMP,
+      reviewed_by = NULL,
+      reviewed_at = NULL,
+      review_note = '',
+      updated_at = CURRENT_TIMESTAMP`,
+    [projectId, title, summary, demoUrl, user.id]
+  );
+
+  recordActivity(db, projectId, null, user.id, 'project_completed', { title, demoUrl });
+
+  // 通知所有超级管理员审核上线首页展示
+  const admins = queryAll(db, "SELECT id FROM users WHERE role = 'super_admin'");
+  for (const adm of admins) {
+    if (Number(adm.id) === Number(user.id)) continue;
+    try {
+      createNotification(db, {
+        userId: adm.id,
+        type: 'project_showcase',
+        title: `项目完工待审批：${title}`,
+        content: `协作项目「${proj.name}」（${proj.project_key}）已申请完工展示至网站首页，体验地址：${demoUrl}`,
+        fromUserId: user.id,
+        targetType: 'project_showcase',
+        targetId: String(projectId)
+      });
+    } catch (e) { /* ignore single notification error */ }
+  }
+
+  saveDatabase();
+  const updated = queryOne(db, 'SELECT * FROM pm_projects WHERE id = ?', [projectId]);
+  return enrichProjectSummary(db, updated, user);
+}
+
+function reopenProject(db, projectId, user) {
+  const proj = queryOne(db, 'SELECT * FROM pm_projects WHERE id = ?', [projectId]);
+  if (!proj) throw Object.assign(new Error('项目不存在'), { status: 404 });
+  db.run("UPDATE pm_projects SET status = 'active', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [projectId]);
+  db.run('DELETE FROM pm_project_showcases WHERE project_id = ?', [projectId]);
+  recordActivity(db, projectId, null, user.id, 'project_reopened', {});
+  saveDatabase();
+  const updated = queryOne(db, 'SELECT * FROM pm_projects WHERE id = ?', [projectId]);
+  return enrichProjectSummary(db, updated, user);
+}
+
+function reviewProjectShowcase(db, projectId, reviewer, payload = {}) {
+  const proj = queryOne(db, 'SELECT * FROM pm_projects WHERE id = ?', [projectId]);
+  if (!proj) throw Object.assign(new Error('项目不存在'), { status: 404 });
+  const showcase = queryOne(db, 'SELECT * FROM pm_project_showcases WHERE project_id = ?', [projectId]);
+  if (!showcase) throw Object.assign(new Error('该项目尚未提交完工展示审批'), { status: 404 });
+
+  const action = String(payload.action || '').trim();
+  const note = String(payload.review_note || '').trim().slice(0, 300);
+  if (!['approve', 'reject', 'offline'].includes(action)) {
+    throw Object.assign(new Error('无效审批操作'), { status: 400 });
+  }
+
+  const nextStatus = action === 'approve' ? 'approved' : 'rejected';
+  db.run(
+    `UPDATE pm_project_showcases
+        SET approval_status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP, review_note = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE project_id = ?`,
+    [nextStatus, reviewer.id, note, projectId]
+  );
+
+  // 审核通过且为站内托管预览地址时，自动开启免登录公开预览便于首页访客直接体验
+  if (action === 'approve' && String(showcase.demo_url || '').startsWith('/projects/app/')) {
+    db.run(
+      'INSERT OR IGNORE INTO pm_runtime_configs (project_id, runtime_type, auto_start, preview_public, env_scope, status) VALUES (?, ?, 1, 1, ?, ?)',
+      [projectId, 'auto', 'prod', 'stopped']
+    );
+    db.run('UPDATE pm_runtime_configs SET preview_public = 1, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?', [projectId]);
+  }
+
+  const recipients = new Set([Number(proj.owner_id), Number(showcase.submitted_by)].filter(n => Number.isInteger(n) && n > 0));
+  recipients.delete(Number(reviewer.id));
+  const labelMap = { approve: '已通过并展示于网站首页', reject: '审批未通过（已驳回）', offline: '已从首页下架' };
+  for (const uid of recipients) {
+    try {
+      createNotification(db, {
+        userId: uid,
+        type: 'project_showcase',
+        title: `项目展示审批结果：${showcase.showcase_title}`,
+        content: `您的完工项目「${proj.name}」${labelMap[action]}${note ? '，备注：' + note : ''}`,
+        fromUserId: reviewer.id,
+        targetType: 'project_showcase',
+        targetId: String(projectId)
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  recordActivity(db, projectId, null, reviewer.id, 'showcase_' + action, { note });
+  saveDatabase();
+  const updated = queryOne(db, 'SELECT * FROM pm_projects WHERE id = ?', [projectId]);
+  return enrichProjectSummary(db, updated, reviewer);
+}
+
+function listApprovedShowcases(db) {
+  return queryAll(
+    db,
+    `SELECT s.id, s.project_id, s.showcase_title, s.showcase_summary, s.demo_url, s.reviewed_at, s.sort_order,
+            p.project_key, p.name, p.icon, p.color, p.updated_at,
+            r.status AS runtime_status, r.port AS runtime_port
+       FROM pm_project_showcases s
+       JOIN pm_projects p ON p.id = s.project_id
+       LEFT JOIN pm_runtime_configs r ON r.project_id = p.id
+      WHERE s.approval_status = 'approved' AND p.status = 'completed'
+      ORDER BY s.sort_order ASC, s.reviewed_at DESC, s.id DESC`
+  );
+}
+
+function deleteProject(db, projectId, actor) {
+  const proj = queryOne(db, 'SELECT id, project_key, name FROM pm_projects WHERE id = ?', [projectId]);
+  if (!proj) throw Object.assign(new Error('项目不存在'), { status: 404 });
+  // 显式清理可能未开启外键级联的 SQLite 旧连接子表
+  db.run('DELETE FROM pm_project_showcases WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_task_assignees WHERE task_id IN (SELECT id FROM pm_tasks WHERE project_id = ?)', [projectId]);
+  db.run('DELETE FROM pm_task_dependencies WHERE task_id IN (SELECT id FROM pm_tasks WHERE project_id = ?)', [projectId]);
+  db.run('DELETE FROM pm_task_comments WHERE task_id IN (SELECT id FROM pm_tasks WHERE project_id = ?)', [projectId]);
+  db.run('DELETE FROM pm_tasks WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_columns WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_milestones WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_sprints WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_members WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_links WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_automation_rules WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_activities WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_env_vars WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_deployments WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_runtime_configs WHERE project_id = ?', [projectId]);
+  db.run('DELETE FROM pm_projects WHERE id = ?', [projectId]);
+  saveDatabase();
+  return { deleted: true, id: proj.id, project_key: proj.project_key, name: proj.name, deletedBy: actor ? actor.id : null };
+}
+
 module.exports = {
   ROLE_LEVEL,
   COL_CATEGORIES,
@@ -729,5 +916,11 @@ module.exports = {
   exportProject,
   toggleProjectShare,
   getPublicSharedProject,
-  addProjectLink
+  addProjectLink,
+  validateDemoUrl,
+  completeProjectAndSubmitShowcase,
+  reopenProject,
+  reviewProjectShowcase,
+  listApprovedShowcases,
+  deleteProject
 };

@@ -14,7 +14,8 @@ const { queryAll, queryOne, saveDatabase } = require('../../../core/db/database'
 const { getSettings } = require('../../../core/utils/settings');
 const characterCards = require('./characters');
 
-const MAX_PACK_BYTES = 50 * 1024 * 1024; // 50MB
+const MAX_PACK_BYTES = 1024 * 1024 * 1024; // 1GB（支持分片上传与断点续传）
+const MAX_CHUNK_BYTES = 5 * 1024 * 1024;   // 单片 ≤ 5MB
 const DEFAULT_EXPIRE_DAYS = 15;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -311,12 +312,106 @@ function cleanupExpiredTransferPacks(db) {
   }
 }
 
+function ensureChunkTable(db) {
+  if (!db) return;
+  db.run(`CREATE TABLE IF NOT EXISTS ai_transfer_chunks (
+    upload_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    filename TEXT DEFAULT '',
+    total_chunks INTEGER DEFAULT 0,
+    received_json TEXT DEFAULT '[]',
+    total_bytes INTEGER DEFAULT 0,
+    temp_dir TEXT DEFAULT '',
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`);
+}
+
+function initChunkUpload(db, userId, { filename = 'pack.json', totalChunks = 1, totalBytes = 0 } = {}) {
+  ensureChunkTable(db);
+  const chunks = Math.max(1, Math.min(parseInt(totalChunks, 10) || 1, 250));
+  const bytes = Math.max(0, parseInt(totalBytes, 10) || 0);
+  if (bytes > MAX_PACK_BYTES) throw Object.assign(new Error('迁移包超过 1GB 上限'), { status: 413 });
+  const uploadId = crypto.randomBytes(12).toString('hex');
+  const tempDir = path.join(getPacksDir(), 'chunks', uploadId);
+  fs.mkdirSync(tempDir, { recursive: true });
+  const expires = computeExpiresUtc(1);
+  db.run(`INSERT INTO ai_transfer_chunks (upload_id, user_id, filename, total_chunks, received_json, total_bytes, temp_dir, expires_at)
+    VALUES (?, ?, ?, ?, '[]', ?, ?, ?)`,
+  [uploadId, userId, String(filename || 'pack.json').slice(0, 120), chunks, bytes, tempDir, expires]);
+  saveDatabase();
+  return { upload_id: uploadId, total_chunks: chunks, max_chunk_bytes: MAX_CHUNK_BYTES, expires_at: expires };
+}
+
+function writeChunkPart(db, userId, uploadId, index, buf) {
+  ensureChunkTable(db);
+  const row = queryOne(db, 'SELECT * FROM ai_transfer_chunks WHERE upload_id = ? AND user_id = ?', [String(uploadId || ''), userId]);
+  if (!row) throw Object.assign(new Error('分片上传会话不存在'), { status: 404 });
+  const idx = parseInt(index, 10);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= row.total_chunks) {
+    throw Object.assign(new Error('分片索引越界'), { status: 400 });
+  }
+  if (!buf || !buf.length || buf.length > MAX_CHUNK_BYTES) {
+    throw Object.assign(new Error('单片大小无效（需 ≤ 5MB）'), { status: 400 });
+  }
+  const partPath = path.join(row.temp_dir, `part-${idx}.bin`);
+  fs.writeFileSync(partPath, buf);
+  let received = [];
+  try { received = JSON.parse(row.received_json || '[]'); } catch (e) { received = []; }
+  if (!received.includes(idx)) received.push(idx);
+  received.sort((a, b) => a - b);
+  db.run('UPDATE ai_transfer_chunks SET received_json = ? WHERE upload_id = ?', [JSON.stringify(received), row.upload_id]);
+  saveDatabase();
+  return { upload_id: row.upload_id, received_count: received.length, total_chunks: row.total_chunks };
+}
+
+function completeChunkUpload(db, userId, uploadId, expectedSha256) {
+  ensureChunkTable(db);
+  const row = queryOne(db, 'SELECT * FROM ai_transfer_chunks WHERE upload_id = ? AND user_id = ?', [String(uploadId || ''), userId]);
+  if (!row) throw Object.assign(new Error('分片上传会话不存在'), { status: 404 });
+  let received = [];
+  try { received = JSON.parse(row.received_json || '[]'); } catch (e) { received = []; }
+  if (received.length !== row.total_chunks) {
+    throw Object.assign(new Error(`分片不完整（已收到 ${received.length}/${row.total_chunks}）`), { status: 400 });
+  }
+  const mergedPath = path.join(getPacksDir(), `merged-${row.upload_id}.json`);
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(mergedPath, 'w');
+  let totalSize = 0;
+  try {
+    for (let i = 0; i < row.total_chunks; i++) {
+      const partPath = path.join(row.temp_dir, `part-${i}.bin`);
+      const data = fs.readFileSync(partPath);
+      totalSize += data.length;
+      if (totalSize > MAX_PACK_BYTES) throw Object.assign(new Error('合并后超过 1GB 上限'), { status: 413 });
+      hash.update(data);
+      fs.writeSync(fd, data);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const actualSha = hash.digest('hex');
+  if (expectedSha256 && actualSha.toLowerCase() !== String(expectedSha256).toLowerCase()) {
+    try { fs.unlinkSync(mergedPath); } catch (e) { /* ignore */ }
+    throw Object.assign(new Error('SHA-256 校验失败，文件可能已损坏'), { status: 400 });
+  }
+  try { fs.rmSync(row.temp_dir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  db.run('DELETE FROM ai_transfer_chunks WHERE upload_id = ?', [row.upload_id]);
+  saveDatabase();
+  return { merged_path: mergedPath, byte_size: totalSize, sha256: actualSha };
+}
+
 module.exports = {
   MAX_PACK_BYTES,
+  MAX_CHUNK_BYTES,
   createTransferPack,
   findPackByCode,
   readPackPayload,
   importTransferPack,
   cleanupExpiredTransferPacks,
+  initChunkUpload,
+  writeChunkPart,
+  completeChunkUpload,
   sha256Of
 };

@@ -505,7 +505,7 @@ router.get('/characters/api/mine', requireAuthJson, (req, res) => {
 
 const cardUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024, files: 50 },
+  limits: { fileSize: 25 * 1024 * 1024, files: 50 },
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
     if (ext !== '.json' && ext !== '.png') return cb(new Error('仅支持 .json / .png 角色卡'));

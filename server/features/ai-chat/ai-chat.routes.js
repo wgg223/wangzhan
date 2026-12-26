@@ -38,6 +38,7 @@ const uiTemplates = require('./services/ui-templates');
 const autoIllust = require('./services/auto-illust');
 const workshopService = require('./services/workshop');
 const transferPackService = require('./services/transfer-pack');
+const roleMedia = require('./services/role-media');
 const { cachedQuery } = require('../../core/utils/common');
 
 // ============ AI 聊天模块 ============
@@ -57,7 +58,8 @@ function csrfCheck(req, res, next) {
   next();
 }
 
-const WORLD_BOOK_POSITIONS = ['system_top', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
+const WORLD_BOOK_POSITIONS = ['system_top', 'global_note', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
+const contextProfileSvc = require('./services/context-profile');
 
 // 角色卡导出权限（高危权限 aichat.export，超管直通）；从广场导入的卡另在服务层拒绝导出
 function canExportRoleCards(req, res) {
@@ -75,12 +77,9 @@ function visibleRole(db, id, userId) {
   return queryOne(db, `SELECT * FROM ai_roles WHERE id = ? AND ${ROLE_VISIBLE_WHERE}`, [id, userId, userId]);
 }
 
-// 角色卡世界书待注入数据（会话尚未处理过、且所选角色带 lorebook 时返回）
-function pendingBookFor(db, conv, userId) {
-  if (!conv || !conv.role_id || conv.book_imported) return null;
-  const role = queryOne(db, 'SELECT id, name, world_book FROM ai_roles WHERE id = ? AND (is_official = 1 OR user_id = ?)',
-    [conv.role_id, userId]);
-  return role ? characterCards.pendingBookView(role) : null;
+// 角色卡世界书已升级为「角色作用域实时自动生效」，不再强制阻塞弹窗要求复制 800+ 行入库
+function pendingBookFor() {
+  return null;
 }
 
 // AI 聊天页面（独立页面，不使用主站布局）
@@ -134,6 +133,7 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
   // 导出角色卡为独立高危权限；导入他人分享的卡永远不可导出（防内容外溢）
   const canExportCards = user.role === 'super_admin' || hasPermKey(res.locals.userPermissions || [], 'aichat.export');
   const canGenerateImage = user.role === 'super_admin' || hasPermKey(res.locals.userPermissions || [], 'imagegen.use');
+  roleMedia.seedDemoInteractiveRole(db);
   const conversations = queryAll(db, `SELECT id, title, model, role_id, system_prompt, status, message_count,
       memory_enabled, memory_mode, rag_enabled, current_branch_id, updated_at,
       gen_temperature, gen_top_p, gen_top_k, gen_frequency_penalty, gen_presence_penalty, gen_max_tokens,
@@ -141,13 +141,33 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
     FROM ai_conversations WHERE user_id = ? ORDER BY (status = 'pinned') DESC, updated_at DESC, id DESC`, [user.id]);
   const roleRows = queryAll(db, `SELECT * FROM ai_roles WHERE ${ROLE_VISIBLE_WHERE}
     ORDER BY is_official DESC, sort_order ASC, id ASC`, [user.id, user.id]);
+  const mediaExtMap = roleMedia.getRoleMediaExtMap(db, roleRows.map(r => r.id));
   // 角色卡走 lean 视图：不下发设定/世界书全文（上百张官方卡会撑爆首屏），需要时按 id 拉详情
-  const roles = roleRows.map(r => characterCards.chatRoleView(r, { canExport: canExportCards, lean: true }));
+  const roles = roleRows.map(r => {
+    const view = characterCards.chatRoleView(r, { canExport: canExportCards, lean: true });
+    const ext = mediaExtMap.get(r.id);
+    view.has_intro_video = Boolean(ext && ext.intro_video_url);
+    view.intro_video_url = ext ? (ext.intro_video_url || '') : '';
+    view.intro_video_poster = ext ? (ext.intro_video_poster || '') : '';
+    view.has_interactive_opening = Boolean(ext && ext.opening_config && ext.opening_config.enabled && ext.opening_config.cards && ext.opening_config.cards.length);
+    view.card_regex_count = ext ? (ext.card_regex_scripts || []).length : 0;
+    view.card_ui_template_count = ext ? (ext.card_ui_templates || []).length : 0;
+    return view;
+  });
   const models = queryAll(db, `SELECT id, name, model_key, provider, api_endpoint, api_key, is_default, max_tokens, temperature
     FROM ai_models WHERE user_id = ? ORDER BY is_default DESC, id ASC`, [user.id]);
-  models.forEach(m => { m.has_key = Boolean(m.api_key && m.api_key.indexOf('ENC:') === 0); delete m.api_key; });
+  models.forEach(m => {
+    m.has_key = Boolean(m.api_key && m.api_key.indexOf('ENC:') === 0);
+    delete m.api_key;
+    m.contextProfile = contextProfileSvc.getModelProfile(db, m.id);
+    m.inferredSpec = contextProfileSvc.inferModelContextSpec(m.model_key, m.provider, settings.ai_context_size);
+  });
   const globalModels = queryAll(db, `SELECT id, name, model_key, provider, is_default
     FROM ai_models WHERE user_id IS NULL AND is_enabled = 1 ORDER BY is_default DESC, sort_order ASC, id ASC`);
+  globalModels.forEach(m => {
+    m.contextProfile = contextProfileSvc.getModelProfile(db, m.id);
+    m.inferredSpec = contextProfileSvc.inferModelContextSpec(m.model_key, m.provider, settings.ai_context_size);
+  });
   const providers = queryAll(db, `SELECT provider_key, name, api_base, default_model, models, api_key_url
     FROM ai_chat_providers ORDER BY sort_order ASC, id ASC`);
   providers.forEach(p => {
@@ -156,7 +176,12 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
   });
   const quota = checkQuota(db, user);
   const presets = queryAll(db, 'SELECT * FROM ai_presets WHERE user_id = ? OR is_global = 1 ORDER BY is_global DESC, is_default DESC, id ASC', [user.id]);
+  const stPresetSvcBoot = require('./services/st-preset');
+  presets.forEach(p => { p.sampler_ext = stPresetSvcBoot.getPresetSamplerExt(db, p.id); });
   const promptTemplates = queryAll(db, 'SELECT id, name, content, description, is_global FROM ai_prompt_templates WHERE user_id = ? OR is_global = 1 ORDER BY is_global DESC, sort_order ASC, id ASC', [user.id]);
+  promptTemplates.forEach(t => {
+    t.contextExt = contextProfileSvc.getTemplateContextExt(db, t.id);
+  });
   const regexScripts = queryAll(db, 'SELECT id, name, find_regex, replace_string, flags, placement, enabled, sort_order, min_depth, max_depth FROM ai_regex_scripts WHERE user_id = ? ORDER BY sort_order ASC, id ASC', [user.id]);
   const helpRow = queryOne(db, 'SELECT ai_chat_help_seen, ai_ui_settings FROM users WHERE id = ?', [user.id]);
   const helpSeen = !!(helpRow && helpRow.ai_chat_help_seen);
@@ -210,6 +235,7 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
       modelSlots: getUserModelSlots(db, user.id),
       uiTemplates: uiTemplates.listUiTemplates(db, user.id),
       illustStyles: autoIllust.ILLUST_STYLES,
+      contextPresets: contextProfileSvc.listBuiltinPresets(),
       toolsGlobalEnabled: String(settings.ai_tools_enabled ?? '1') !== '0',
       webSearchGlobalEnabled: String(settings.ai_web_search_enabled ?? '1') !== '0',
       transferEnabled: String(settings.ai_transfer_enabled ?? '1') !== '0',
@@ -429,17 +455,24 @@ router.post('/ai-chat/api/conversations/book-apply', isAuthenticated, hasFronten
     .map(r => String(r.key || '').trim().toLowerCase()));
   let imported = 0;
   let dupSkipped = 0;
-  chosen.forEach(e => {
-    const k = String(e.key || '').trim().toLowerCase();
-    if (k && existing.has(k)) { dupSkipped++; return; }
-    db.run(`INSERT INTO ai_world_book (conversation_id, key, content, position, sort_order, enabled, constant,
-        secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [conv.id, e.key, e.content, e.position, e.sort_order, e.enabled, e.constant,
-      e.secondary_keys, e.selective, e.probability, e.depth]);
-    if (k) existing.add(k);
-    imported++;
-  });
-  db.run('UPDATE ai_conversations SET book_imported = 1 WHERE id = ?', [conv.id]);
+  db.run('BEGIN');
+  try {
+    chosen.forEach(e => {
+      const k = String(e.key || '').trim().toLowerCase();
+      if (k && existing.has(k)) { dupSkipped++; return; }
+      db.run(`INSERT INTO ai_world_book (conversation_id, key, content, position, sort_order, enabled, constant,
+          secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [conv.id, e.key, e.content, e.position, e.sort_order, e.enabled, e.constant,
+        e.secondary_keys, e.selective, e.probability, e.depth]);
+      if (k) existing.add(k);
+      imported++;
+    });
+    db.run('UPDATE ai_conversations SET book_imported = 1 WHERE id = ?', [conv.id]);
+    db.run('COMMIT');
+  } catch (txErr) {
+    try { db.run('ROLLBACK'); } catch (rbErr) { /* ignore */ }
+    return res.status(500).json({ error: '世界书批量写入失败：' + txErr.message });
+  }
   saveDatabase();
   res.json({ success: true, data: { imported, skipped: dupSkipped, total: entries.length, book_name: role.name } });
 });
@@ -568,28 +601,60 @@ router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFronte
 
   // 角色开场白数量（供首条开场白原生左右滑动）
   let greetingCount = 0;
+  let roleMediaExt = null;
+  let roleRegexScripts = [];
   if (!conv.is_group && conv.role_id) {
     const roleRow = queryOne(db, 'SELECT greeting, alternate_greetings FROM ai_roles WHERE id = ?', [conv.role_id]);
     if (roleRow) {
-      const alts = characterCards.strArray(roleRow.alternate_greetings, 2000, 10);
+      const alts = characterCards.strArray(roleRow.alternate_greetings, characterCards.LIMITS.alternate, characterCards.LIMITS.alternateMax);
       greetingCount = (roleRow.greeting ? 1 : 0) + alts.length;
     }
+    roleMediaExt = roleMedia.getRoleMediaExt(db, conv.role_id);
+    roleRegexScripts = (roleMediaExt.card_regex_scripts || []).filter(s => s && s.enabled && (s.placement === 'display' || s.placement === 'both'));
   }
 
-  const branches = queryAll(db, 'SELECT id, name, parent_message_id, created_at FROM ai_branches WHERE conversation_id = ? ORDER BY id ASC', [conv.id]);
-  const rawWb = queryAll(db, 'SELECT id, key, content, position, enabled, constant, sort_order, secondary_keys, selective, probability, depth FROM ai_world_book WHERE conversation_id = ? ORDER BY sort_order ASC, id ASC', [conv.id]);
-  const timingMap = rpService.getWorldBookTimingMap(db, conv.id);
-  const worldBook = rawWb.map(e => Object.assign({}, e, timingMap.get(e.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 }));
+  const rawBranches = queryAll(db, 'SELECT id, name, parent_message_id, created_at FROM ai_branches WHERE conversation_id = ? ORDER BY id ASC', [conv.id]);
+  const msgCountRows = queryAll(db, 'SELECT branch_id, COUNT(*) AS cnt, COALESCE(SUM(LENGTH(content)), 0) AS chars FROM ai_messages WHERE conversation_id = ? GROUP BY branch_id', [conv.id]);
+  const msgCountMap = new Map(msgCountRows.map(r => [r.branch_id || 0, r.cnt]));
+  const msgCharsMap = new Map(msgCountRows.map(r => [r.branch_id || 0, r.chars || 0]));
+  const branches = rawBranches.map(b => {
+    const parentMsg = b.parent_message_id ? queryOne(db, 'SELECT branch_id, content FROM ai_messages WHERE id = ?', [b.parent_message_id]) : null;
+    const parentBranchId = parentMsg ? (parentMsg.branch_id || 0) : 0;
+    const forkFloorRow = b.parent_message_id
+      ? queryOne(db, 'SELECT COUNT(*) AS c FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id <= ?', [conv.id, parentBranchId, b.parent_message_id])
+      : null;
+    return Object.assign({}, b, {
+      parent_branch_id: parentBranchId,
+      fork_floor: forkFloorRow ? Number(forkFloorRow.c) || 0 : 0,
+      fork_preview: parentMsg ? String(parentMsg.content || '').slice(0, 60) : '',
+      msg_count: msgCountMap.get(b.id) || 0,
+      word_count: msgCharsMap.get(b.id) || 0
+    });
+  });
+  const { getWorldBook, getRoleLiveWorldBookEntries, getRole } = require('./services/context');
+  const { resolveModel } = require('./services/provider');
+  const worldBook = getWorldBook(db, conv.id, { includeDisabled: true }).map(e =>
+    Object.assign({}, e, rpService.getWorldBookTimingMap(db, conv.id).get(e.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 })
+  );
+  const roleForWb = (!conv.is_group && conv.role_id) ? getRole(db, conv.role_id) : null;
+  const roleWorldBook = roleForWb ? getRoleLiveWorldBookEntries(db, conv, roleForWb, { includeDisabled: true }) : [];
+  const modelInfoForCtx = resolveModel(db, user.id, conv.model);
+  const contextProfile = contextProfileSvc.resolveContextProfile(db, conv, modelInfoForCtx, getSettings(db));
   const summaries = queryAll(db, "SELECT id, content, created_at FROM ai_memories WHERE conversation_id = ? AND type = 'summary' ORDER BY id ASC", [conv.id]);
   const rpConfig = rpService.getConvRpConfig(db, conv.id);
+  const rpRules = roleMedia.getConvRpRules(db, conv.id);
   const advConfig = advancedConfig.getConvAdvancedConfig(db, conv.id);
+  const stPresetSvcMsg = require('./services/st-preset');
+  conv.sampler_ext = stPresetSvcMsg.getConvSamplerExt(db, conv.id);
   const uiStates = uiTemplates.getConvUiStates(db, conv.id, branchId);
   const illustMap = autoIllust.getMessageIllustMap(db, messages.map(m => m.id));
   messages.forEach(m => {
     const ill = illustMap.get(m.id);
     if (ill && ill.length) m.illustrations = ill;
   });
-  res.json({ success: true, data: { conversation: conv, messages, branches, worldBook, summaries, rpConfig, advConfig, uiStates, greetingCount, hasMore, totalMessages } });
+  const mainBranchMsgCount = msgCountMap.get(0) || 0;
+  const mainBranchWordCount = msgCharsMap.get(0) || 0;
+  res.json({ success: true, data: { conversation: conv, messages, branches, mainBranchMsgCount, mainBranchWordCount, worldBook, roleWorldBook, contextProfile, summaries, rpConfig, rpRules, advConfig, uiStates, roleMediaExt, roleRegexScripts, greetingCount, hasMore, totalMessages } });
 });
 
 // 流式响应公共封装（SSE + 心跳 + 客户端断开中止）
@@ -639,6 +704,7 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
     const result = await aiChatService.sendMessage(db, user, conv, String(req.body.content || ''), {
       stream: streamEnabled,
       signal,
+      cardInteraction: String(req.body.card_interaction || '').trim(),
       speakerRoleId: parseInt(req.body.speaker_role_id, 10) || undefined,
       quotedMessageId: parseInt(req.body.quoted_message_id, 10) || null,
       attachments: Array.isArray(req.body.attachments) ? req.body.attachments : [],
@@ -657,7 +723,7 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
       }) : undefined
     });
     if (result.noReply) {
-      sendEvent('done', { noReply: true });
+      sendEvent('done', { noReply: true, userMessages: result.userMessages || [] });
       return;
     }
     if (!isGroup) {
@@ -669,7 +735,7 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
         uiStates: result.uiStates || null, illustAnchors: result.illustAnchors || [], toolTrace: result.toolTrace || []
       });
     }
-    sendEvent('done', { aborted: !!result.aborted });
+    sendEvent('done', { aborted: !!result.aborted, userMessages: result.userMessages || [] });
   });
 });
 
@@ -790,7 +856,7 @@ router.post('/ai-chat/api/messages/greeting-swipe', isAuthenticated, hasFrontend
   if (!role) return res.status(404).json({ error: '角色不存在' });
   const list = [];
   if (role.greeting) list.push(role.greeting);
-  characterCards.strArray(role.alternate_greetings, 2000, 10).forEach(g => { if (g) list.push(g); });
+  characterCards.strArray(role.alternate_greetings, characterCards.LIMITS.alternate, characterCards.LIMITS.alternateMax).forEach(g => { if (g) list.push(g); });
   if (!list.length) return res.status(400).json({ error: '该角色暂无开场白' });
   const idx = ((parseInt(req.body.index, 10) || 0) % list.length + list.length) % list.length;
   const persona = rpService.resolvePersona(db, user.id, conv.id);
@@ -893,7 +959,7 @@ router.post('/ai-chat/api/personas/delete', isAuthenticated, hasFrontendPermissi
 
 const aiAvatarUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 4 * 1024 * 1024 }
+  limits: { fileSize: 20 * 1024 * 1024 }
 });
 
 function detectImageExtByMagic(buf) {
@@ -909,7 +975,7 @@ function detectImageExtByMagic(buf) {
 router.post('/ai-chat/api/media/upload', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   aiAvatarUpload.single('file')(req, res, (err) => {
     if (err) {
-      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? '图片大小不能超过 4MB' : ('上传失败: ' + err.message) });
+      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? '图片大小不能超过 20MB' : ('上传失败: ' + err.message) });
     }
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ error: '请选择要上传的图片' });
@@ -928,6 +994,79 @@ router.post('/ai-chat/api/media/upload', isAuthenticated, hasFrontendPermission(
       res.status(500).json({ error: '保存图片失败: ' + writeErr.message });
     }
   });
+});
+
+// 角色开局视频上传（MP4 / WebM，最大 30MB，魔数严格校验）
+const aiVideoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 30 * 1024 * 1024 }
+});
+
+router.post('/ai-chat/api/media/video-upload', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  aiVideoUpload.single('file')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? '视频大小不能超过 30MB' : ('上传失败: ' + err.message) });
+    }
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: '请选择要上传的视频文件（MP4 / WebM）' });
+    }
+    const ext = roleMedia.detectVideoExtByMagic(req.file.buffer);
+    if (!ext) {
+      return res.status(400).json({ error: '仅支持合法的 MP4 / WebM 视频文件' });
+    }
+    try {
+      const dir = path.join(appRoot.uploadsDir, 'ai-videos');
+      fs.mkdirSync(dir, { recursive: true });
+      const filename = `${req.session.user.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+      fs.writeFileSync(path.join(dir, filename), req.file.buffer);
+      res.json({
+        success: true,
+        data: {
+          url: '/uploads/ai-videos/' + filename,
+          mime: ext === 'webm' ? 'video/webm' : 'video/mp4',
+          size: req.file.buffer.length
+        }
+      });
+    } catch (writeErr) {
+      res.status(500).json({ error: '保存视频失败: ' + writeErr.message });
+    }
+  });
+});
+
+// 角色媒体扩展读写（开局视频 / 可视化互动开场网格 / 卡内正则 / 卡内 UI 模板）
+router.get('/ai-chat/api/roles/:id(\\d+)/media-ext', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const role = visibleRole(db, parseInt(req.params.id, 10), req.session.user.id);
+  if (!role) return res.status(404).json({ error: '角色不存在' });
+  res.json({ success: true, data: roleMedia.getRoleMediaExt(db, role.id) });
+});
+
+router.post('/ai-chat/api/roles/:id(\\d+)/media-ext', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatRoleLimiter, (req, res) => {
+  const db = req.db;
+  const user = req.session.user;
+  const role = queryOne(db, 'SELECT * FROM ai_roles WHERE id = ?', [parseInt(req.params.id, 10)]);
+  if (!role) return res.status(404).json({ error: '角色不存在' });
+  if (role.user_id !== user.id && user.role !== 'super_admin') {
+    return res.status(403).json({ error: '无权修改该角色的媒体与开场配置' });
+  }
+  try {
+    const saved = roleMedia.saveRoleMediaExt(db, role.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// 会话级模块化 RP 规则保存
+router.post('/ai-chat/api/conversations/:id(\\d+)/rp-rules', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  try {
+    const saved = roleMedia.saveConvRpRules(req.db, conv.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 router.post('/ai-chat/api/visual-prefs', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
@@ -1021,6 +1160,20 @@ router.post('/ai-chat/api/branches/switch', isAuthenticated, hasFrontendPermissi
   res.json({ success: true });
 });
 
+// 重命名分支
+router.post('/ai-chat/api/branches/rename', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.body.conversation_id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const branchId = parseInt(req.body.branch_id, 10) || 0;
+  const name = String(req.body.name || '').trim().slice(0, 60);
+  if (!branchId || !name) return res.status(400).json({ error: '参数错误' });
+  const br = queryOne(req.db, 'SELECT id FROM ai_branches WHERE id = ? AND conversation_id = ?', [branchId, conv.id]);
+  if (!br) return res.status(404).json({ error: '分支不存在' });
+  req.db.run('UPDATE ai_branches SET name = ? WHERE id = ? AND conversation_id = ?', [name, branchId, conv.id]);
+  saveDatabase();
+  res.json({ success: true, data: { id: branchId, name } });
+});
+
 // 删除分支
 router.post('/ai-chat/api/branches/delete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.body.conversation_id, 10));
@@ -1031,21 +1184,32 @@ router.post('/ai-chat/api/branches/delete', isAuthenticated, hasFrontendPermissi
   res.json({ success: true });
 });
 
-// 世界书列表（附自动识别诊断：哪些条目会被自动常驻 / 自动补了哪些二级触发词）
+// 世界书列表（合并「会话自定义 + 角色卡实时自动生效」并附扩展元数据与智能增强诊断）
 router.get('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
   const db = req.db;
   const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.query.conversation_id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const list = queryAll(db, 'SELECT id, key, content, position, enabled, constant, sort_order, secondary_keys, selective, probability, depth FROM ai_world_book WHERE conversation_id = ? ORDER BY sort_order ASC, id ASC', [conv.id]);
-  const { worldBookConfig } = require('./services/context');
+  const { worldBookConfig, getWorldBook, getRoleLiveWorldBookEntries, getRole } = require('./services/context');
   const worldBookAuto = require('./services/world-book');
   const cfg = worldBookConfig(getSettings(db));
-  const enhanced = worldBookAuto.enhanceEntries(list, { autoSecondary: cfg.autoSecondary, autoConstant: cfg.autoConstant });
+  const convList = getWorldBook(db, conv.id, { includeDisabled: true });
+  const role = conv.role_id ? getRole(db, conv.role_id) : null;
+  const roleEntries = role ? getRoleLiveWorldBookEntries(db, conv, role, { includeDisabled: true }) : [];
+  const mergedForAuto = convList.concat(roleEntries);
+  const enhanced = worldBookAuto.enhanceEntries(mergedForAuto, { autoSecondary: cfg.autoSecondary, autoConstant: cfg.autoConstant });
   const timingMap = rpService.getWorldBookTimingMap(db, conv.id);
-  const data = list.map((row, i) => {
-    const auto = enhanced.entries[i]._auto || { keys: [], constant: false, reason: '' };
+  const data = convList.map((row, i) => {
+    const auto = (enhanced.entries[i] && enhanced.entries[i]._auto) || { keys: [], constant: false, reason: '' };
     const timing = timingMap.get(row.id) || { sticky: 0, cooldown: 0, delay: 0, exclude_recursion: 0 };
     return Object.assign({}, row, timing, {
+      auto_constant: auto.constant,
+      auto_reason: auto.reason,
+      auto_secondary_keys: auto.keys
+    });
+  });
+  const roleData = roleEntries.map((row, i) => {
+    const auto = (enhanced.entries[convList.length + i] && enhanced.entries[convList.length + i]._auto) || { keys: [], constant: false, reason: '' };
+    return Object.assign({}, row, {
       auto_constant: auto.constant,
       auto_reason: auto.reason,
       auto_secondary_keys: auto.keys
@@ -1054,30 +1218,126 @@ router.get('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('ai
   res.json({
     success: true,
     data,
+    roleEntries: roleData,
+    stats: {
+      convCount: data.length,
+      roleCount: roleData.length,
+      totalCount: data.length + roleData.length,
+      roleName: role ? role.name : '',
+      roleId: role ? role.id : null,
+      guardedLargeBook: Boolean(enhanced.guardedLargeBook)
+    },
     auto: {
       enabled: cfg.autoEnhance,
       secondary: cfg.autoSecondary,
       constant: cfg.autoConstant,
+      guardedLargeBook: Boolean(enhanced.guardedLargeBook),
       autoConstantCount: enhanced.autoConstantCount,
       autoSecondaryCount: enhanced.autoSecondaryCount
     }
   });
 });
 
-// 世界书保存（新建/更新）
+// 辅助：写入世界书 ST 高级规则伴随表（P0-2，零 ALTER TABLE）
+function upsertWorldBookRules(db, entryId, payload = {}) {
+  const { ensureWorldBookExtTables } = require('./services/context');
+  ensureWorldBookExtTables(db);
+  const grp = String(payload.inclusion_group || payload.group || '').trim().slice(0, 80);
+  const gw = parseIntSafe(payload.group_weight, 100, 1, 10000);
+  const go = payload.group_override === true || payload.group_override === 1 || payload.group_override === '1' ? 1 : 0;
+  const sl = parseIntSafe(payload.selective_logic, 0, 0, 3);
+  const cs = payload.case_sensitive === true || payload.case_sensitive === 1 || payload.case_sensitive === '1' ? 1 : 0;
+  const ww = payload.match_whole_words === true || payload.match_whole_words === 1 || payload.match_whole_words === '1' ? 1 : 0;
+  const pr = payload.prevent_recursion === true || payload.prevent_recursion === 1 || payload.prevent_recursion === '1' ? 1 : 0;
+  const dr = payload.delay_until_recursion === true || payload.delay_until_recursion === 1 || payload.delay_until_recursion === '1' ? 1 : 0;
+  const ma = parseIntSafe(payload.min_activations, 0, 0, 100);
+  const vz = payload.vectorized === true || payload.vectorized === 1 || payload.vectorized === '1' ? 1 : 0;
+  db.run(`INSERT OR REPLACE INTO ai_world_book_rules
+    (entry_id, inclusion_group, group_weight, group_override, selective_logic, case_sensitive, match_whole_words, prevent_recursion, delay_until_recursion, min_activations, vectorized, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+  [entryId, grp, gw, go, sl, cs, ww, pr, dr, ma, vz]);
+}
+
+// 辅助：写入世界书扩展元数据（零 ALTER TABLE 伴随表）
+function upsertWorldBookExt(db, entryId, payload = {}) {
+  const { ensureWorldBookExtTables } = require('./services/context');
+  ensureWorldBookExtTables(db);
+  const name = String(payload.name || payload.comment || '').trim().slice(0, 200);
+  const useRegex = payload.use_regex === true || payload.use_regex === 1 || payload.use_regex === '1' ? 1 : 0;
+  const rawSd = payload.scan_depth;
+  const scanDepth = (rawSd !== null && rawSd !== undefined && rawSd !== '') ? parseIntSafe(rawSd, 0, 0, 200) : null;
+  const useProb = (payload.use_probability === false || payload.use_probability === 0 || payload.use_probability === '0') ? 0 : 1;
+  const rawRole = String(payload.inject_role || '').trim().toLowerCase();
+  const injectRole = (rawRole === 'user' || rawRole === 'system') ? rawRole : '';
+  const entryUid = String(payload.entry_uid || payload.uid || '').trim().slice(0, 80);
+  const exist = queryOne(db, 'SELECT entry_id FROM ai_world_book_ext WHERE entry_id = ?', [entryId]);
+  if (exist) {
+    db.run(`UPDATE ai_world_book_ext
+      SET name = ?, use_regex = ?, scan_depth = ?, use_probability = ?, inject_role = ?, entry_uid = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE entry_id = ?`,
+    [name, useRegex, scanDepth, useProb, injectRole, entryUid, entryId]);
+  } else {
+    db.run(`INSERT INTO ai_world_book_ext (entry_id, name, use_regex, scan_depth, use_probability, inject_role, entry_uid)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [entryId, name, useRegex, scanDepth, useProb, injectRole, entryUid]);
+  }
+}
+
+// 角色卡实时世界书会话级覆盖（免复制 800+ 行入库，支持单条/批量开关）
+router.post('/ai-chat/api/world-book/role-override', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const roleId = parseInt(req.body.role_id, 10) || conv.role_id;
+  if (!roleId) return res.status(400).json({ error: '当前会话未绑定角色卡' });
+  const { ensureWorldBookExtTables } = require('./services/context');
+  ensureWorldBookExtTables(db);
+  const items = Array.isArray(req.body.items) ? req.body.items : [req.body];
+  let updated = 0;
+  db.run('BEGIN');
+  try {
+    items.slice(0, 2000).forEach(it => {
+      if (!it || !it.entry_uid) return;
+      const uid = String(it.entry_uid).trim().slice(0, 80);
+      const enabled = it.enabled === false || it.enabled === 0 || it.enabled === '0' ? 0 : 1;
+      const pos = it.position && WORLD_BOOK_POSITIONS.includes(it.position) ? it.position : '';
+      const depth = (it.depth !== null && it.depth !== undefined && it.depth !== '') ? parseIntSafe(it.depth, 4, 0, 200) : null;
+      const sortOrder = (it.sort_order !== null && it.sort_order !== undefined && it.sort_order !== '') ? parseIntSafe(it.sort_order, 0, 0, 99999) : null;
+      const exist = queryOne(db, 'SELECT entry_uid FROM ai_conv_wb_overrides WHERE conversation_id = ? AND role_id = ? AND entry_uid = ?', [conv.id, roleId, uid]);
+      if (exist) {
+        db.run(`UPDATE ai_conv_wb_overrides SET enabled = ?, position = ?, depth = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE conversation_id = ? AND role_id = ? AND entry_uid = ?`,
+        [enabled, pos, depth, sortOrder, conv.id, roleId, uid]);
+      } else {
+        db.run(`INSERT INTO ai_conv_wb_overrides (conversation_id, role_id, entry_uid, enabled, position, depth, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [conv.id, roleId, uid, enabled, pos, depth, sortOrder]);
+      }
+      updated++;
+    });
+    db.run('COMMIT');
+  } catch (txErr) {
+    try { db.run('ROLLBACK'); } catch (rbErr) { /* ignore */ }
+    return res.status(500).json({ error: '更新覆盖状态失败：' + txErr.message });
+  }
+  saveDatabase();
+  res.json({ success: true, data: { updated } });
+});
+
+// 世界书保存（新建/更新，同步写入扩展元数据）
 router.post('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const db = req.db;
   const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
 
   const id = parseInt(req.body.id, 10) || 0;
-  const key = String(req.body.key || '').trim().slice(0, 100);
+  const key = String(req.body.key || '').trim().slice(0, 500);
   const content = String(req.body.content || '').trim().slice(0, 20000);
   const position = WORLD_BOOK_POSITIONS.indexOf(req.body.position) !== -1 ? req.body.position : 'before_char';
   const sortOrder = parseInt(req.body.sort_order, 10) || 0;
   const enabled = req.body.enabled === false || req.body.enabled === 0 ? 0 : 1;
   const constant = req.body.constant === true || req.body.constant === 1 || req.body.constant === '1' ? 1 : 0;
-  const secondaryKeys = String(req.body.secondary_keys || '').trim().slice(0, 300);
+  const secondaryKeys = String(req.body.secondary_keys || '').trim().slice(0, 500);
   const selective = req.body.selective === true || req.body.selective === 1 || req.body.selective === '1' ? 1 : 0;
   const probability = parseIntSafe(req.body.probability, 100, 0, 100);
   const depth = parseIntSafe(req.body.depth, 4, 0, 200);
@@ -1098,6 +1358,8 @@ router.post('/ai-chat/api/world-book', isAuthenticated, hasFrontendPermission('a
     targetEntryId = inserted ? inserted.id : 0;
   }
   if (targetEntryId) {
+    upsertWorldBookExt(db, targetEntryId, req.body);
+    upsertWorldBookRules(db, targetEntryId, req.body);
     rpService.saveWorldBookTiming(db, targetEntryId, {
       sticky: req.body.sticky,
       cooldown: req.body.cooldown,
@@ -1154,30 +1416,42 @@ router.post('/ai-chat/api/world-book/import', isAuthenticated, hasFrontendPermis
   const db = req.db;
   const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const entries = Array.isArray(req.body.entries) ? req.body.entries.slice(0, 500) : [];
+  const entries = Array.isArray(req.body.entries) ? req.body.entries.slice(0, 2000) : [];
   if (!entries.length) return res.status(400).json({ error: '没有可导入的条目' });
   const existing = new Set(queryAll(db, 'SELECT key FROM ai_world_book WHERE conversation_id = ?', [conv.id]).map(r => String(r.key).trim().toLowerCase()));
   let imported = 0;
   let skipped = 0;
-  entries.forEach((e, i) => {
-    if (!e || typeof e !== 'object') { skipped++; return; }
-    const key = String(e.key || '').trim().slice(0, 100);
-    const content = String(e.content || '').trim().slice(0, 20000);
-    if (!content || (key && existing.has(key.toLowerCase()))) { skipped++; return; }
-    const position = WORLD_BOOK_POSITIONS.indexOf(e.position) !== -1 ? e.position : 'before_char';
-    const enabled = e.enabled === 0 || e.enabled === false ? 0 : 1;
-    const constant = e.constant === 1 || e.constant === true || e.constant === '1' ? 1 : 0;
-    const sortOrder = parseInt(e.sort_order, 10) || i;
-    const secondaryKeys = String(e.secondary_keys || '').trim().slice(0, 300);
-    const selective = e.selective === 1 || e.selective === true || e.selective === '1' ? 1 : 0;
-    const probability = parseIntSafe(e.probability, 100, 0, 100);
-    const depth = parseIntSafe(e.depth, 4, 0, 200);
-    db.run(`INSERT INTO ai_world_book (conversation_id, key, content, position, sort_order, enabled, constant,
-        secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [conv.id, key, content, position, sortOrder, enabled, constant, secondaryKeys, selective, probability, depth]);
-    if (key) existing.add(key.toLowerCase());
-    imported++;
-  });
+  db.run('BEGIN');
+  try {
+    entries.forEach((e, i) => {
+      if (!e || typeof e !== 'object') { skipped++; return; }
+      const key = String(e.key || '').trim().slice(0, 500);
+      const content = String(e.content || '').trim().slice(0, 20000);
+      if (!content || (key && existing.has(key.toLowerCase()))) { skipped++; return; }
+      const position = WORLD_BOOK_POSITIONS.indexOf(e.position) !== -1 ? e.position : 'before_char';
+      const enabled = e.enabled === 0 || e.enabled === false ? 0 : 1;
+      const constant = e.constant === 1 || e.constant === true || e.constant === '1' ? 1 : 0;
+      const sortOrder = parseInt(e.sort_order, 10) || i;
+      const secondaryKeys = String(e.secondary_keys || '').trim().slice(0, 500);
+      const selective = e.selective === 1 || e.selective === true || e.selective === '1' ? 1 : 0;
+      const probability = parseIntSafe(e.probability, 100, 0, 100);
+      const depth = parseIntSafe(e.depth, 4, 0, 200);
+      db.run(`INSERT INTO ai_world_book (conversation_id, key, content, position, sort_order, enabled, constant,
+          secondary_keys, selective, probability, depth) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [conv.id, key, content, position, sortOrder, enabled, constant, secondaryKeys, selective, probability, depth]);
+      const inserted = queryOne(db, 'SELECT id FROM ai_world_book WHERE id = last_insert_rowid()');
+      if (inserted && inserted.id) {
+        upsertWorldBookExt(db, inserted.id, e);
+        upsertWorldBookRules(db, inserted.id, e);
+      }
+      if (key) existing.add(key.toLowerCase());
+      imported++;
+    });
+    db.run('COMMIT');
+  } catch (txErr) {
+    try { db.run('ROLLBACK'); } catch (rbErr) { /* ignore */ }
+    return res.status(500).json({ error: '世界书批量导入失败：' + txErr.message });
+  }
   saveDatabase();
   res.json({ success: true, data: { imported, skipped } });
 });
@@ -1282,11 +1556,41 @@ router.post('/ai-chat/api/roles', isAuthenticated, hasFrontendPermission('aichat
   columns.map(k => cols[k]).concat([user.id, sourceType, sourceUrl, license]));
 
   const role = queryOne(db, 'SELECT * FROM ai_roles WHERE id = last_insert_rowid()');
+  // 同步写入角色媒体扩展（导入的卡内正则 / UI 模板 / 开局视频 / 互动开场配置）
+  const mediaPatch = {};
+  if (req.body.media_ext && typeof req.body.media_ext === 'object') {
+    Object.assign(mediaPatch, req.body.media_ext);
+  }
+  if (mediaPatch.card_regex_scripts === undefined && Array.isArray(norm.card_regex_scripts) && norm.card_regex_scripts.length) {
+    mediaPatch.card_regex_scripts = norm.card_regex_scripts;
+  }
+  if (mediaPatch.card_ui_templates === undefined && Array.isArray(norm.card_ui_templates) && norm.card_ui_templates.length) {
+    mediaPatch.card_ui_templates = norm.card_ui_templates;
+  }
+  if (mediaPatch.opening_config === undefined && norm.opening_config) {
+    mediaPatch.opening_config = norm.opening_config;
+  }
+  if (norm.intro_video) {
+    if (mediaPatch.intro_video_url === undefined) mediaPatch.intro_video_url = norm.intro_video.intro_video_url;
+    if (mediaPatch.intro_video_poster === undefined) mediaPatch.intro_video_poster = norm.intro_video.intro_video_poster;
+    if (mediaPatch.intro_video_autoplay === undefined) mediaPatch.intro_video_autoplay = norm.intro_video.intro_video_autoplay;
+    if (mediaPatch.intro_video_skippable === undefined) mediaPatch.intro_video_skippable = norm.intro_video.intro_video_skippable;
+  }
+  let mediaExt = null;
+  if (role && Object.keys(mediaPatch).length) {
+    mediaExt = roleMedia.saveRoleMediaExt(db, role.id, mediaPatch);
+  }
   saveDatabase();
-  res.json({ success: true, data: characterCards.chatRoleView(role, { canExport: canExportRoleCards(req, res) }) });
+  const view = characterCards.chatRoleView(role, { canExport: canExportRoleCards(req, res) });
+  view.media_ext = mediaExt || roleMedia.getRoleMediaExt(db, role.id);
+  view.has_intro_video = Boolean(view.media_ext.intro_video_url);
+  view.has_interactive_opening = Boolean(view.media_ext.opening_config && view.media_ext.opening_config.enabled && (view.media_ext.opening_config.cards || []).length);
+  view.card_regex_count = (view.media_ext.card_regex_scripts || []).length;
+  view.card_ui_template_count = (view.media_ext.card_ui_templates || []).length;
+  res.json({ success: true, data: view });
 });
 
-// 导出角色卡（chara_card_v2 JSON，含 character_book）
+// 导出角色卡（chara_card_v2 JSON，含 character_book 与媒体扩展）
 // 双重管控：需 aichat.export 高危权限；从广场导入的卡（source_type='hub'）一律拒绝，防内容外溢
 router.get('/ai-chat/api/roles/export', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
   const db = req.db;
@@ -1304,18 +1608,41 @@ router.get('/ai-chat/api/roles/export', isAuthenticated, hasFrontendPermission('
     user_id: user.id, username: user.username, action: 'export', target_type: 'ai_role',
     target_id: row.id, target_title: row.name, detail: '导出角色卡（chara_card_v2）', ip: req.ip
   });
+  const mediaExt = roleMedia.getRoleMediaExt(db, row.id);
+  const cardObj = characterCards.roleToCard(row, mediaExt);
+  if (String(req.query.format || '').toLowerCase() === 'charx') {
+    const { buildCharxBuffer } = require('./services/card-import');
+    const exprs = roleMedia.listRoleExpressions(db, row.id) || [];
+    let avatarBuf = null;
+    try {
+      if (row.avatar && row.avatar.indexOf('/uploads/') === 0) {
+        const fsMod = require('fs');
+        const pathMod = require('path');
+        const pubDir = pathMod.join(__dirname, '../../../public');
+        const fullP = pathMod.resolve(pubDir, '.' + row.avatar);
+        if (fullP.startsWith(pubDir + pathMod.sep) && fsMod.existsSync(fullP)) avatarBuf = fsMod.readFileSync(fullP);
+      }
+    } catch (e) { avatarBuf = null; }
+    const zipBuf = buildCharxBuffer(cardObj, avatarBuf, exprs);
+    const charxName = (row.name || 'character').replace(/[\\/:*?"<>|]/g, '_') + '.charx';
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', "attachment; filename=\"card.charx\"; filename*=UTF-8''" + encodeURIComponent(charxName));
+    return res.send(zipBuf);
+  }
   const filename = (row.name || 'character').replace(/[\\/:*?"<>|]/g, '_') + '.json';
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', "attachment; filename=\"card.json\"; filename*=UTF-8''" + encodeURIComponent(filename));
-  res.send(JSON.stringify(characterCards.roleToCard(row), null, 2));
+  res.send(JSON.stringify(cardObj, null, 2));
 });
 
-// 角色卡详情（本人卡或官方卡；含设定全文、备选开场白与世界书）
+// 角色卡详情（本人卡或官方卡；含设定全文、备选开场白、世界书与媒体扩展）
 router.get('/ai-chat/api/roles/:id(\\d+)', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
   const db = req.db;
   const row = visibleRole(db, parseInt(req.params.id, 10), req.session.user.id);
   if (!row) return res.status(404).json({ error: '角色不存在' });
-  res.json({ success: true, data: characterCards.chatRoleView(row, { canExport: canExportRoleCards(req, res) }) });
+  const view = characterCards.chatRoleView(row, { canExport: canExportRoleCards(req, res) });
+  view.media_ext = roleMedia.getRoleMediaExt(db, row.id);
+  res.json({ success: true, data: view });
 });
 
 // 删除用户自建角色（官方角色不可删；同时清理引用该角色的会话）
@@ -1460,6 +1787,7 @@ router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aicha
   const { encrypt } = require('../../core/infra/crypto-secure');
   const encKey = apiKey ? encrypt(apiKey) : '';
 
+  let savedModelId = id;
   if (id) {
     const row = queryOne(db, 'SELECT id FROM ai_models WHERE id = ? AND user_id = ?', [id, user.id]);
     if (!row) return res.status(404).json({ error: '模型不存在' });
@@ -1469,13 +1797,20 @@ router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aicha
   } else {
     db.run('INSERT INTO ai_models (name, model_key, provider, api_endpoint, api_key, is_enabled, is_default, user_id) VALUES (?, ?, ?, ?, ?, 1, ?, ?)',
       [name, modelKey, provider, apiEndpoint, encKey, isDefault, user.id]);
+    const ins = queryOne(db, 'SELECT id FROM ai_models WHERE id = last_insert_rowid()');
+    savedModelId = ins ? ins.id : 0;
+  }
+  if (savedModelId && (req.body.context_window !== undefined || req.body.max_output_tokens !== undefined ||
+      req.body.supports_reasoning !== undefined || req.body.supports_system_in_chat !== undefined ||
+      req.body.default_reasoning_effort !== undefined)) {
+    contextProfileSvc.saveModelProfile(db, savedModelId, req.body);
   }
   // 设为默认时，同用户其他模型取消默认
   if (isDefault) {
     db.run('UPDATE ai_models SET is_default = 0 WHERE user_id = ? AND model_key != ?', [user.id, modelKey]);
   }
   saveDatabase();
-  res.json({ success: true });
+  res.json({ success: true, data: { id: savedModelId } });
 });
 
 // 删除用户自建模型
@@ -1537,26 +1872,47 @@ router.post('/ai-chat/api/models/test', isAuthenticated, hasFrontendPermission('
 
 // ============ 生成参数 / 预设 / 模板 / 继续 / 模仿 / 滑动 ============
 
-// 保存会话生成参数
+// 保存会话生成参数（兼容 id/conversation_id 以及有无 gen_ 前缀，同时支持扩展采样参数）
 router.post('/ai-chat/api/conversations/gen-settings', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const db = req.db;
-  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.id, 10));
+  const b = req.body || {};
+  const convId = parseInt(b.id != null ? b.id : b.conversation_id, 10);
+  const conv = aiChatService.getOwnConversation(db, req.session.user, convId);
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const b = req.body;
+  const pick = (a, g) => (b[a] !== undefined ? b[a] : b[g]);
   const clamp = (v, min, max) => v == null || v === '' ? null : Math.min(Math.max(parseFloat(v), min), max);
+  const topKRaw = pick('top_k', 'gen_top_k');
+  const maxTokRaw = pick('max_tokens', 'gen_max_tokens');
   db.run(`UPDATE ai_conversations SET gen_temperature = ?, gen_top_p = ?, gen_top_k = ?,
     gen_frequency_penalty = ?, gen_presence_penalty = ?, gen_max_tokens = ?,
     author_note = ?, author_note_depth = ?, prompt_template_id = ? WHERE id = ?`,
-    [clamp(b.temperature, 0, 2), clamp(b.top_p, 0, 1),
-      b.top_k != null && b.top_k !== '' ? Math.max(parseInt(b.top_k, 10) || 0, 0) : null,
-      clamp(b.frequency_penalty, -2, 2), clamp(b.presence_penalty, -2, 2),
-      b.max_tokens != null && b.max_tokens !== '' ? Math.min(Math.max(parseInt(b.max_tokens, 10) || 4096, 256), 32768) : null,
-      String(b.author_note || '').slice(0, 2000),
-      parseIntSafe(b.author_note_depth, 4, 0, 200),
-      b.prompt_template_id ? parseInt(b.prompt_template_id, 10) : null,
-      conv.id]);
+  [clamp(pick('temperature', 'gen_temperature'), 0, 2),
+    clamp(pick('top_p', 'gen_top_p'), 0, 1),
+    topKRaw != null && topKRaw !== '' ? Math.max(parseInt(topKRaw, 10) || 0, 0) : null,
+    clamp(pick('frequency_penalty', 'gen_frequency_penalty'), -2, 2),
+    clamp(pick('presence_penalty', 'gen_presence_penalty'), -2, 2),
+    maxTokRaw != null && maxTokRaw !== '' ? Math.min(Math.max(parseInt(maxTokRaw, 10) || 4096, 256), 32768) : null,
+    String(b.author_note || '').slice(0, 2000),
+    parseIntSafe(b.author_note_depth, 4, 0, 200),
+    b.prompt_template_id ? parseInt(b.prompt_template_id, 10) : null,
+    conv.id]);
+  let samplerExt = null;
+  const stPresetSvc = require('./services/st-preset');
+  const hasExt = ['min_p', 'top_a', 'repetition_penalty', 'seed', 'stop', 'gen_min_p', 'gen_top_a', 'gen_repetition_penalty', 'gen_seed', 'gen_stop']
+    .some(k => b[k] !== undefined);
+  if (hasExt) {
+    samplerExt = stPresetSvc.saveConvSamplerExt(db, conv.id, {
+      min_p: pick('min_p', 'gen_min_p'),
+      top_a: pick('top_a', 'gen_top_a'),
+      repetition_penalty: pick('repetition_penalty', 'gen_repetition_penalty'),
+      seed: pick('seed', 'gen_seed'),
+      stop: pick('stop', 'gen_stop')
+    });
+  } else {
+    samplerExt = stPresetSvc.getConvSamplerExt(db, conv.id);
+  }
   saveDatabase();
-  res.json({ success: true });
+  res.json({ success: true, data: { sampler_ext: samplerExt } });
 });
 
 // 压缩对话历史（将旧消息摘要化以节省 token）
@@ -1905,7 +2261,9 @@ router.post('/ai-chat/api/image/save', isAuthenticated, hasFrontendPermission('a
 // 预设列表（用户 + 全局）
 router.get('/ai-chat/api/presets', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
   const db = req.db;
+  const stPresetSvc = require('./services/st-preset');
   const rows = queryAll(db, 'SELECT * FROM ai_presets WHERE user_id = ? OR is_global = 1 ORDER BY is_global DESC, is_default DESC, id ASC', [req.session.user.id]);
+  rows.forEach(r => { r.sampler_ext = stPresetSvc.getPresetSamplerExt(db, r.id); });
   res.json({ success: true, data: rows });
 });
 
@@ -1921,6 +2279,7 @@ router.post('/ai-chat/api/presets', isAuthenticated, hasFrontendPermission('aich
     Math.max(parseInt(b.top_k, 10) || 0, 0), clamp(b.frequency_penalty, -2, 2, 0),
     clamp(b.presence_penalty, -2, 2, 0), Math.min(Math.max(parseInt(b.max_tokens, 10) || 4096, 256), 32768),
     b.is_default ? 1 : 0];
+  let savedId = id;
   if (id) {
     const existing = queryOne(db, 'SELECT id FROM ai_presets WHERE id = ? AND user_id = ?', [id, req.session.user.id]);
     if (!existing) return res.status(404).json({ error: '预设不存在' });
@@ -1929,10 +2288,16 @@ router.post('/ai-chat/api/presets', isAuthenticated, hasFrontendPermission('aich
   } else {
     db.run('INSERT INTO ai_presets (user_id, name, temperature, top_p, top_k, frequency_penalty, presence_penalty, max_tokens, is_default) VALUES (?,?,?,?,?,?,?,?,?)',
       [req.session.user.id, ...vals]);
-    if (b.is_default) db.run('UPDATE ai_presets SET is_default = 0 WHERE user_id = ? AND id != last_insert_rowid()', [req.session.user.id]);
+    const ins = queryOne(db, 'SELECT id FROM ai_presets WHERE id = last_insert_rowid()');
+    savedId = ins ? ins.id : 0;
+    if (b.is_default && savedId) db.run('UPDATE ai_presets SET is_default = 0 WHERE user_id = ? AND id != ?', [req.session.user.id, savedId]);
+  }
+  if (savedId && (b.min_p !== undefined || b.top_a !== undefined || b.repetition_penalty !== undefined || b.seed !== undefined || b.stop !== undefined)) {
+    const stPresetSvc = require('./services/st-preset');
+    stPresetSvc.savePresetSamplerExt(db, savedId, b);
   }
   saveDatabase();
-  res.json({ success: true });
+  res.json({ success: true, data: { id: savedId } });
 });
 
 // 删除预设
@@ -2067,8 +2432,9 @@ router.post('/ai-chat/api/messages/continue', isAuthenticated, hasFrontendPermis
   if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
   try {
     const settings = getSettings(db);
-    const modeCfg = getTokenModeConfig(req.body.token_mode, settings);
-    const messages = buildContext(db, conv, '请继续', { excludeMsgId: null, tokenMode: modeCfg.mode });
+    const { buildContextDetailed } = require('./services/context');
+    const detailed = buildContextDetailed(db, conv, '请继续', { excludeMsgId: null, modelInfo, tokenMode: req.body.token_mode || undefined });
+    const messages = detailed.messages;
     // 将最后一条 AI 消息的内容作为 assistant prefill 提示
     messages.push({ role: 'assistant', content: String(lastMsg.content || '') + '\n' });
     const { streamEnabled } = req.body;
@@ -2092,9 +2458,12 @@ router.post('/ai-chat/api/messages/continue', isAuthenticated, hasFrontendPermis
       if (res.writableEnded) return;
       try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* ignore closed pipe */ }
     };
-    const baseGp = aiChatService.extractGenParams ? Object.assign({}, aiChatService.extractGenParams(conv) || {}) : {};
-    if (modeCfg.maxOutputTokens != null) {
-      baseGp.max_tokens = Math.min(baseGp.max_tokens != null ? baseGp.max_tokens : (modelInfo.max_tokens || 4096), modeCfg.maxOutputTokens);
+    const baseGp = aiChatService.extractGenParams ? Object.assign({}, aiChatService.extractGenParams(conv, db) || {}) : {};
+    if (detailed.contextProfile && detailed.contextProfile.maxOutputTokens > 0 && baseGp.max_tokens == null) {
+      baseGp.max_tokens = detailed.contextProfile.maxOutputTokens;
+    }
+    if (detailed.contextProfile && detailed.contextProfile.reasoningEffort && !baseGp.reasoning_effort) {
+      baseGp.reasoning_effort = detailed.contextProfile.reasoningEffort;
     }
     const genParams = Object.keys(baseGp).length ? baseGp : undefined;
     callChatCompletion(modelInfo, messages, {
@@ -2120,7 +2489,7 @@ router.post('/ai-chat/api/messages/continue', isAuthenticated, hasFrontendPermis
       const totalCached = (Number(prevInfo.cached_tokens) || 0) + deltaCached;
       const genInfoObj = Object.assign({}, prevInfo, {
         model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now(), continued: true,
-        cached_tokens: totalCached, token_mode: modeCfg.mode
+        cached_tokens: totalCached, token_mode: (detailed.contextProfile && detailed.contextProfile.presetKey) || 'auto'
       }, genParams || {});
       db.run('UPDATE ai_messages SET content = ?, tokens = ?, input_tokens = ?, output_tokens = ?, reasoning = ?, gen_info = ? WHERE id = ?',
         [combined, totalTokens, totalInput, totalOutput, combinedReasoning.slice(0, 20000), JSON.stringify(genInfoObj), lastMsg.id]);
@@ -2262,7 +2631,7 @@ router.post('/ai-chat/api/messages/swipe-regenerate', isAuthenticated, hasFronte
   const conv = aiChatService.getOwnConversation(db, user, target.conversation_id);
   if (!conv) return res.status(404).json({ error: '会话不存在' });
   const { resolveModel, callChatCompletion } = require('./services/provider');
-  const { buildContext, estimateMessageTokens, getTokenModeConfig } = require('./services/context');
+  const { buildContextDetailed, estimateMessageTokens } = require('./services/context');
   const { consumeQuota } = require('./services/quota');
   const { estimateTokens, normalizeError } = require('./services/utils');
   const branchId = target.branch_id || 0;
@@ -2273,8 +2642,8 @@ router.post('/ai-chat/api/messages/swipe-regenerate', isAuthenticated, hasFronte
   if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
   try {
     const settings = getSettings(db);
-    const modeCfg = getTokenModeConfig(req.body.token_mode, settings);
-    const messages = buildContext(db, conv, prevUser.content, { excludeMsgId: prevUser.id, tokenMode: modeCfg.mode });
+    const detailed = buildContextDetailed(db, conv, prevUser.content, { excludeMsgId: prevUser.id, modelInfo, tokenMode: req.body.token_mode || undefined });
+    const messages = detailed.messages;
     const useStream = String(settings.ai_stream_enabled ?? '1') !== '0';
     const reasoningOn = String(settings.ai_reasoning_enabled ?? '1') !== '0';
     res.setHeader('Content-Type', 'text/event-stream');
@@ -2294,9 +2663,12 @@ router.post('/ai-chat/api/messages/swipe-regenerate', isAuthenticated, hasFronte
       try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* ignore closed pipe */ }
     };
     const rootId = target.alternate_of || target.id;
-    const baseGp = aiChatService.extractGenParams ? Object.assign({}, aiChatService.extractGenParams(conv) || {}) : {};
-    if (modeCfg.maxOutputTokens != null) {
-      baseGp.max_tokens = Math.min(baseGp.max_tokens != null ? baseGp.max_tokens : (modelInfo.max_tokens || 4096), modeCfg.maxOutputTokens);
+    const baseGp = aiChatService.extractGenParams ? Object.assign({}, aiChatService.extractGenParams(conv, db) || {}) : {};
+    if (detailed.contextProfile && detailed.contextProfile.maxOutputTokens > 0 && baseGp.max_tokens == null) {
+      baseGp.max_tokens = detailed.contextProfile.maxOutputTokens;
+    }
+    if (detailed.contextProfile && detailed.contextProfile.reasoningEffort && !baseGp.reasoning_effort) {
+      baseGp.reasoning_effort = detailed.contextProfile.reasoningEffort;
     }
     const genParams = Object.keys(baseGp).length ? baseGp : undefined;
     callChatCompletion(modelInfo, messages, {
@@ -2314,7 +2686,7 @@ router.post('/ai-chat/api/messages/swipe-regenerate', isAuthenticated, hasFronte
       const totalTokens = inputTokens + outputTokens;
       const genInfoObj = Object.assign({
         model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now(),
-        cached_tokens: cachedTokens, token_mode: modeCfg.mode
+        cached_tokens: cachedTokens, token_mode: (detailed.contextProfile && detailed.contextProfile.presetKey) || 'auto'
       }, genParams || {});
       db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, alternate_of, is_active, reasoning, gen_info) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, 'done', ?, 0, ?, ?)`,
         [conv.id, branchId, full, totalTokens, inputTokens, outputTokens, modelInfo.model_key, rootId, reasoning.slice(0, 20000), JSON.stringify(genInfoObj)]);
@@ -2350,17 +2722,23 @@ router.get('/ai-chat/api/token-stats', isAuthenticated, hasFrontendPermission('a
   const db = req.db;
   const user = req.session.user;
   const settings = getSettings(db);
-  const { buildContext, estimateMessageTokens, getTokenModeConfig } = require('./services/context');
+  const { buildContextDetailed, estimateMessageTokens, getTokenModeConfig } = require('./services/context');
+  const { resolveModel } = require('./services/provider');
   const modeCfg = getTokenModeConfig(req.query.mode, settings);
   const quotaRes = checkQuota(db, user);
   const q = quotaRes.quota || {};
+  const convId = parseInt(req.query.conversation_id, 10) || 0;
+  const conv = convId ? aiChatService.getOwnConversation(db, user, convId) : null;
+  const modelInfo = resolveModel(db, user.id, req.query.model || (conv && conv.model) || '');
+  const resolvedProfile = contextProfileSvc.resolveContextProfile(db, conv, modelInfo, settings, req.query.mode || undefined);
   const payload = {
     unlimited: quotaRes.unlimited,
     defaultTokenMode: settings.ai_default_token_mode || 'balanced',
     tokenMode: modeCfg.mode,
-    contextSize: parseInt(settings.ai_context_size, 10) || 16000,
-    contextBudget: modeCfg.contextSize,
-    historyWindow: modeCfg.historyWindow,
+    contextSize: resolvedProfile.modelHardLimit,
+    contextBudget: resolvedProfile.contextSize,
+    historyWindow: resolvedProfile.historyWindow,
+    contextProfile: resolvedProfile,
     quota: {
       dailyLimit: q.dailyLimit || 0,
       dailyUsed: q.dailyUsed || 0,
@@ -2377,85 +2755,102 @@ router.get('/ai-chat/api/token-stats', isAuthenticated, hasFrontendPermission('a
     conversation: null
   };
 
-  const convId = parseInt(req.query.conversation_id, 10) || 0;
-  if (convId) {
-    const conv = aiChatService.getOwnConversation(db, user, convId);
-    if (conv) {
-      const branchId = conv.current_branch_id || 0;
-      const agg = queryOne(
-        db,
-        `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens,
-                COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                COALESCE(SUM(tokens), 0) AS total_tokens,
-                COUNT(*) AS message_count
-         FROM ai_messages WHERE conversation_id = ? AND branch_id = ?`,
-        [conv.id, branchId]
-      ) || {};
-      const genRows = queryAll(
-        db,
-        "SELECT gen_info FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND gen_info != ''",
-        [conv.id, branchId]
-      );
-      let cachedTokens = 0;
-      genRows.forEach(r => {
-        try {
-          const gi = JSON.parse(r.gen_info || '{}');
-          if (gi && gi.cached_tokens) cachedTokens += Number(gi.cached_tokens) || 0;
-        } catch (e) { /* ignore */ }
-      });
-      const previewMsgs = buildContext(db, conv, '', { tokenMode: modeCfg.mode });
-      const estimatedContextTokens = previewMsgs.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
-      const usagePercent = modeCfg.contextSize > 0
-        ? Math.min(100, Math.round((estimatedContextTokens / modeCfg.contextSize) * 100))
-        : 0;
-      payload.conversation = {
-        id: conv.id,
-        inputTokens: Number(agg.input_tokens) || 0,
-        outputTokens: Number(agg.output_tokens) || 0,
-        totalTokens: Number(agg.total_tokens) || 0,
-        cachedTokens,
-        messageCount: Number(agg.message_count) || 0,
-        estimatedContextTokens,
-        contextBudget: modeCfg.contextSize,
-        usagePercent
-      };
-    }
+  if (conv) {
+    const branchId = conv.current_branch_id || 0;
+    const agg = queryOne(
+      db,
+      `SELECT COALESCE(SUM(input_tokens), 0) AS input_tokens,
+              COALESCE(SUM(output_tokens), 0) AS output_tokens,
+              COALESCE(SUM(tokens), 0) AS total_tokens,
+              COUNT(*) AS message_count
+       FROM ai_messages WHERE conversation_id = ? AND branch_id = ?`,
+      [conv.id, branchId]
+    ) || {};
+    const genRows = queryAll(
+      db,
+      "SELECT gen_info FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND gen_info != ''",
+      [conv.id, branchId]
+    );
+    let cachedTokens = 0;
+    genRows.forEach(r => {
+      try {
+        const gi = JSON.parse(r.gen_info || '{}');
+        if (gi && gi.cached_tokens) cachedTokens += Number(gi.cached_tokens) || 0;
+      } catch (e) { /* ignore */ }
+    });
+    const detailed = buildContextDetailed(db, conv, '', { modelInfo, tokenMode: req.query.mode || undefined });
+    const estimatedContextTokens = detailed.messages.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
+    const activeBudget = detailed.contextProfile.contextSize || resolvedProfile.contextSize;
+    const usagePercent = activeBudget > 0
+      ? Math.min(100, Math.round((estimatedContextTokens / activeBudget) * 100))
+      : 0;
+    payload.conversation = {
+      id: conv.id,
+      inputTokens: Number(agg.input_tokens) || 0,
+      outputTokens: Number(agg.output_tokens) || 0,
+      totalTokens: Number(agg.total_tokens) || 0,
+      cachedTokens,
+      messageCount: Number(agg.message_count) || 0,
+      estimatedContextTokens,
+      contextBudget: activeBudget,
+      worldBookTokens: detailed.worldBookTokens,
+      usagePercent
+    };
   }
   res.json({ success: true, data: payload });
 });
 
-// 上下文预览（调试用：返回当前会话的完整 prompt 组装结果 + 世界书逐条命中诊断）
-// 可选 ?msg=… 用指定输入试算触发，?mode=economy|balanced|full 预览不同省流模式
+// 上下文预览（调试用：返回当前会话按模型/预设解析的完整配额 + 世界书触发楼层与逐条徽章）
 router.get('/ai-chat/api/conversations/:id/context-preview', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
   const db = req.db;
   const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.params.id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const { buildContext, inspectWorldBook, estimateMessageTokens, getTokenModeConfig } = require('./services/context');
+  const { buildContextDetailed, inspectWorldBook, estimateMessageTokens, getTokenModeConfig } = require('./services/context');
+  const { resolveModel } = require('./services/provider');
   const settings = getSettings(db);
   const modeCfg = getTokenModeConfig(req.query.mode, settings);
+  const modelInfo = resolveModel(db, req.session.user.id, req.query.model || conv.model);
   const previewMsg = String(req.query.msg || '').trim().slice(0, 2000) || '（预览）';
-  const messages = buildContext(db, conv, previewMsg, { tokenMode: modeCfg.mode });
-  const worldBook = inspectWorldBook(db, conv, previewMsg);
+  const detailed = buildContextDetailed(db, conv, previewMsg, { modelInfo, tokenMode: req.query.mode || undefined });
+  const worldBook = inspectWorldBook(db, conv, previewMsg, { modelInfo, tokenMode: req.query.mode || undefined });
+  const messages = detailed.viewerMessages || detailed.messages;
   const totalTokens = messages.reduce((sum, m) => sum + estimateMessageTokens(m.content), 0);
-  // 启发式来源标注（便于调试各注入块）：不改变 buildContext 产物，仅附加 source 标签
   const labelSource = (m, idx) => {
     const c = Array.isArray(m.content) ? m.content.filter(p => p && p.type === 'text').map(p => p.text).join('\n') : String(m.content || '');
     if (idx === 0 && m.role === 'system') return '系统提示';
     if (c.indexOf("[Author's Note:") !== -1) return '作者备注';
-    if (c.indexOf('（场景设定') === 0) return '世界书';
-    if (c.indexOf('[历史总结]') === 0) return '记忆总结';
+    if (m.wiTriggers && m.wiTriggers.length && m.role !== 'system' && idx < messages.length - 1) return '世界书注入';
+    if (c.indexOf('[历史总结]') !== -1) return '记忆总结';
     if (/【角色性格】|【当前场景】|【示例对话/.test(c)) return '角色卡';
     if (c.indexOf('【群聊设定】') !== -1) return '群聊框架';
-    if (/【记忆|记忆引用|\[M#/.test(c)) return '记忆';
+    if (/【记忆|记忆引用|\[M\d+\]/.test(c)) return '记忆';
     if (/知识库|RAG|检索到的/.test(c)) return '知识库';
     if (m.role === 'user') return idx === messages.length - 1 ? '用户消息' : '对话历史';
     if (m.role === 'assistant') return '对话历史';
     return '注入块';
   };
-  const annotated = messages.map((m, idx) => ({ role: m.role, content: m.content, source: labelSource(m, idx), tokens: estimateMessageTokens(m.content) }));
+  const annotated = messages.map((m, idx) => ({
+    role: m.role,
+    content: m.content,
+    source: labelSource(m, idx),
+    tokens: estimateMessageTokens(m.content),
+    floor: m.floor != null ? m.floor : null,
+    wiTriggers: m.wiTriggers || [],
+    worldInfoChars: m.worldInfoChars || 0
+  }));
   res.json({
     success: true,
-    data: { messages: annotated, totalTokens, budgetSize: modeCfg.contextSize, tokenMode: modeCfg.mode, previewMsg, worldBook }
+    data: {
+      messages: annotated,
+      totalTokens,
+      budgetSize: detailed.contextProfile.contextSize,
+      tokenMode: modeCfg.mode,
+      previewMsg,
+      contextProfile: detailed.contextProfile,
+      triggeredWorldInfos: detailed.triggeredWorldInfos,
+      worldBookStats: detailed.worldBookStats,
+      worldBook
+    }
   });
 });
 
@@ -2752,6 +3147,606 @@ router.get('/ai-chat/api/transfer/download', isAuthenticated, hasFrontendPermiss
   const row = transferPackService.findPackByCode(req.db, req.query.code);
   if (!row) return res.status(404).json({ error: '提取码无效或已过期' });
   res.download(row.file_path, `this-web-rp-pack-${row.pack_code}.rppack.json`);
+});
+
+// ============ 动态上下文画像（模型 / 模板 / 会话预设积木）与世界书模拟 ============
+
+router.get('/ai-chat/api/models/:id/profile', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const model = queryOne(req.db, 'SELECT id, name, model_key, provider, user_id, max_tokens FROM ai_models WHERE id = ? AND (user_id = ? OR user_id IS NULL)',
+    [id, req.session.user.id]);
+  if (!model) return res.status(404).json({ error: '模型不存在' });
+  const settings = getSettings(req.db);
+  res.json({
+    success: true,
+    data: {
+      profile: contextProfileSvc.getModelProfile(req.db, model.id),
+      inferred: contextProfileSvc.inferModelContextSpec(model.model_key, model.provider, settings.ai_context_size)
+    }
+  });
+});
+
+router.post('/ai-chat/api/models/:id/profile', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const isAdmin = req.session.user.role === 'super_admin';
+  const model = queryOne(req.db, isAdmin
+    ? 'SELECT id FROM ai_models WHERE id = ?'
+    : 'SELECT id FROM ai_models WHERE id = ? AND user_id = ?',
+  isAdmin ? [id] : [id, req.session.user.id]);
+  if (!model) return res.status(404).json({ error: '模型不存在或无权修改' });
+  const saved = contextProfileSvc.saveModelProfile(req.db, id, req.body || {});
+  res.json({ success: true, data: saved, message: '模型上下文画像已保存' });
+});
+
+router.get('/ai-chat/api/prompt-templates/:id/ext', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const tpl = queryOne(req.db, 'SELECT id FROM ai_prompt_templates WHERE id = ? AND (user_id = ? OR is_global = 1)',
+    [id, req.session.user.id]);
+  if (!tpl) return res.status(404).json({ error: '预设模板不存在' });
+  res.json({ success: true, data: contextProfileSvc.getTemplateContextExt(req.db, id) });
+});
+
+router.post('/ai-chat/api/prompt-templates/:id/ext', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const isAdmin = req.session.user.role === 'super_admin';
+  const tpl = queryOne(req.db, isAdmin
+    ? 'SELECT id FROM ai_prompt_templates WHERE id = ?'
+    : 'SELECT id FROM ai_prompt_templates WHERE id = ? AND user_id = ?',
+  isAdmin ? [id] : [id, req.session.user.id]);
+  if (!tpl) return res.status(404).json({ error: '预设模板不存在或无权修改' });
+  const saved = contextProfileSvc.saveTemplateContextExt(req.db, id, req.body || {});
+  res.json({ success: true, data: saved, message: '模板上下文配置已保存' });
+});
+
+router.get('/ai-chat/api/conversations/:id/context-profile', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const { resolveModel } = require('./services/provider');
+  const settings = getSettings(db);
+  const modelInfo = resolveModel(db, req.session.user.id, req.query.model || conv.model);
+  const resolved = contextProfileSvc.resolveContextProfile(db, conv, modelInfo, settings, req.query.mode || undefined);
+  const state = contextProfileSvc.getConvPresetState(db, conv.id);
+  res.json({
+    success: true,
+    data: {
+      state,
+      resolved,
+      model: { id: modelInfo.id, name: modelInfo.name, model_key: modelInfo.model_key, provider: modelInfo.provider },
+      presets: contextProfileSvc.listBuiltinPresets()
+    }
+  });
+});
+
+router.post('/ai-chat/api/conversations/:id/context-profile', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const state = contextProfileSvc.saveConvPresetState(db, conv.id, req.body || {});
+  const { resolveModel } = require('./services/provider');
+  const modelInfo = resolveModel(db, req.session.user.id, conv.model);
+  const resolved = contextProfileSvc.resolveContextProfile(db, conv, modelInfo, getSettings(db));
+  res.json({ success: true, data: { state, resolved }, message: '上下文预设已更新' });
+});
+
+// Phase 2: 动态 UI 模板日志与楼层快照
+router.get('/ai-chat/api/ui-templates/logs', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.query.conversation_id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const logs = queryAll(db, 'SELECT * FROM ai_ui_template_logs WHERE conversation_id = ? ORDER BY id DESC LIMIT 50', [conv.id]);
+  res.json({ success: true, data: logs });
+});
+
+router.get('/ai-chat/api/messages/:id/ui-snapshot', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const msg = aiChatService.getOwnMessage(db, req.session.user, parseInt(req.params.id, 10));
+  if (!msg) return res.status(404).json({ error: '消息不存在' });
+  const snap = queryOne(db, 'SELECT * FROM ai_message_ui_snapshots WHERE message_id = ?', [msg.id]);
+  if (!snap) return res.json({ success: true, data: null });
+  let vars = {};
+  try { vars = JSON.parse(snap.vars_json || '{}'); } catch (e) { vars = {}; }
+  res.json({ success: true, data: { message_id: snap.message_id, template_key: snap.template_key, vars, updated_at: snap.updated_at } });
+});
+
+// Phase 4: Token 与世界书占比审计面板
+router.get('/ai-chat/api/usage/audit', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const days = parseIntSafe(req.query.days, 30, 1, 365);
+  const userId = req.session.user.id;
+  const summary = queryOne(db, `
+    SELECT COUNT(*) AS requests,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+           COALESCE(SUM(world_book_tokens), 0) AS world_book_tokens,
+           COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
+    FROM ai_usage_logs
+    WHERE user_id = ? AND created_at >= datetime('now', ?)
+  `, [userId, `-${days} days`]) || {};
+  const byModel = queryAll(db, `
+    SELECT model, COUNT(*) AS requests,
+           COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+           COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+           COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+           COALESCE(SUM(world_book_tokens), 0) AS world_book_tokens,
+           COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
+    FROM ai_usage_logs
+    WHERE user_id = ? AND created_at >= datetime('now', ?)
+    GROUP BY model ORDER BY (prompt_tokens + completion_tokens) DESC LIMIT 20
+  `, [userId, `-${days} days`]);
+  const recent = queryAll(db, `
+    SELECT id, conversation_id, model, prompt_tokens, completion_tokens, cached_tokens, world_book_tokens, latency_ms, created_at
+    FROM ai_usage_logs WHERE user_id = ? ORDER BY id DESC LIMIT 30
+  `, [userId]);
+  const wbRatio = summary.prompt_tokens > 0 ? +(summary.world_book_tokens / summary.prompt_tokens * 100).toFixed(1) : 0;
+  const cacheHitRate = summary.prompt_tokens > 0 ? +(summary.cached_tokens / summary.prompt_tokens * 100).toFixed(1) : 0;
+  res.json({ success: true, data: { days, summary: Object.assign({}, summary, { wb_ratio: wbRatio, cache_hit_rate: cacheHitRate }), byModel, recent } });
+});
+
+// Phase 4: 角色卡工坊 / 会话世界书触发模拟器
+router.post('/ai-chat/api/world-book/simulate', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const { scanWorldBook, getRole, getRoleLiveWorldBookEntries } = require('./services/context');
+  const worldBookAuto = require('./services/world-book');
+  const { resolveModel } = require('./services/provider');
+  const { estimateTokens } = require('./services/utils');
+  const testText = String(req.body.text || '').trim().slice(0, 4000);
+  const settings = getSettings(db);
+  let conv = null;
+  if (req.body.conversation_id) {
+    conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
+  }
+  const modelInfo = resolveModel(db, req.session.user.id, req.body.model || (conv && conv.model) || '');
+  const profile = contextProfileSvc.resolveContextProfile(db, conv, modelInfo, settings, req.body.token_mode);
+
+  let entries = [];
+  if (Array.isArray(req.body.entries)) {
+    entries = req.body.entries.slice(0, 2000).map((e, i) => ({
+      id: e.id || (`sim_${i}`),
+      entry_uid: e.uid || e.entry_uid || (`sim_${i}`),
+      name: String(e.name || e.comment || ''),
+      key: String(e.key || ''),
+      secondary_keys: String(e.secondary_keys || ''),
+      content: String(e.content || ''),
+      constant: e.constant ? 1 : 0,
+      selective: e.selective ? 1 : 0,
+      use_regex: e.use_regex ? 1 : 0,
+      scan_depth: (e.scan_depth !== null && e.scan_depth !== undefined && e.scan_depth !== '') ? parseInt(e.scan_depth, 10) : null,
+      use_probability: e.use_probability === false || e.use_probability === 0 ? 0 : 1,
+      probability: e.probability != null ? parseInt(e.probability, 10) : 100,
+      position: WORLD_BOOK_POSITIONS.includes(e.position) ? e.position : 'before_char',
+      depth: e.depth != null ? parseInt(e.depth, 10) : 4,
+      sort_order: e.sort_order != null ? parseInt(e.sort_order, 10) : i,
+      enabled: e.enabled === false || e.enabled === 0 ? 0 : 1
+    }));
+  } else if (req.body.role_id) {
+    const role = getRole(db, parseInt(req.body.role_id, 10));
+    if (!role || (!role.is_official && role.user_id !== req.session.user.id)) {
+      return res.status(404).json({ error: '角色卡不存在' });
+    }
+    entries = getRoleLiveWorldBookEntries(db, conv, role);
+  }
+  const enhanced = worldBookAuto.enhanceEntries(entries, {
+    autoSecondary: String(settings.ai_world_auto_secondary ?? '1') !== '0',
+    autoConstant: String(settings.ai_world_auto_constant ?? '1') !== '0'
+  });
+  const scan = scanWorldBook(enhanced.entries, testText, Array.isArray(req.body.history) ? req.body.history : [], {
+    scanDepth: profile.worldScanDepth || 6,
+    maxDepth: profile.worldMaxDepth || 0,
+    budgetTokens: profile.worldBudgetTokens,
+    details: true
+  });
+  const details = (scan.details || []).map(d => {
+    const found = enhanced.entries.find(x => x.id === d.id);
+    return Object.assign({}, d, { tokens: estimateTokens(found ? found.content : '') });
+  });
+  res.json({
+    success: true,
+    data: {
+      total: enhanced.entries.length,
+      activatedCount: scan.activatedCount,
+      budgetUsed: scan.budgetUsed,
+      budgetTokens: profile.worldBudgetTokens,
+      guardedLargeBook: Boolean(enhanced.guardedLargeBook),
+      contextProfile: profile,
+      details
+    }
+  });
+});
+
+// Phase 3: 段间自动剧情插图单张重绘/改词重试
+router.post('/ai-chat/api/messages/:id/illust-reroll', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const own = aiChatService.getOwnMessage(db, req.session.user, parseInt(req.params.id, 10));
+  if (!own || !own.msg) return res.status(404).json({ error: '消息不存在' });
+  const anchorIndex = Math.max(0, parseInt(req.body.anchor_index, 10) || 0);
+  const promptTags = String(req.body.prompt_tags || '').trim().slice(0, 400);
+  const styleKey = String(req.body.style_key || 'anime').trim().slice(0, 40);
+  if (!promptTags) return res.status(400).json({ error: '插图描述词不能为空' });
+  const rec = autoIllust.upsertIllustRecord(db, {
+    messageId: own.msg.id,
+    conversationId: own.conv.id,
+    anchorIndex,
+    promptTags,
+    styleKey,
+    taskId: '',
+    imageUrl: '',
+    status: 'pending',
+    error: ''
+  });
+  res.json({ success: true, data: rec, message: '已重置插图任务，前端将重新生成' });
+});
+
+// ============ P0/P1/P2 三方对标新增接口（变量/ST预设/QuickReplies/批量编辑/书签/TTS/表情/翻译/图库/数据管理/1GB分片/世界书向量） ============
+
+// P0-3: 会话变量 CRUD
+router.get('/ai-chat/api/conversations/:id/vars', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const varsSvc = require('./services/variables');
+  res.json({ success: true, data: varsSvc.getConvVars(req.db, conv.id, conv.current_branch_id || 0) });
+});
+
+router.post('/ai-chat/api/conversations/:id/vars', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const varsSvc = require('./services/variables');
+  const key = String(req.body.key || '').trim();
+  if (!key) return res.status(400).json({ error: '变量名不能为空' });
+  const val = varsSvc.setConvVar(req.db, conv.id, conv.current_branch_id || 0, key, req.body.value);
+  res.json({ success: true, data: { key, value: val } });
+});
+
+router.delete('/ai-chat/api/conversations/:id/vars/:key', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.params.id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const varsSvc = require('./services/variables');
+  varsSvc.deleteConvVar(req.db, conv.id, conv.current_branch_id || 0, req.params.key);
+  res.json({ success: true });
+});
+
+// P0-4: ST 预设与逐条预算 PromptManager
+router.get('/ai-chat/api/st-presets', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const stPresetSvc = require('./services/st-preset');
+  res.json({ success: true, data: stPresetSvc.listStPresets(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/st-presets/import', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const stPresetSvc = require('./services/st-preset');
+    const parsed = stPresetSvc.parseSillyTavernPreset(req.body.preset_json || req.body, req.body.name);
+    const saved = stPresetSvc.saveStPreset(req.db, req.session.user.id, parsed);
+    const budget = stPresetSvc.estimatePromptManagerBudget(saved.prompts, saved.prompt_order, req.body.model_key);
+    res.json({ success: true, data: saved, budget });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message || 'ST 预设导入失败' });
+  }
+});
+
+router.post('/ai-chat/api/st-presets', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const stPresetSvc = require('./services/st-preset');
+    const saved = stPresetSvc.saveStPreset(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.delete('/ai-chat/api/st-presets/:id', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const stPresetSvc = require('./services/st-preset');
+  stPresetSvc.deleteStPreset(req.db, req.session.user.id, req.params.id);
+  res.json({ success: true });
+});
+
+// P0-6: Quick Replies 快捷回复组
+router.get('/ai-chat/api/quick-replies', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const qrSvc = require('./services/quick-replies');
+  res.json({ success: true, data: qrSvc.listQuickReplies(req.db, req.session.user.id, req.query.role_id) });
+});
+
+router.post('/ai-chat/api/quick-replies', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const qrSvc = require('./services/quick-replies');
+    const saved = qrSvc.saveQuickReplySet(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/quick-replies/import', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const qrSvc = require('./services/quick-replies');
+    const imported = qrSvc.importStQuickRepliesJson(req.body.qr_json || req.body);
+    const saved = qrSvc.saveQuickReplySet(req.db, req.session.user.id, Object.assign({}, imported, {
+      scope: req.body.scope,
+      role_id: req.body.role_id
+    }));
+    res.json({ success: true, data: saved });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message || '导入失败' });
+  }
+});
+
+router.delete('/ai-chat/api/quick-replies/:id', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const qrSvc = require('./services/quick-replies');
+  qrSvc.deleteQuickReplySet(req.db, req.session.user.id, req.params.id);
+  res.json({ success: true });
+});
+
+// P0-7: 消息多选批量操作（hide / unhide / delete / export）
+router.post('/ai-chat/api/messages/batch', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const ids = Array.isArray(req.body.message_ids)
+    ? Array.from(new Set(req.body.message_ids.map(n => parseInt(n, 10)).filter(n => n > 0))).slice(0, 500)
+    : [];
+  if (!ids.length) return res.status(400).json({ error: '请选择至少一条消息' });
+  const action = String(req.body.action || '').trim();
+  const ph = ids.map(() => '?').join(',');
+  const ownMsgs = queryAll(db, `SELECT id, role, content, created_at FROM ai_messages WHERE conversation_id = ? AND id IN (${ph}) ORDER BY id ASC`, [conv.id, ...ids]);
+  if (!ownMsgs.length) return res.status(404).json({ error: '未找到可操作的消息' });
+
+  if (action === 'export') {
+    const md = ownMsgs.map(m => `### ${m.role === 'user' ? '用户' : 'AI'}\n\n${m.content || ''}`).join('\n\n');
+    return res.json({ success: true, data: { count: ownMsgs.length, markdown: md } });
+  }
+  db.run('BEGIN');
+  try {
+    ownMsgs.forEach(m => {
+      if (action === 'hide') rpService.setMessageHidden(db, m.id, true);
+      else if (action === 'unhide') rpService.setMessageHidden(db, m.id, false);
+      else if (action === 'delete') db.run('DELETE FROM ai_messages WHERE id = ? AND conversation_id = ?', [m.id, conv.id]);
+    });
+    db.run('COMMIT');
+  } catch (e) {
+    try { db.run('ROLLBACK'); } catch (rbErr) { /* ignore */ }
+    return res.status(500).json({ error: '批量操作失败：' + e.message });
+  }
+  saveDatabase();
+  res.json({ success: true, data: { action, count: ownMsgs.length } });
+});
+
+// P0-7: 消息楼层命名书签
+router.get('/ai-chat/api/bookmarks', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const conv = aiChatService.getOwnConversation(req.db, req.session.user, parseInt(req.query.conversation_id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const rows = queryAll(req.db, `
+    SELECT b.*, m.role, SUBSTR(m.content, 1, 100) AS excerpt
+    FROM ai_message_bookmarks b
+    LEFT JOIN ai_messages m ON m.id = b.message_id
+    WHERE b.conversation_id = ? AND b.branch_id = ?
+    ORDER BY b.id DESC
+  `, [conv.id, conv.current_branch_id || 0]);
+  res.json({ success: true, data: rows });
+});
+
+router.post('/ai-chat/api/bookmarks', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const own = aiChatService.getOwnMessage(db, req.session.user, parseInt(req.body.message_id, 10));
+  if (!own || !own.msg) return res.status(404).json({ error: '消息不存在' });
+  const title = String(req.body.title || '剧情书签').trim().slice(0, 80) || '剧情书签';
+  const note = String(req.body.note || '').trim().slice(0, 300);
+  db.run('INSERT INTO ai_message_bookmarks (conversation_id, branch_id, message_id, title, note) VALUES (?, ?, ?, ?, ?)',
+    [own.conv.id, own.msg.branch_id || 0, own.msg.id, title, note]);
+  const row = queryOne(db, 'SELECT * FROM ai_message_bookmarks WHERE id = last_insert_rowid()');
+  saveDatabase();
+  res.json({ success: true, data: row });
+});
+
+router.delete('/ai-chat/api/bookmarks/:id', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const bm = queryOne(db, 'SELECT * FROM ai_message_bookmarks WHERE id = ?', [parseInt(req.params.id, 10) || 0]);
+  if (!bm) return res.status(404).json({ error: '书签不存在' });
+  const conv = aiChatService.getOwnConversation(db, req.session.user, bm.conversation_id);
+  if (!conv) return res.status(403).json({ error: '无权删除' });
+  db.run('DELETE FROM ai_message_bookmarks WHERE id = ?', [bm.id]);
+  saveDatabase();
+  res.json({ success: true });
+});
+
+// P1-1: 服务端 TTS 配置与合成
+router.get('/ai-chat/api/tts/config', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const ttsSvc = require('./services/tts');
+  res.json({ success: true, data: ttsSvc.getUserTtsConfig(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/tts/config', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const ttsSvc = require('./services/tts');
+    res.json({ success: true, data: ttsSvc.saveUserTtsConfig(req.db, req.session.user.id, req.body || {}) });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/tts/synthesize', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  try {
+    const ttsSvc = require('./services/tts');
+    const out = await ttsSvc.synthesizeSpeech(req.db, req.session.user.id, req.body.text, {
+      roleId: req.body.role_id,
+      voice_id: req.body.voice_id,
+      speed: req.body.speed,
+      lang: req.body.lang
+    });
+    if (out.fallback) return res.json({ success: true, fallback: 'browser', reason: out.reason });
+    res.setHeader('Content-Type', out.mime || 'audio/mpeg');
+    res.send(out.buffer);
+  } catch (err) {
+    res.json({ success: true, fallback: 'browser', reason: err.message || '服务端合成失败，已回退浏览器朗读' });
+  }
+});
+
+// P1-2: 角色表情差分立绘 CRUD
+router.get('/ai-chat/api/roles/:id/expressions', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const roleId = parseInt(req.params.id, 10) || 0;
+  res.json({ success: true, data: roleMedia.listRoleExpressions(req.db, roleId) });
+});
+
+router.post('/ai-chat/api/roles/:id/expressions', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const roleId = parseInt(req.params.id, 10) || 0;
+    const role = queryOne(req.db, 'SELECT id, user_id FROM ai_roles WHERE id = ?', [roleId]);
+    if (!role || (role.user_id !== req.session.user.id && req.session.user.role !== 'super_admin')) {
+      return res.status(403).json({ error: '无权修改该角色表情差分' });
+    }
+    const list = roleMedia.saveRoleExpression(req.db, roleId, req.body || {});
+    res.json({ success: true, data: list });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.delete('/ai-chat/api/roles/:id/expressions/:emotion', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const roleId = parseInt(req.params.id, 10) || 0;
+  const role = queryOne(req.db, 'SELECT id, user_id FROM ai_roles WHERE id = ?', [roleId]);
+  if (!role || (role.user_id !== req.session.user.id && req.session.user.role !== 'super_admin')) {
+    return res.status(403).json({ error: '无权修改' });
+  }
+  roleMedia.deleteRoleExpression(req.db, roleId, req.params.emotion);
+  res.json({ success: true });
+});
+
+// P1-3: 翻译管线（不污染原文）
+router.post('/ai-chat/api/messages/:id/translate', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  try {
+    const own = aiChatService.getOwnMessage(req.db, req.session.user, parseInt(req.params.id, 10));
+    if (!own || !own.msg) return res.status(404).json({ error: '消息不存在' });
+    const trSvc = require('./services/translate');
+    const data = await trSvc.translateMessage(req.db, req.session.user.id, own.conv, own.msg, req.body.target_lang || 'zh-CN', Boolean(req.body.force));
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '翻译失败' });
+  }
+});
+
+router.post('/ai-chat/api/translate-text', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  try {
+    const trSvc = require('./services/translate');
+    const data = await trSvc.translateText(req.db, req.session.user.id, req.body.model || '', req.body.text, req.body.target_lang || 'zh-CN');
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '翻译失败' });
+  }
+});
+
+// P2-1: 统一资产图库（角色头像 / 表情差分 / 段间插图 / 聊天生图）
+router.get('/ai-chat/api/gallery', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const db = req.db;
+  const userId = req.session.user.id;
+  const sourceFilter = String(req.query.source || '').trim();
+  const items = [];
+  if (!sourceFilter || sourceFilter === 'avatar') {
+    queryAll(db, "SELECT id, name, avatar FROM ai_roles WHERE (user_id = ? OR is_official = 1) AND avatar != '' ORDER BY id DESC LIMIT 120", [userId])
+      .forEach(r => items.push({ source: 'avatar', url: r.avatar, label: r.name, role_id: r.id }));
+  }
+  if (!sourceFilter || sourceFilter === 'expression') {
+    queryAll(db, `SELECT e.id, e.role_id, e.emotion_key, e.label, e.image_url, r.name AS role_name
+      FROM ai_role_expressions e JOIN ai_roles r ON r.id = e.role_id
+      WHERE r.user_id = ? OR r.is_official = 1 ORDER BY e.id DESC LIMIT 120`, [userId])
+      .forEach(e => items.push({ source: 'expression', url: e.image_url, label: `${e.role_name} · ${e.label || e.emotion_key}`, role_id: e.role_id, emotion_key: e.emotion_key }));
+  }
+  if (!sourceFilter || sourceFilter === 'illust') {
+    try {
+      queryAll(db, `SELECT i.id, i.conversation_id, i.message_id, i.image_url, i.prompt_tags
+        FROM ai_message_illustrations i JOIN ai_conversations c ON c.id = i.conversation_id
+        WHERE c.user_id = ? AND i.image_url != '' ORDER BY i.id DESC LIMIT 120`, [userId])
+        .forEach(i => items.push({ source: 'illust', url: i.image_url, label: String(i.prompt_tags || '剧情插图').slice(0, 40), conversation_id: i.conversation_id, message_id: i.message_id }));
+    } catch (e) { /* table may not exist yet */ }
+  }
+  if (!sourceFilter || sourceFilter === 'chat_image') {
+    queryAll(db, `SELECT m.id, m.conversation_id, m.image_url, m.content
+      FROM ai_messages m JOIN ai_conversations c ON c.id = m.conversation_id
+      WHERE c.user_id = ? AND m.is_image = 1 AND m.image_url != '' ORDER BY m.id DESC LIMIT 120`, [userId])
+      .forEach(m => items.push({ source: 'chat_image', url: m.image_url, label: String(m.content || '生图').slice(0, 40), conversation_id: m.conversation_id, message_id: m.id }));
+  }
+  res.json({ success: true, data: items });
+});
+
+// P2-3: 全量数据管理（扫描重复 / 安全清理 / 全量导出）
+router.get('/ai-chat/api/data-manager/scan', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  const dm = require('./services/data-manager');
+  res.json({ success: true, data: dm.scanUserData(req.db, req.session.user.id) });
+});
+
+router.post('/ai-chat/api/data-manager/cleanup', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const dm = require('./services/data-manager');
+  const snap = dm.cleanupDuplicates(req.db, req.session.user.id, req.body || {});
+  res.json({ success: true, data: snap });
+});
+
+router.get('/ai-chat/api/data-manager/export-all', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+  if (!canExportRoleCards(req, res)) {
+    return res.status(403).json({ error: '全量导出需要 aichat.export 权限' });
+  }
+  const dm = require('./services/data-manager');
+  const payload = dm.exportAllUserData(req.db, req.session.user.id);
+  res.setHeader('Content-Disposition', 'attachment; filename="this-web-ai-data-export.json"');
+  res.json(payload);
+});
+
+// P2-4: 1GB 迁移包分片上传接口
+router.post('/ai-chat/api/transfer/chunk/init', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const out = transferPackService.initChunkUpload(req.db, req.session.user.id, req.body || {});
+    res.json({ success: true, data: out });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/transfer/chunk/upload', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const buf = Buffer.from(String(req.body.chunk_base64 || ''), 'base64');
+    const out = transferPackService.writeChunkPart(req.db, req.session.user.id, req.body.upload_id, req.body.index, buf);
+    res.json({ success: true, data: out });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+router.post('/ai-chat/api/transfer/chunk/complete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  try {
+    const out = transferPackService.completeChunkUpload(req.db, req.session.user.id, req.body.upload_id, req.body.sha256);
+    res.json({ success: true, data: out });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message });
+  }
+});
+
+// P2-5: 世界书条目向量化索引
+router.post('/ai-chat/api/world-book/vectorize', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, async (req, res) => {
+  try {
+    const db = req.db;
+    const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
+    if (!conv) return res.status(404).json({ error: '会话不存在' });
+    const { resolveUserOrGlobalEmbeddings, callEmbeddings } = require('./services/provider');
+    const embCfg = resolveUserOrGlobalEmbeddings(db, req.session.user.id);
+    if (!embCfg) return res.status(400).json({ error: '请先在「模型槽位」中配置向量模型' });
+    const entries = queryAll(db, `
+      SELECT w.id, w.content FROM ai_world_book w
+      JOIN ai_world_book_rules r ON r.entry_id = w.id
+      WHERE w.conversation_id = ? AND r.vectorized = 1 AND w.enabled = 1
+    `, [conv.id]);
+    if (!entries.length) return res.json({ success: true, data: { indexed: 0 } });
+    const embs = await callEmbeddings(embCfg, entries.map(e => String(e.content || '').slice(0, 2000)));
+    if (!embs || !embs.length) return res.status(502).json({ error: '向量模型未返回结果' });
+    let indexed = 0;
+    entries.forEach((e, i) => {
+      if (Array.isArray(embs[i]) && embs[i].length) {
+        db.run('INSERT OR REPLACE INTO ai_world_book_vectors (entry_id, emb_model, embedding_json, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)',
+          [e.id, embCfg.model_key, JSON.stringify(embs[i])]);
+        indexed++;
+      }
+    });
+    saveDatabase();
+    res.json({ success: true, data: { indexed, emb_model: embCfg.model_key } });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || '向量化失败' });
+  }
 });
 
 module.exports = router;

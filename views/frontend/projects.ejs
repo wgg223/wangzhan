@@ -26,30 +26,49 @@
     </div>
   <% } else { %>
     <div class="pm-grid" id="pmHubGrid">
-      <% projects.forEach(function (p) { %>
-        <a href="/projects/<%= p.id %>" class="pm-card" style="text-decoration:none;color:inherit;" data-search="<%= (p.name + ' ' + p.project_key + ' ' + (p.description || '')).toLowerCase() %>">
-          <div class="pm-card-head">
-            <div class="pm-card-icon" style="border-color:<%= p.color %>;"><%= p.icon %></div>
-            <div style="min-width:0;flex:1;">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <strong style="font-size:15px;"><%= p.name %></strong>
-                <span class="pm-key-badge"><%= p.project_key %></span>
-              </div>
-              <div style="margin-top:4px;display:flex;gap:6px;align-items:center;">
-                <span class="pm-status-pill <%= p.runtime && p.runtime.status === 'running' ? 'is-running' : (p.runtime && p.runtime.status === 'error' ? 'is-error' : '') %>">
-                  <%= p.runtime && p.runtime.status === 'running' ? '🟢 运行中' : (p.runtime && p.runtime.status === 'error' ? '🔴 异常' : '⚪ 未启动') %>
-                </span>
-                <span style="font-size:11px;color:var(--text-muted);">角色: <%= p.role || 'viewer' %></span>
+      <% projects.forEach(function (p) {
+        var scStatus = p.showcase ? p.showcase.approval_status : '';
+        var canDelete = (p.role === 'owner') || (user && user.role === 'super_admin'); %>
+        <div class="pm-card" data-project-card="<%= p.id %>" data-search="<%= (p.name + ' ' + p.project_key + ' ' + (p.description || '')).toLowerCase() %>" style="display:flex;flex-direction:column;">
+          <a href="/projects/<%= p.id %>" style="text-decoration:none;color:inherit;flex:1;display:block;">
+            <div class="pm-card-head">
+              <div class="pm-card-icon" style="border-color:<%= p.color %>;"><%= p.icon %></div>
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong style="font-size:15px;"><%= p.name %></strong>
+                  <span class="pm-key-badge"><%= p.project_key %></span>
+                </div>
+                <div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <span class="pm-status-pill <%= p.runtime && p.runtime.status === 'running' ? 'is-running' : (p.runtime && p.runtime.status === 'error' ? 'is-error' : '') %>">
+                    <%= p.runtime && p.runtime.status === 'running' ? '🟢 运行中' : (p.runtime && p.runtime.status === 'error' ? '🔴 异常' : '⚪ 未启动') %>
+                  </span>
+                  <% if (p.status === 'completed') { %>
+                    <span class="pm-status-pill <%= scStatus === 'approved' ? 'is-running' : (scStatus === 'rejected' ? 'is-error' : '') %>">
+                      <%= scStatus === 'approved' ? '🏁 已完工·已上架' : (scStatus === 'rejected' ? '🏁 已驳回' : '🏁 待审批') %>
+                    </span>
+                  <% } %>
+                  <span style="font-size:11px;color:var(--text-muted);">角色: <%= p.role || 'viewer' %></span>
+                </div>
               </div>
             </div>
-          </div>
-          <p class="pm-card-desc"><%= p.description || '暂无项目描述' %></p>
-          <div class="pm-progress"><div class="pm-progress-fill" style="width:<%= p.progress %>%;background:<%= p.color %>;"></div></div>
-          <div class="pm-card-meta">
-            <span>进度 <%= p.progress %>%（<%= p.task_done %>/<%= p.task_total %>）</span>
-            <span>👥 <%= p.member_count %> 人<% if (p.task_overdue > 0) { %> · <b style="color:#ef4444;">逾期 <%= p.task_overdue %></b><% } %></span>
-          </div>
-        </a>
+            <p class="pm-card-desc"><%= p.description || '暂无项目描述' %></p>
+            <div class="pm-progress"><div class="pm-progress-fill" style="width:<%= p.progress %>%;background:<%= p.color %>;"></div></div>
+            <div class="pm-card-meta">
+              <span>进度 <%= p.progress %>%（<%= p.task_done %>/<%= p.task_total %>）</span>
+              <span>👥 <%= p.member_count %> 人<% if (p.task_overdue > 0) { %> · <b style="color:#ef4444;">逾期 <%= p.task_overdue %></b><% } %></span>
+            </div>
+          </a>
+          <% if (canDelete) { %>
+            <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <% if (scStatus === 'approved' && p.showcase && p.showcase.demo_url) { %>
+                <a href="<%= p.showcase.demo_url %>" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--primary);">体验地址 ↗</a>
+              <% } else { %>
+                <span></span>
+              <% } %>
+              <button type="button" class="btn btn-small btn-danger pm-del-card-btn" data-project-id="<%= p.id %>" data-project-name="<%= p.name %>">🗑️ 删除</button>
+            </div>
+          <% } %>
+        </div>
       <% }) %>
     </div>
   <% } %>
@@ -130,6 +149,51 @@
           alert((j && j.error) || '创建失败');
         }
       }).catch(function () { alert('网络异常，请重试'); });
+    });
+  }
+  var grid = document.getElementById('pmHubGrid');
+  if (grid) {
+    grid.addEventListener('click', function (e) {
+      var btn = e.target.closest('.pm-del-card-btn');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var pid = btn.getAttribute('data-project-id');
+      var pname = btn.getAttribute('data-project-name') || pid;
+      if (!btn.dataset.armed) {
+        btn.dataset.armed = '1';
+        btn.textContent = '确认删除？';
+        setTimeout(function () {
+          if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '🗑️ 删除'; }
+        }, 6000);
+        return;
+      }
+      delete btn.dataset.armed;
+      btn.disabled = true;
+      btn.textContent = '删除中…';
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var csrf = meta ? meta.getAttribute('content') : '';
+      fetch('/projects/api/' + encodeURIComponent(pid), {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'X-Requested-With': 'XMLHttpRequest' }
+      }).then(function (r) { return r.json().catch(function () { return { success: false, error: 'HTTP ' + r.status }; }); })
+        .then(function (j) {
+          if (j && j.success) {
+            var card = btn.closest('[data-project-card]');
+            if (card) card.remove();
+            if (typeof showToast === 'function') showToast('已删除协作项目「' + pname + '」', 'success');
+          } else {
+            btn.disabled = false;
+            btn.textContent = '🗑️ 删除';
+            if (typeof showToast === 'function') showToast((j && j.error) || '删除失败', 'error');
+            else alert((j && j.error) || '删除失败');
+          }
+        })
+        .catch(function () {
+          btn.disabled = false;
+          btn.textContent = '🗑️ 删除';
+          if (typeof showToast === 'function') showToast('网络异常，删除失败', 'error');
+        });
     });
   }
 })();

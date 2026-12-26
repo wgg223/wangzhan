@@ -764,7 +764,15 @@ PHILOSOPHY（价值讨论）：成熟、不给简单答案、承认矛盾。
     ['pollinations', 'Pollinations.ai（免费）', 'https://text.pollinations.ai/openai', 'openai',
       JSON.stringify([]), '', 13],
     ['sta1n', 'Sta1n.ai', 'https://api.sta1n.ai/v1', 'sta1n-pro',
-      JSON.stringify([]), 'https://sta1n.ai', 14]
+      JSON.stringify([]), 'https://sta1n.ai', 14],
+    ['anthropic', 'Anthropic Claude（原生）', 'https://api.anthropic.com/v1', 'claude-3-7-sonnet-20250219',
+      JSON.stringify(['claude-sonnet-4-20250514', 'claude-3-7-sonnet-20250219', 'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022']), 'https://console.anthropic.com/settings/keys', 15],
+    ['gemini', 'Google Gemini（原生）', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash',
+      JSON.stringify(['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro']), 'https://aistudio.google.com/app/apikey', 16],
+    ['ollama', 'Ollama（本地原生）', 'http://127.0.0.1:11434', 'llama3.1:8b',
+      JSON.stringify(['llama3.1:8b', 'qwen2.5:14b', 'gemma2:9b', 'deepseek-r1:8b']), '', 17],
+    ['openai', 'OpenAI（原生兼容）', 'https://api.openai.com/v1', 'gpt-4o',
+      JSON.stringify(['gpt-4.1', 'gpt-4o', 'gpt-4o-mini', 'o3-mini']), 'https://platform.openai.com/api-keys', 18]
   ];
   defaultAiChatProviders.forEach(([key, name, base, model, models, keyUrl, sort]) => {
     db.run(`INSERT OR IGNORE INTO ai_chat_providers (provider_key, name, api_base, default_model, models, api_key_url, sort_order)

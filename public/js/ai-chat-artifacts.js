@@ -336,8 +336,54 @@
     if (options.stripStatus !== false && text.toLowerCase().indexOf('<status>') !== -1) {
       text = text.replace(/<status>[\s\S]*?<\/status>/gi, '').replace(/<status>[\s\S]*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
     }
+    // 剥离隐藏的 UI 变量更新块（必须在 display 正则之前，避免破坏末尾锚点匹配）
+    if (/<ui_(?:template_updates|state)\b/i.test(text)) {
+      text = text
+        .replace(/<ui_template_updates\b[^>]*>[\s\S]*?(?:<\/ui_template_updates>|$)/gi, '')
+        .replace(/<ui_state\b[^>]*>[\s\S]*?(?:<\/ui_state>|$)/gi, '')
+        .trimEnd();
+    }
     if (!options.streaming && typeof options.applyRegex === 'function') {
       text = options.applyRegex(text);
+    }
+    // 可执行 HTML 互动卡片：非流式阶段原地挂载严格隔离 sandbox iframe；流式阶段显示优雅构建中占位
+    if (global.AiChatHtmlCard) {
+      if (options.streaming && global.AiChatHtmlCard.hasUnclosedHtmlBlock && global.AiChatHtmlCard.hasUnclosedHtmlBlock(text)) {
+        el.innerHTML = '<div class="ac-html-building"><span class="ac-loading"></span><span>正在构建互动卡片界面…</span></div>';
+        return;
+      }
+      if (!options.streaming && global.AiChatHtmlCard.hasExecutableHtml && global.AiChatHtmlCard.hasExecutableHtml(text)) {
+        global.AiChatHtmlCard.renderExecutableHtmlMessage(el, text, {
+          renderMdFallback: function (target, segText) {
+            renderMarkdownContent(target, segText, Object.assign({}, options, { applyRegex: null }));
+          }
+        });
+        return;
+      }
+    }
+    // 纯 HTML + <style> 排版卡片（无脚本）：跳过 marked.parse 防止破坏结构，安全消毒后保留样式与 data-* 属性
+    var trimmedAfterRx = text.trim();
+    if (!options.streaming && typeof global.DOMPurify !== 'undefined' &&
+        /^<(?:div|table|section|article|aside|header|footer|style)\b/i.test(trimmedAfterRx) &&
+        trimmedAfterRx.indexOf('```') === -1) {
+      el.innerHTML = DOMPurify.sanitize(trimmedAfterRx, {
+        ADD_TAGS: ['style', 'details', 'summary', 'svg', 'path', 'g', 'circle', 'rect', 'defs', 'linearGradient', 'stop', 'button'],
+        ADD_ATTR: ['style', 'class', 'id', 'open', 'target', 'rel', 'viewBox', 'fill', 'stroke', 'stroke-width', 'd', 'stroke-linecap', 'stroke-linejoin', 'data-genesis', 'data-k', 'data-m', 'data-slash', 'data-slash-label'],
+        FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+        FORCE_BODY: true
+      });
+      el.querySelectorAll('[data-slash]').forEach(function (node) {
+        node.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          var cmd = node.getAttribute('data-slash') || '';
+          var lbl = node.getAttribute('data-slash-label') || node.textContent.trim().slice(0, 24);
+          if (cmd && global.AiChatHtmlCard && typeof global.AiChatHtmlCard.setPendingInteraction === 'function') {
+            global.AiChatHtmlCard.setPendingInteraction(cmd, lbl);
+          }
+        });
+      });
+      return;
     }
     if (options.streaming) {
       text = closeOpenFenceForStreaming(text);

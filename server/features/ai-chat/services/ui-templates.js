@@ -175,15 +175,45 @@ function buildUiTemplateSystemInstruction(db, conv, userId, templateKeys) {
   );
 }
 
+const ensuredUiExtra = new WeakSet();
+function ensureUiTemplateExtraTables(db) {
+  if (!db || ensuredUiExtra.has(db)) return;
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS ai_message_ui_snapshots (
+      message_id INTEGER PRIMARY KEY,
+      conversation_id INTEGER NOT NULL,
+      branch_id INTEGER DEFAULT 0,
+      template_key TEXT NOT NULL,
+      vars_json TEXT DEFAULT '{}',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (message_id) REFERENCES ai_messages(id) ON DELETE CASCADE
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS ai_ui_template_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER NOT NULL,
+      message_id INTEGER,
+      template_key TEXT DEFAULT '',
+      mode TEXT DEFAULT 'main',
+      status TEXT DEFAULT 'ok',
+      summary TEXT DEFAULT '',
+      error_reason TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+    )`);
+  } catch (e) { /* ignore */ }
+  ensuredUiExtra.add(db);
+}
+
 /**
- * 从 AI 回复中提取 <ui_state id="...">...</ui_state> 并返回清理后的正文与增量列表
+ * 从 AI 回复中提取 <ui_state id="...">...</ui_state> 并返回清理后的正文、增量列表与解析错误列表
  */
 function extractUiStateBlocks(text) {
   const src = String(text == null ? '' : text);
   if (src.toLowerCase().indexOf('<ui_state') === -1) {
-    return { updates: [], cleanText: src };
+    return { updates: [], errors: [], cleanText: src };
   }
   const updates = [];
+  const errors = [];
   const cleanText = src
     .replace(/<ui_state\s+id=["']?([a-zA-Z0-9_-]+)["']?\s*>([\s\S]*?)<\/ui_state>/gi, (_, tplKey, rawJson) => {
       const cleaned = String(rawJson || '').replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
@@ -191,14 +221,45 @@ function extractUiStateBlocks(text) {
         const parsed = JSON.parse(cleaned);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           updates.push({ template_key: tplKey, vars: parsed });
+        } else {
+          errors.push({ template_key: tplKey, reason: 'JSON 根节点必须是对象' });
         }
-      } catch (e) { /* 忽略格式错误的状态块 */ }
+      } catch (e) {
+        errors.push({ template_key: tplKey, reason: e.message || 'JSON 解析失败' });
+      }
       return '';
     })
     .replace(/<ui_state[\s\S]*$/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return { updates, cleanText };
+  return { updates, errors, cleanText };
+}
+
+function saveMessageUiSnapshot(db, messageId, convId, branchId, templateKey, vars) {
+  if (!db || !messageId || !templateKey) return;
+  ensureUiTemplateExtraTables(db);
+  db.run(`INSERT OR REPLACE INTO ai_message_ui_snapshots (message_id, conversation_id, branch_id, template_key, vars_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+  [messageId, convId, branchId || 0, templateKey, JSON.stringify(vars || {})]);
+}
+
+function logUiTemplateEvent(db, convId, messageId, templateKey, mode, status, summary, errorReason) {
+  if (!db || !convId) return;
+  ensureUiTemplateExtraTables(db);
+  db.run(`INSERT INTO ai_ui_template_logs (conversation_id, message_id, template_key, mode, status, summary, error_reason)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  [convId, messageId || null, String(templateKey || ''), String(mode || 'main'), String(status || 'ok'),
+    String(summary || '').slice(0, 300), String(errorReason || '').slice(0, 500)]);
+}
+
+function getPendingUiCorrectionPrompt(db, convId) {
+  if (!db || !convId) return '';
+  ensureUiTemplateExtraTables(db);
+  const lastErr = queryOne(db, "SELECT * FROM ai_ui_template_logs WHERE conversation_id = ? AND status = 'error' ORDER BY id DESC LIMIT 1", [convId]);
+  if (!lastErr) return '';
+  const lastOk = queryOne(db, "SELECT id FROM ai_ui_template_logs WHERE conversation_id = ? AND status = 'ok' AND id > ? LIMIT 1", [convId, lastErr.id]);
+  if (lastOk) return '';
+  return `【状态卡格式纠错】上一轮输出的 <ui_state id="${lastErr.template_key || 'status'}"> 块解析失败（原因：${lastErr.error_reason}）。本轮请严格输出合法 JSON 对象，不要包含注释或多余逗号。`;
 }
 
 function mergeAndSaveConvUiState(db, convId, branchId, updates) {
@@ -229,11 +290,15 @@ function mergeAndSaveConvUiState(db, convId, branchId, updates) {
 module.exports = {
   BUILTIN_TEMPLATES,
   ensureBuiltinUiTemplates,
+  ensureUiTemplateExtraTables,
   listUiTemplates,
   saveUserUiTemplate,
   deleteUserUiTemplate,
   getConvUiStates,
   buildUiTemplateSystemInstruction,
   extractUiStateBlocks,
-  mergeAndSaveConvUiState
+  mergeAndSaveConvUiState,
+  saveMessageUiSnapshot,
+  logUiTemplateEvent,
+  getPendingUiCorrectionPrompt
 };

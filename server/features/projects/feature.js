@@ -1,6 +1,7 @@
 const { defineFeature } = require('../../core/framework/feature-registry');
 const { sweepDueTasks } = require('./automation.service');
 const runtimeService = require('./runtime.service');
+const sysRuntimeService = require('./sys-runtime.service');
 
 let dueSweepTimer = null;
 
@@ -33,5 +34,6 @@ module.exports = defineFeature({
       dueSweepTimer = null;
     }
     await runtimeService.stopAllRuntimes();
+    await sysRuntimeService.stopAllSysRuntimes();
   }
 });

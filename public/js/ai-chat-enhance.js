@@ -38,14 +38,61 @@
   var ICON_MSG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
 
   var SLASH_COMMANDS = [
+    // 对话控制（18）
     { cmd: '/new', label: '新建对话', desc: '立即开始一段全新对话', action: 'newChat' },
-    { cmd: '/model', label: '切换模型', desc: '选择当前会话使用的模型', action: 'openModel' },
-    { cmd: '/role', label: '切换角色', desc: '打开角色卡选择器', action: 'openRole' },
-    { cmd: '/image', label: '生成图片', desc: '打开聊天内联场景生图', action: 'genImage' },
-    { cmd: '/prompt', label: '提示词库', desc: '从提示词库插入模板', action: 'openPrompt' },
+    { cmd: '/send', label: '发送消息', desc: '发送指定文本给当前角色', usage: '<文本>', action: 'sendText' },
+    { cmd: '/sendas', label: '模拟发言', desc: '以指定角色/旁白身份插入消息', usage: '<角色> <内容>', action: 'sendAs' },
+    { cmd: '/sys', label: '系统备注', desc: '插入一条仅对 AI 生效的系统提示', usage: '<内容>', action: 'sysNote' },
+    { cmd: '/continue', label: '继续生成', desc: '无缝续写最后一条 AI 回复', action: 'continue' },
+    { cmd: '/regen', label: '重新生成', desc: '重新生成最后一条 AI 回复', action: 'regen' },
+    { cmd: '/swipe', label: '切换候选', desc: '在当前楼层候选回复间切换', action: 'swipe' },
+    { cmd: '/impersonate', label: '模仿用户', desc: '让 AI 替你拟写下一句发言', action: 'impersonate' },
+    { cmd: '/stop', label: '停止生成', desc: '立即中止当前流式输出', action: 'stop' },
+    { cmd: '/clear', label: '清空输入', desc: '清空输入框与待发附件', action: 'clearInput' },
+    { cmd: '/rename', label: '重命名会话', desc: '修改当前会话标题', usage: '<新标题>', action: 'renameConv' },
+    { cmd: '/fork', label: '创建分支', desc: '从最新消息开辟平行剧情线', action: 'fork' },
+    { cmd: '/branch', label: '分支路线图', desc: '打开交互式 SVG 剧情分支树', action: 'openBranch' },
+    { cmd: '/hide', label: '隐藏楼层', desc: '将最近一条消息设为对 AI 隐藏', action: 'hideLast' },
+    { cmd: '/unhide', label: '取消隐藏', desc: '恢复最近隐藏消息参与上下文', action: 'unhideLast' },
+    { cmd: '/del', label: '删除末条', desc: '删除最新一条消息', action: 'deleteLast' },
+    { cmd: '/rewind', label: '回溯对话', desc: '打开批量/回溯选择模式', action: 'toggleBatch' },
     { cmd: '/compress', label: '压缩历史', desc: '总结较早消息节省上下文', action: 'compress' },
+    // 书签与批量（3）
+    { cmd: '/bookmark', label: '添加书签', desc: '为当前楼层创建命名书签', usage: '<书签名>', action: 'addBookmark' },
+    { cmd: '/bookmarks', label: '书签列表', desc: '查看并跳转本会话楼层书签', action: 'openBookmarks' },
+    { cmd: '/batch', label: '批量编辑', desc: '进入多选批量隐藏/删除/导出模式', action: 'toggleBatch' },
+    // 设定、变量与预设（12）
+    { cmd: '/var', label: '查看变量', desc: '打开会话变量数值面板', action: 'openVars' },
+    { cmd: '/setvar', label: '设置变量', desc: '设置变量值（例 /setvar hp 100）', usage: '<键> <值>', action: 'setVar' },
+    { cmd: '/getvar', label: '读取变量', desc: '查询指定会话变量当前值', usage: '<键>', action: 'getVar' },
+    { cmd: '/incvar', label: '变量加一', desc: '将指定数值变量 +1', usage: '<键>', action: 'incVar' },
+    { cmd: '/decvar', label: '变量减一', desc: '将指定数值变量 -1', usage: '<键>', action: 'decVar' },
+    { cmd: '/addvar', label: '变量累加', desc: '将指定数值变量增加 delta', usage: '<键> <增量>', action: 'addVar' },
+    { cmd: '/vars', label: '全部变量', desc: '列出当前分支全部变量', action: 'openVars' },
+    { cmd: '/note', label: '作者注释', desc: '打开作者注释与深度设置', action: 'openNote' },
+    { cmd: '/persona', label: '切换人设', desc: '打开玩家人设管理弹窗', action: 'openPersona' },
+    { cmd: '/role', label: '切换角色', desc: '打开角色卡选择器（含3D展台）', action: 'openRole' },
+    { cmd: '/model', label: '切换模型', desc: '选择当前会话模型（支持4协议）', action: 'openModel' },
+    { cmd: '/preset', label: '上下文预设', desc: '打开模型/预设动态上下文面板', action: 'openToken' },
+    { cmd: '/stpreset', label: 'ST 预设导入', desc: '导入/管理 SillyTavern 预设 JSON', action: 'openStPreset' },
+    { cmd: '/context', label: '上下文预览', desc: '查看真实 Prompt 与世界书命中楼层', action: 'openContext' },
+    { cmd: '/wb', label: '世界书面板', desc: '打开实时合并世界书管理面板', action: 'openWorldBook' },
+    { cmd: '/trigger', label: '试算触发', desc: '模拟一句台词检测世界书命中', usage: '<测试句>', action: 'triggerTest' },
+    // 工具、多模态与数据（11）
+    { cmd: '/roll', label: '安全掷骰', desc: '掷出 NdM 骰子（例 /roll 1d20）', usage: '<NdM>', action: 'rollDice' },
+    { cmd: '/pick', label: '随机抽取', desc: '从逗号分隔列表中随机选一项', usage: '<A,B,C>', action: 'pickRandom' },
+    { cmd: '/image', label: '生成图片', desc: '打开聊天内联场景生图', action: 'genImage' },
+    { cmd: '/img', label: '快速生图', desc: '/image 的简写别名', action: 'genImage' },
+    { cmd: '/illust', label: '段间插图', desc: '管理自动剧情插图与单张重绘', action: 'openIllust' },
+    { cmd: '/tts', label: '朗读设置', desc: '配置 Edge/SoVITS/ElevenLabs 或浏览器朗读', action: 'openTts' },
+    { cmd: '/vn', label: '视觉小说模式', desc: '切换 VN 沉浸立绘对话模式', action: 'toggleVn' },
+    { cmd: '/hud', label: '剧情状态栏', desc: '开关 RPG 轻量化状态 HUD', action: 'toggleHud' },
+    { cmd: '/translate', label: '翻译消息', desc: '翻译最新回复（不污染原文）', action: 'translateLast' },
+    { cmd: '/gallery', label: '统一图库', desc: '浏览头像/表情/插图/生图资产', action: 'openGallery' },
     { cmd: '/export', label: '导出对话', desc: '导出当前会话记录', action: 'exportChat' },
-    { cmd: '/clear', label: '清空输入', desc: '清空输入框与待发附件', action: 'clearInput' }
+    { cmd: '/prompt', label: '提示词库', desc: '从提示词库插入模板', action: 'openPrompt' },
+    { cmd: '/search', label: '搜索对话', desc: '打开会话内全文搜索', action: 'openSearch' },
+    { cmd: '/help', label: '使用指南', desc: '打开 AI 聊天 Q&A 与故障排查', action: 'openHelp' }
   ];
 
   function $(id) { return document.getElementById(id); }
@@ -664,14 +711,49 @@
     var menu = $('acSlashMenu');
     if (menu) menu.hidden = true;
     slashItems = [];
-    if (input) input.value = '';
     if (cmd.action === 'clearInput') {
+      if (input) { input.value = ''; input.style.height = ''; }
       clearPendingAttachments();
       clearQuote();
-      if (input) input.style.height = '';
       return;
     }
-    if (hooks && hooks.onAction) hooks.onAction(cmd.action);
+    if (cmd.usage && input) {
+      input.value = cmd.cmd + ' ';
+      input.focus();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ignore */ }
+      return;
+    }
+    if (input) input.value = '';
+    if (hooks && hooks.onAction) hooks.onAction(cmd.action, { args: '', raw: cmd.cmd });
+  }
+
+  function tryExecuteTypedSlash(rawText) {
+    var text = String(rawText || '').trim();
+    if (!text || text[0] !== '/') return false;
+    var m = text.match(/^(\/[a-z0-9_-]+)(?:\s+([\s\S]*))?$/i);
+    if (!m) return false;
+    var head = m[1].toLowerCase();
+    var args = (m[2] || '').trim();
+    var found = null;
+    for (var i = 0; i < SLASH_COMMANDS.length; i++) {
+      if (SLASH_COMMANDS[i].cmd.toLowerCase() === head) {
+        found = SLASH_COMMANDS[i];
+        break;
+      }
+    }
+    if (!found) return false;
+    var menu = $('acSlashMenu');
+    if (menu) menu.hidden = true;
+    slashItems = [];
+    var input = $('acInput');
+    if (input) { input.value = ''; input.style.height = ''; }
+    if (found.action === 'clearInput') {
+      clearPendingAttachments();
+      clearQuote();
+      return true;
+    }
+    if (hooks && hooks.onAction) hooks.onAction(found.action, { args: args, raw: text, cmd: found.cmd });
+    return true;
   }
 
   function handleSlashKeydown(e) {
@@ -953,6 +1035,8 @@
     openCmdPalette: openCmdPalette,
     closeCmdPalette: closeCmdPalette,
     handleSlashKeydown: handleSlashKeydown,
+    tryExecuteTypedSlash: tryExecuteTypedSlash,
+    SLASH_COMMANDS: SLASH_COMMANDS,
     formatSize: formatSize
   };
 })(window);

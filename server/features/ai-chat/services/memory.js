@@ -97,35 +97,97 @@ function getRounds(db, convId, branchId) {
   return rounds;
 }
 
-// ============ 逐轮总结 ============
-
-function getRoundMemory(db, convId, roundIndex) {
-  return queryOne(db, "SELECT * FROM ai_memories WHERE conversation_id = ? AND type = 'round' AND round_index = ?", [convId, roundIndex]);
+const ensuredMemBranch = new WeakSet();
+function ensureMemoryBranchTable(db) {
+  if (!db || ensuredMemBranch.has(db)) return;
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS ai_memory_branches (
+      memory_id INTEGER PRIMARY KEY,
+      branch_id INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (memory_id) REFERENCES ai_memories(id) ON DELETE CASCADE
+    )`);
+  } catch (e) { /* ignore */ }
+  ensuredMemBranch.add(db);
 }
 
-function getRoundMemories(db, convId) {
-  return queryAll(db, "SELECT * FROM ai_memories WHERE conversation_id = ? AND type = 'round' ORDER BY round_index ASC", [convId]);
+// ============ 逐轮总结（支持 ai_memory_branches 分支隔离） ============
+
+function getRoundMemory(db, convId, roundIndex, branchId = 0) {
+  ensureMemoryBranchTable(db);
+  const bId = parseInt(branchId, 10) || 0;
+  return queryOne(db, `
+    SELECT m.* FROM ai_memories m
+    LEFT JOIN ai_memory_branches mb ON mb.memory_id = m.id
+    WHERE m.conversation_id = ? AND m.type = 'round' AND m.round_index = ? AND COALESCE(mb.branch_id, 0) = ?
+  `, [convId, roundIndex, bId]);
 }
 
-function upsertRound(db, convId, round, content, status) {
+function getRoundMemories(db, convId, branchId = 0) {
+  ensureMemoryBranchTable(db);
+  const bId = parseInt(branchId, 10) || 0;
+  return queryAll(db, `
+    SELECT m.* FROM ai_memories m
+    LEFT JOIN ai_memory_branches mb ON mb.memory_id = m.id
+    WHERE m.conversation_id = ? AND m.type = 'round' AND COALESCE(mb.branch_id, 0) = ?
+    ORDER BY m.round_index ASC
+  `, [convId, bId]);
+}
+
+function upsertRound(db, convId, round, content, status, branchId = 0) {
+  ensureMemoryBranchTable(db);
+  const bId = parseInt(branchId, 10) || 0;
   const lastMsgId = round.assistantMsgs.length ? round.assistantMsgs[round.assistantMsgs.length - 1].id : round.userMsgId;
-  const exist = getRoundMemory(db, convId, round.index);
+  const exist = getRoundMemory(db, convId, round.index, bId);
   if (exist) {
     db.run('UPDATE ai_memories SET content = ?, status = ?, user_input = ?, source_start_msg = ?, source_end_msg = ? WHERE id = ?',
       [content, status, round.userInput, round.userMsgId, lastMsgId, exist.id]);
   } else {
     db.run("INSERT INTO ai_memories (conversation_id, type, content, status, round_index, user_input, source_start_msg, source_end_msg) VALUES (?, 'round', ?, ?, ?, ?, ?, ?)",
       [convId, content, status, round.index, round.userInput, round.userMsgId, lastMsgId]);
+    const inserted = queryOne(db, 'SELECT id FROM ai_memories WHERE id = last_insert_rowid()');
+    if (inserted && inserted.id && bId !== 0) {
+      db.run('INSERT OR REPLACE INTO ai_memory_branches (memory_id, branch_id) VALUES (?, ?)', [inserted.id, bId]);
+    }
   }
   saveDatabase();
+}
+
+/**
+ * 分叉分支时复制父分支在分叉点之前的记忆到新分支（零污染主线）
+ */
+function copyMemoriesToBranch(db, convId, fromBranchId, toBranchId, maxMsgId) {
+  if (!db || !convId || !toBranchId) return 0;
+  ensureMemoryBranchTable(db);
+  const srcB = parseInt(fromBranchId, 10) || 0;
+  const dstB = parseInt(toBranchId, 10) || 0;
+  const cutoff = parseInt(maxMsgId, 10) || 0;
+  const rows = queryAll(db, `
+    SELECT m.* FROM ai_memories m
+    LEFT JOIN ai_memory_branches mb ON mb.memory_id = m.id
+    WHERE m.conversation_id = ? AND COALESCE(mb.branch_id, 0) = ?
+      AND (? = 0 OR m.source_start_msg IS NULL OR m.source_start_msg <= ?)
+  `, [convId, srcB, cutoff, cutoff]);
+  let copied = 0;
+  rows.forEach(m => {
+    db.run(`INSERT INTO ai_memories (conversation_id, type, content, embedding, status, round_index, emb_model, user_input, source_start_msg, source_end_msg, group_start, group_end)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [m.conversation_id, m.type, m.content, m.embedding, m.status, m.round_index, m.emb_model, m.user_input, m.source_start_msg, m.source_end_msg, m.group_start, m.group_end]);
+    const ins = queryOne(db, 'SELECT id FROM ai_memories WHERE id = last_insert_rowid()');
+    if (ins && ins.id) {
+      db.run('INSERT OR REPLACE INTO ai_memory_branches (memory_id, branch_id) VALUES (?, ?)', [ins.id, dstB]);
+      copied++;
+    }
+  });
+  return copied;
 }
 
 /**
  * 为单轮生成/更新逐轮总结（type='round'）；空轮记 status='empty' 不调 LLM
  */
 async function summarizeRound(db, conv, modelInfo, round, ctx = {}) {
+  const bId = conv.current_branch_id || 0;
   if (!round.hasBody) {
-    upsertRound(db, conv.id, round, '', 'empty');
+    upsertRound(db, conv.id, round, '', 'empty', bId);
     return null;
   }
   const lines = ['用户：' + round.userInput.slice(0, 600)]
@@ -138,10 +200,10 @@ async function summarizeRound(db, conv, modelInfo, round, ctx = {}) {
     ], { stream: false, timeout: 60000, genParams: { temperature: 0.3, max_tokens: 420 } });
     const summary = String(result.content || '').trim();
     if (!summary) throw new Error('空摘要');
-    upsertRound(db, conv.id, round, summary, 'done');
+    upsertRound(db, conv.id, round, summary, 'done', bId);
     return summary;
   } catch (err) {
-    upsertRound(db, conv.id, round, '', 'failed');
+    upsertRound(db, conv.id, round, '', 'failed', bId);
     console.error('[ai-chat] 逐轮总结失败 round=' + round.index + ':', err.message);
     return null;
   }
@@ -149,8 +211,15 @@ async function summarizeRound(db, conv, modelInfo, round, ctx = {}) {
 
 // ============ 逐轮向量 ============
 
-function getVectorMemories(db, convId) {
-  return queryAll(db, "SELECT * FROM ai_memories WHERE conversation_id = ? AND type = 'vector' ORDER BY round_index ASC", [convId]);
+function getVectorMemories(db, convId, branchId = 0) {
+  ensureMemoryBranchTable(db);
+  const bId = parseInt(branchId, 10) || 0;
+  return queryAll(db, `
+    SELECT m.* FROM ai_memories m
+    LEFT JOIN ai_memory_branches mb ON mb.memory_id = m.id
+    WHERE m.conversation_id = ? AND m.type = 'vector' AND COALESCE(mb.branch_id, 0) = ?
+    ORDER BY m.round_index ASC
+  `, [convId, bId]);
 }
 
 function currentEmbModel(db, userId) {
@@ -162,28 +231,39 @@ function currentEmbModel(db, userId) {
  * 为单轮生成/更新向量坐标（type='vector'），文本 = 用户原输入 + 对应总结
  */
 async function embedRound(db, conv, embCfg, round, summary) {
+  ensureMemoryBranchTable(db);
+  const bId = conv.current_branch_id || 0;
   const text = (round.userInput || '') + '\n' + (summary || '');
   if (!text.trim()) return null;
   const embs = await callEmbeddings(embCfg, [text]);
   if (!embs || !embs[0]) return null;
-  const exist = queryOne(db, "SELECT id FROM ai_memories WHERE conversation_id = ? AND type = 'vector' AND round_index = ?", [conv.id, round.index]);
+  const exist = queryOne(db, `
+    SELECT m.id FROM ai_memories m
+    LEFT JOIN ai_memory_branches mb ON mb.memory_id = m.id
+    WHERE m.conversation_id = ? AND m.type = 'vector' AND m.round_index = ? AND COALESCE(mb.branch_id, 0) = ?
+  `, [conv.id, round.index, bId]);
   if (exist) {
     db.run('UPDATE ai_memories SET embedding = ?, emb_model = ?, content = ? WHERE id = ?',
       [JSON.stringify(embs[0]), embCfg.model_key, text, exist.id]);
   } else {
     db.run("INSERT INTO ai_memories (conversation_id, type, content, embedding, round_index, emb_model, user_input) VALUES (?, 'vector', ?, ?, ?, ?, ?)",
       [conv.id, text, JSON.stringify(embs[0]), round.index, embCfg.model_key, round.userInput]);
+    const ins = queryOne(db, 'SELECT id FROM ai_memories WHERE id = last_insert_rowid()');
+    if (ins && ins.id && bId !== 0) {
+      db.run('INSERT OR REPLACE INTO ai_memory_branches (memory_id, branch_id) VALUES (?, ?)', [ins.id, bId]);
+    }
   }
   saveDatabase();
   return embs[0];
 }
 
 /**
- * 增强召回：按最新输入对逐轮向量做余弦相似度，>= 阈值取 top N，再按轮次时间序返回
+ * 增强召回：按最新输入对当前分支逐轮向量做余弦相似度，>= 阈值取 top N，再按轮次时间序返回
  */
-function recallRounds(db, convId, queryEmbedding, embModel, minScore, maxN) {
+function recallRounds(db, convId, queryEmbedding, embModel, minScore, maxN, branchId = 0) {
   if (!Array.isArray(queryEmbedding) || !embModel) return [];
-  const rows = getVectorMemories(db, convId).filter(r => r.emb_model === embModel);
+  const bId = parseInt(branchId, 10) || 0;
+  const rows = getVectorMemories(db, convId, bId).filter(r => r.emb_model === embModel);
   const scored = rows.map(r => {
     let emb = null;
     try { emb = JSON.parse(r.embedding || 'null'); } catch (e) { /* ignore */ }
@@ -193,7 +273,7 @@ function recallRounds(db, convId, queryEmbedding, embModel, minScore, maxN) {
   const top = scored.slice(0, maxN);
   top.sort((a, b) => (a.r.round_index || 0) - (b.r.round_index || 0)); // 原时间顺序
   return top.map(x => {
-    const roundMem = getRoundMemory(db, convId, x.r.round_index);
+    const roundMem = getRoundMemory(db, convId, x.r.round_index, bId);
     return {
       roundIndex: x.r.round_index,
       userInput: x.r.user_input || '',
@@ -445,9 +525,9 @@ function cancelBackfill(convId) {
 /**
  * 逐轮总结映射 { roundIndex: summary }，仅 status=done 且有内容
  */
-function getRoundSummaryMap(db, convId) {
+function getRoundSummaryMap(db, convId, branchId = 0) {
   const map = {};
-  getRoundMemories(db, convId).forEach(m => {
+  getRoundMemories(db, convId, branchId).forEach(m => {
     if (m.status === 'done' && String(m.content || '').trim()) map[m.round_index] = m.content;
   });
   return map;
@@ -470,10 +550,10 @@ function buildRecallBlock(recalled, opts = {}) {
 /**
  * 查询单轮记忆详情（供前端点击 [M#] 溯源胶囊弹出摘要与跳楼层）
  */
-function getRoundMemoryDetail(db, convId, roundIndex) {
+function getRoundMemoryDetail(db, convId, roundIndex, branchId = 0) {
   const idx = parseInt(roundIndex, 10);
   if (!db || !convId || !idx || idx < 1) return null;
-  const mem = getRoundMemory(db, convId, idx);
+  const mem = getRoundMemory(db, convId, idx, branchId);
   if (!mem) return null;
   return {
     roundIndex: idx,
@@ -512,6 +592,7 @@ function getSummaryMemories(db, convId) { return getRoundMemories(db, convId); }
 module.exports = {
   memorySettings, getRounds, getRoundMemory, getRoundMemories, getRoundMemoryDetail, summarizeRound,
   embedRound, recallRounds, runGroupCompression, getGroupMemories,
+  copyMemoriesToBranch, ensureMemoryBranchTable,
   getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill,
   getRoundSummaryMap, buildRecallBlock, currentEmbModel,
   markReplyStart, markReplyEnd, isReplyBusy,

@@ -36,7 +36,7 @@ const TABLE_WHITELIST = new Set([
   'ai_novel_draft_chapters', 'pm_projects', 'pm_members', 'pm_columns', 'pm_milestones',
   'pm_sprints', 'pm_tasks', 'pm_task_assignees', 'pm_task_dependencies', 'pm_task_comments',
   'pm_links', 'pm_automation_rules', 'pm_activities', 'pm_env_vars', 'pm_deployments',
-  'pm_runtime_configs', 'pm_module_snapshots'
+  'pm_runtime_configs', 'pm_module_snapshots', 'pm_project_showcases', 'pm_sys_project_configs'
 ]);
 
 /**

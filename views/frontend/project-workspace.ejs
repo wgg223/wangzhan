@@ -7,6 +7,7 @@
       <h1 class="pm-title" id="pmTitle"><span><%= bundle.project.icon %></span><span><%= bundle.project.name %></span></h1>
       <span class="pm-key-badge"><%= bundle.project.project_key %></span>
       <span class="pm-status-pill" id="pmRuntimeBadge">⚪ 检测中</span>
+      <span class="pm-status-pill" id="pmShowcaseBadge" style="display:none;"></span>
     </div>
     <div class="pm-topbar-right">
       <button type="button" class="btn btn-small" id="pmCmdBtn" title="命令面板 (Ctrl+K)">⌘K 命令</button>
@@ -201,6 +202,31 @@
           </div>
           <div id="pmCommitsList" style="margin-top:6px;font-size:12px;"></div>
         </div>
+      </div>
+    </div>
+
+    <div class="pm-panel" id="pmShowcasePanel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <h3 style="margin:0;font-size:15px;">🏁 项目完工与首页展示审批</h3>
+        <span id="pmShowcaseStatusText" style="font-size:12px;color:var(--text-muted);"></span>
+      </div>
+      <div class="pm-form-row">
+        <div class="pm-field"><label>首页展示标题</label><input id="pmShowcaseTitle" maxlength="80" value="<%= (bundle.project.showcase && bundle.project.showcase.showcase_title) || bundle.project.name %>"></div>
+        <div class="pm-field"><label>可访问体验网址（支持 http(s):// 或 /projects/app/<%= bundle.project.project_key %>/）</label><input id="pmShowcaseUrl" maxlength="400" value="<%= (bundle.project.showcase && bundle.project.showcase.demo_url) || (bundle.project.github_url ? '/projects/app/' + bundle.project.project_key + '/' : '') %>" placeholder="https://example.com 或 /projects/app/<%= bundle.project.project_key %>/"></div>
+      </div>
+      <div class="pm-field"><label>项目简介（展示在首页「网站页面」区）</label><input id="pmShowcaseSummary" maxlength="400" value="<%= (bundle.project.showcase && bundle.project.showcase.showcase_summary) || bundle.project.description || '' %>" placeholder="一句话介绍该项目能体验什么"></div>
+      <div id="pmShowcaseNote" style="font-size:12px;color:#b91c1c;margin-bottom:8px;display:none;"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <% if (bundle.project.role === 'owner' || bundle.project.role === 'maintainer' || (user && user.role === 'super_admin')) { %>
+            <button type="button" class="btn btn-small btn-primary" id="pmCompleteBtn">🏁 标记完工并提交审批</button>
+            <button type="button" class="btn btn-small" id="pmReopenBtn" style="display:none;">↩ 撤回完工状态</button>
+          <% } %>
+          <a id="pmShowcasePreviewLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small" style="display:none;">访问体验 ↗</a>
+        </div>
+        <% if (bundle.project.role === 'owner' || (user && user.role === 'super_admin')) { %>
+          <button type="button" class="btn btn-small btn-danger" id="pmDeleteProjectBtn">🗑️ 删除此协作项目</button>
+        <% } %>
       </div>
     </div>
 

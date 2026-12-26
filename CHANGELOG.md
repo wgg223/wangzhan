@@ -2,6 +2,41 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v2026.12.26-3 (2026-12-26)
+
+**重大升级：AI 聊天全链路 P0–P2 对标升级、动态上下文与实时世界书引擎、前后端设置项全面补齐**
+
+- **AI 聊天核心与生态升级**：
+  - 新增 4 原生协议驱动（OpenAI / Anthropic / Gemini / Ollama）；
+  - 上线按模型/预设动态自适应上下文引擎与模型上下文画像（支持思考强度、输出上限与自动安全封顶）；
+  - 放宽大型角色卡世界书导入至 2000 条并上线实时合并引擎（支持正则触发、6 项 ST 规则、条目级扫描深度、向量化触发与防误触护栏）；
+  - 集成 `gpt-tokenizer` 精确 BPE 计数、会话变量与宏（`setvar/getvar/incvar/addvar`）、ST 预设 JSON 与逐条预算 PromptManager、`.charx/.byaf/WebP` 角色卡导入与 `.charx` 导出；
+  - 新增 Quick Replies 快捷回复与 48 条全量斜杠指令、楼层命名书签、消息多选批量编辑、服务端多通道 TTS（Edge-TTS / GPT-SoVITS / ElevenLabs）、角色表情差分立绘、非破坏性消息翻译管线、扩展采样参数（`min_p / top_a / repetition_penalty / seed / stop`）；
+  - 新增 SVG 剧情分支图、3D 角色卡展台、Token/世界书占比审计、统一资产图库、全量数据查重清理、1GB 分片迁移包，以及开局视频、互动开场面板与严格隔离沙盒 HTML 卡片渲染修复。
+- **前后端设置面板补齐与 Bug 修复**：
+  - 补齐前台 `#acPanel` 五个 Tab 全部缺失设置项、7 个功能弹窗（变量/书签/Quick Replies/ST 预设/表情差分/资产图库/数据管理）及 `#acMyModelsModal` 画像配置；
+  - 补齐后台 `views/admin/ai-chat.ejs` 模型上下文画像、全局策略（`ai_world_max_depth / ai_tts_enabled / ai_translate_enabled`）、`global_note` 世界书位置、预设扩展采样与模板上下文覆写；
+  - 修复 `POST /ai-chat/api/conversations/gen-settings` 字段错配 404 Bug；
+  - 修复 AI 生图页「生成分享链接」接口与响应字段不匹配 Bug；
+  - 完善协作项目完工审批首页展示及系统模块部署后进入入口；更新 `AGENTS.md`、`README.md` 与 `docs/ai-chat-extension-rfc.md`。
+- **质量门禁**：零 `ALTER TABLE`（21 张新增独立伴生表）、三层依赖 `CORE_UPPER=0`、`npm test` 138/138 通过、ESLint 0 Errors、117/117 EJS 模板编译通过。
+
+## v2026.12.26-2 (2026-12-26)
+
+**新增：前沿双模项目管理平台（GitHub 拉取部署与受控运行）｜ 修复：后台重置功能与部署脚本全面优化**
+
+- **双模项目管理平台（`server/features/projects/`）**：零 `ALTER TABLE` 新增 16 张 `pm_*` 伴生表与 `projects_collab`/`projects_devops` 权限组；上线 5 视图协作工作台（看板/列表/甘特图/里程碑燃尽图/联动·设置·DevOps SSE 控制台）、项目独立 AES-256-GCM 加密 AI 助手、异步 `spawn` GitHub 部署与回滚、加密环境变量、HMAC-SHA256 Webhook 验签、自动识别 Node/静态运行时（端口 `4100-4999` + `/projects/app/:key/` 双通道预览）与 `/admin/projects` 双 Tab 治理台。
+- **后台重置体验与弹窗修复**：彻底移除 `.modal-overlay` 默认 `opacity: 0` 透明遮罩卡死陷阱；服务端直出初始项目列表并移除重置按钮静态 `disabled` 与冗余阻塞式 `window.confirm()`，改为内联两步确认与实时状态反馈；弹窗统一提升至 `document.body`；补齐 `x-csrf-token` 与系统模块快照备份/还原 UI；补全 `DEPENDENT_TABLES` 遗漏子表并透出重置失败表 `failedTables`。
+- **部署脚本与文档对齐**：修复 `deploy.py` 备份路径（写入 `backups/`）、PM2 进程名（`this-web`/`this-web-ai`）、`clear_remote_dir()` 保留 `deploy/projects/`、`/uploads/dynamics/` 鉴权旁路、DevOps SSE `proxy_buffering off` 与 `EXTRA_EXCLUDE_PATTERNS` 过宽匹配；同步更新 `README.md`、`AGENTS.md`、`部署指南.md` 与 `CHANGELOG.md`。
+
+## v2026.12.26-1 (2026-12-26)
+
+**重构与安全加固：三层解耦框架落地、全局审查修复与移动端打磨**
+
+- 完成 `server/core/`（底层依赖层）— `server/features/`（功能代码层）— `server/peripheral/`（外围接入层）三层重构与 `FeatureRegistry` 自动装配引擎，新增 `npm run new:feature` 脚手架。
+- 完成全站安全与 Bug 审查修复（DOM XSS、路径穿越、`limit=-1` 绕过分页、SSE 并发竞态、`CORE->UPPER` 归零、依赖漏洞清零 `0 vulnerabilities`）。
+- 完成全站手机端适配与第二轮工作台/后台表格卡片化打磨。
+
 ## v8.38.1 (2026-12-09)
 
 **修复：在线表格、在线文档与 AI 对话分享无法按原始格式显示的问题**

@@ -11,6 +11,7 @@ const { getSettings } = require('../../../core/utils/settings');
 const { encrypt, decrypt } = require('../../../core/infra/crypto-secure');
 const { normalizeError } = require('./utils');
 const { boundedSet, sleep } = require('../../../core/utils/common');
+const drivers = require('./drivers');
 
 const POLLINATIONS_ENDPOINT = 'https://text.pollinations.ai/openai';
 
@@ -248,6 +249,14 @@ async function fetchModelList(apiEndpoint, apiKey) {
   if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
   // 限制响应体积与重定向次数，防止恶意端点无界缓冲打爆内存
   // （端点为用户自填 AI API，可能合法位于内网如本机 Ollama，故不做内网拦截）
+  // Ollama 原生 /api/tags 模型列表探测
+  if (/:11434(\/|$)/i.test(base) && !/\/v1$/i.test(base)) {
+    const tagsResp = await axios.get(base + '/api/tags', { headers, timeout: 15000, maxRedirects: 2 });
+    const models = (tagsResp.data && Array.isArray(tagsResp.data.models)) ? tagsResp.data.models : [];
+    const list = models.map(m => ({ id: String(m.name || m.model || ''), owned_by: 'ollama' })).filter(d => d.id);
+    if (!list.length) throw Object.assign(new Error('Ollama 未返回任何已拉取模型'), { status: 400 });
+    return list;
+  }
   const resp = await axios.get(url, { headers, timeout: 30000, maxContentLength: 2 * 1024 * 1024, maxBodyLength: 2 * 1024 * 1024, maxRedirects: 3 });
   const data = resp.data && resp.data.data;
   if (!Array.isArray(data)) throw Object.assign(new Error('接口未返回模型列表（非 OpenAI 兼容）'), { status: 400 });
@@ -531,6 +540,20 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
     stream = false, signal, onDelta, onReasoning, timeout = 90000, genParams, idleTimeout,
     tools, toolChoice, emptyRetryMax = 3, replyToolCompat = false
   } = opts;
+  // 原生多协议分发（Anthropic / Gemini / Ollama）；OpenAI 兼容保持原有抗截断与重试逻辑
+  const driver = drivers.resolveDriver(modelInfo);
+  if (driver && driver.protocol !== 'openai') {
+    const sanitized = (Array.isArray(messages) ? messages : []).map(m => {
+      if (!m || typeof m !== 'object') return m;
+      const out = {};
+      Object.keys(m).forEach(k => { if (k[0] !== '_') out[k] = m[k]; });
+      return out;
+    });
+    const built = driver.buildRequest(modelInfo, sanitized, { stream, genParams, tools, toolChoice });
+    await validateProviderEndpoint(built.url);
+    return executeNativeDriverRequest(driver, built, { stream, signal, onDelta, onReasoning, timeout, idleTimeout });
+  }
+
   const isPollinations = modelInfo.provider === 'pollinations';
   const baseUrl = normalizeApiBaseUrl(modelInfo.api_endpoint || 'https://api.openai.com/v1');
   const url = isPollinations
@@ -546,16 +569,40 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   }
 
   const gp = genParams || {};
+  // 发送前彻底剥离内部元数据（如 _worldInfoEntries/_floor/_isPrefill），避免上游 OpenAI Schema 报错 400
+  const sanitizedMessages = (Array.isArray(messages) ? messages : []).map(m => {
+    if (!m || typeof m !== 'object') return m;
+    const out = {};
+    Object.keys(m).forEach(k => {
+      if (k[0] !== '_') out[k] = m[k];
+    });
+    return out;
+  });
   const body = {
     model: modelInfo.model_key,
-    messages,
+    messages: sanitizedMessages,
     temperature: gp.temperature != null ? gp.temperature : modelInfo.temperature,
     max_tokens: gp.max_tokens != null ? gp.max_tokens : modelInfo.max_tokens
   };
+  const isOpenRouter = /openrouter\.ai/i.test(url) || String(modelInfo.provider || '').toLowerCase() === 'openrouter';
+  if (isOpenRouter) {
+    headers['HTTP-Referer'] = 'https://this-web.local';
+    headers['X-Title'] = 'this web';
+  }
   if (gp.top_p != null && gp.top_p < 1) body.top_p = gp.top_p;
   if (gp.top_k != null && gp.top_k > 0) body.top_k = gp.top_k;
+  if (gp.min_p != null && gp.min_p > 0) body.min_p = gp.min_p;
+  if (gp.top_a != null && gp.top_a > 0) body.top_a = gp.top_a;
+  if (gp.repetition_penalty != null && gp.repetition_penalty !== 1 && gp.repetition_penalty > 0) {
+    body.repetition_penalty = gp.repetition_penalty;
+  }
   if (gp.frequency_penalty != null && gp.frequency_penalty !== 0) body.frequency_penalty = gp.frequency_penalty;
   if (gp.presence_penalty != null && gp.presence_penalty !== 0) body.presence_penalty = gp.presence_penalty;
+  if (Number.isInteger(gp.seed)) body.seed = gp.seed;
+  if (Array.isArray(gp.stop) && gp.stop.length) body.stop = gp.stop.slice(0, 8);
+  if (gp.reasoning_effort && ['low', 'medium', 'high'].includes(String(gp.reasoning_effort))) {
+    body.reasoning_effort = String(gp.reasoning_effort);
+  }
 
   const activeTools = Array.isArray(tools) && tools.length ? tools.slice() : [];
   if (replyToolCompat && !isPollinations) {
@@ -623,6 +670,8 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
       finishReason: (choice && choice.finish_reason) || 'stop'
     };
     if (reasoning) result.reasoning = String(reasoning);
+    if (msg && msg.reasoning_details) result.reasoning_details = msg.reasoning_details;
+    if (msg && msg.extra_content) result.extra_content = msg.extra_content;
     if (toolCalls.length) result.toolCalls = toolCalls;
     const normUsage = normalizeUsage(data && data.usage);
     if (normUsage) result.usage = normUsage;
@@ -655,6 +704,8 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
     let finishReason = '';
     let settled = false;
     let usage = null;
+    let reasoningDetails = null;
+    let extraContent = null;
     const toolMap = new Map();
     const replyParser = replyToolCompat ? createSubmitReplyStreamParser(onDelta) : null;
 
@@ -678,6 +729,8 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
       }
       const result = { content: finalContent, finishReason: finishReason || 'stop' };
       if (reasoning) result.reasoning = reasoning;
+      if (reasoningDetails) result.reasoning_details = reasoningDetails;
+      if (extraContent) result.extra_content = extraContent;
       if (toolCalls.length) result.toolCalls = toolCalls;
       if (usage) result.usage = usage;
       return result;
@@ -756,6 +809,12 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
               reasoning += think;
               if (typeof onReasoning === 'function') onReasoning(think);
             }
+            if (delta.reasoning_details) {
+              reasoningDetails = Array.isArray(delta.reasoning_details)
+                ? (Array.isArray(reasoningDetails) ? reasoningDetails.concat(delta.reasoning_details) : delta.reasoning_details.slice())
+                : delta.reasoning_details;
+            }
+            if (delta.extra_content) extraContent = delta.extra_content;
             if (delta.content) {
               content += delta.content;
               if (typeof onDelta === 'function') onDelta(delta.content);
@@ -769,6 +828,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
                   toolMap.set(tcIdx, entry);
                 }
                 if (tc.id) entry.id = tc.id;
+                if (tc.extra_content) entry.extra_content = tc.extra_content;
                 if (tc.function) {
                   if (tc.function.name) entry.function.name += tc.function.name;
                   if (tc.function.arguments) {
@@ -818,6 +878,103 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
         wrapped.response = err.response;
         finish(wrapped);
       });
+  });
+}
+
+/**
+ * 执行原生协议驱动请求（Anthropic Messages / Gemini generateContent / Ollama /api/chat）
+ */
+async function executeNativeDriverRequest(driver, built, opts = {}) {
+  const { stream, signal, onDelta, onReasoning, timeout = 90000, idleTimeout = 120000 } = opts;
+  if (!stream) {
+    const resp = await axios.post(built.url, built.body, { headers: built.headers, timeout, signal });
+    return driver.parseNonStreamResponse(resp.data);
+  }
+  return new Promise((resolve, reject) => {
+    const idleCtrl = new AbortController();
+    let timedOut = false;
+    let settled = false;
+    let timer = null;
+    const touch = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timedOut = true; idleCtrl.abort(); }, Math.max(5000, parseInt(idleTimeout, 10) || 120000));
+    };
+    const onExtAbort = () => idleCtrl.abort();
+    if (signal) {
+      if (signal.aborted) idleCtrl.abort();
+      else signal.addEventListener('abort', onExtAbort, { once: true });
+    }
+    const finish = (err, res) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExtAbort);
+      if (err) reject(err); else resolve(res);
+    };
+    const isOllama = driver.protocol === 'ollama';
+    const anthState = driver.protocol === 'anthropic' ? driver.createStreamState() : null;
+    const gemState = { content: '', reasoning: '', toolCalls: [], finishReason: 'stop', usage: null };
+    let buffer = '';
+
+    touch();
+    axios.post(built.url, built.body, { headers: built.headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal })
+      .then(resp => {
+        touch();
+        resp.data.on('data', chunk => {
+          if (settled) return;
+          touch();
+          buffer += chunk.toString('utf8');
+          let idx;
+          while ((idx = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.slice(0, idx).trim();
+            buffer = buffer.slice(idx + 1);
+            if (!line) continue;
+            if (isOllama) {
+              let parsed;
+              try { parsed = JSON.parse(line); } catch (e) { continue; }
+              if (parsed.message) {
+                if (parsed.message.thinking) { gemState.reasoning += parsed.message.thinking; if (onReasoning) onReasoning(parsed.message.thinking); }
+                if (parsed.message.content) { gemState.content += parsed.message.content; if (onDelta) onDelta(parsed.message.content); }
+              }
+              if (parsed.done) {
+                if (parsed.done_reason === 'length') gemState.finishReason = 'length';
+                gemState.usage = { prompt_tokens: Number(parsed.prompt_eval_count) || 0, completion_tokens: Number(parsed.eval_count) || 0, total_tokens: (Number(parsed.prompt_eval_count) || 0) + (Number(parsed.eval_count) || 0), cached_tokens: 0, reasoning_tokens: 0 };
+              }
+              continue;
+            }
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            let parsed;
+            try { parsed = JSON.parse(payload); } catch (e) { continue; }
+            if (driver.protocol === 'anthropic') {
+              driver.feedStreamPayload(anthState, parsed, onDelta, onReasoning);
+            } else if (driver.protocol === 'gemini') {
+              const cand = parsed.candidates && parsed.candidates[0];
+              if (cand && cand.content && cand.content.parts) driver.parseParts(cand.content.parts, gemState, onDelta, onReasoning);
+              if (cand && cand.finishReason === 'MAX_TOKENS') gemState.finishReason = 'length';
+              const u = driver.parseUsage(parsed.usageMetadata);
+              if (u) gemState.usage = u;
+            }
+          }
+        });
+        resp.data.on('end', () => {
+          if (driver.protocol === 'anthropic') {
+            anthState.usage.total_tokens = anthState.usage.prompt_tokens + anthState.usage.completion_tokens;
+            const out = { content: anthState.content, finishReason: anthState.finishReason, usage: anthState.usage };
+            if (anthState.reasoning) out.reasoning = anthState.reasoning;
+            if (anthState.toolCalls.length) out.toolCalls = anthState.toolCalls;
+            return finish(null, out);
+          }
+          const out = { content: gemState.content, finishReason: gemState.toolCalls.length ? 'tool_calls' : gemState.finishReason };
+          if (gemState.reasoning) out.reasoning = gemState.reasoning;
+          if (gemState.toolCalls.length) out.toolCalls = gemState.toolCalls;
+          if (gemState.usage) out.usage = gemState.usage;
+          return finish(null, out);
+        });
+        resp.data.on('error', err => finish(timedOut ? new Error('模型响应超时') : err));
+      })
+      .catch(err => finish(timedOut ? new Error('模型响应超时') : err));
   });
 }
 

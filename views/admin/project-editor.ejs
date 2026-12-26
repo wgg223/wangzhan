@@ -73,8 +73,64 @@
           <span id="github-url-status" style="font-size: 20px;"></span>
         </div>
         <small style="color: var(--gray-400); font-size: 12px;">
-          关联 GitHub 仓库后，可在项目列表页一键部署/更新代码到 <code>deploy/projects/</code> 目录
+          关联 GitHub 仓库后，可在项目列表页一键拉取、构建并自动运行到 <code>/projects/sys/&lt;项目ID&gt;/</code>
         </small>
+      </div>
+
+      <% var _sc = (typeof sysConfig !== 'undefined' && sysConfig) ? sysConfig : {}; %>
+      <div style="margin: 18px 0; padding: 16px; border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px; background: var(--gray-50, #f8fafc);">
+        <h3 style="margin: 0 0 12px; font-size: 15px;">🚀 访问入口与运行托管配置</h3>
+        <div class="form-group">
+          <label for="sys-entry-url">自定义项目访问入口 URL <small style="color: var(--gray-400);">(可选；留空则 GitHub 模块自动使用 <code>/projects/sys/&lt;项目ID&gt;/</code>，内置模块使用原生入口)</small></label>
+          <input type="text" id="sys-entry-url" value="<%= _sc.custom_entry_url || '' %>" placeholder="<%= (project && project.entryUrl) ? ('当前默认：' + project.entryUrl) : '例如：/projects/sys/demo/ 或 https://example.com' %>">
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="sys-build-preset">构建预设</label>
+            <select id="sys-build-preset">
+              <option value="none" <%= (_sc.build_preset || 'none') === 'none' ? 'selected' : '' %>>仅同步代码（不执行构建）</option>
+              <option value="npm-ci" <%= _sc.build_preset === 'npm-ci' ? 'selected' : '' %>>安装生产依赖 (npm ci --omit=dev)</option>
+              <option value="npm-build" <%= _sc.build_preset === 'npm-build' ? 'selected' : '' %>>安装并构建 (npm ci && npm run build)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="sys-runtime-type">运行时类型</label>
+            <select id="sys-runtime-type">
+              <option value="auto" <%= (_sc.runtime_type || 'auto') === 'auto' ? 'selected' : '' %>>自动识别（静态站点 / Node.js）</option>
+              <option value="static" <%= _sc.runtime_type === 'static' ? 'selected' : '' %>>静态站点（零端口直出）</option>
+              <option value="node" <%= _sc.runtime_type === 'node' ? 'selected' : '' %>>Node.js（自动分配 4100-4999 端口反代）</option>
+              <option value="custom" <%= _sc.runtime_type === 'custom' ? 'selected' : '' %>>受控启动命令（仅限 node/npm/npx）</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="sys-static-dir">静态目录 <small style="color: var(--gray-400);">(可选，如 dist / build / public)</small></label>
+            <input type="text" id="sys-static-dir" value="<%= _sc.static_dir || '' %>" placeholder="留空自动检测 dist/build/out/public/.">
+          </div>
+          <div class="form-group">
+            <label for="sys-start-cmd">受控启动命令 <small style="color: var(--gray-400);">(仅运行时类型为「受控启动命令」时生效)</small></label>
+            <input type="text" id="sys-start-cmd" value="<%= _sc.start_command || '' %>" placeholder="例如：node server.js">
+          </div>
+        </div>
+        <div class="form-row" style="align-items: center;">
+          <div class="form-group">
+            <label for="sys-access-level">访问权限（作用于 <code>/projects/sys/&lt;ID&gt;/</code>）</label>
+            <select id="sys-access-level">
+              <option value="public" <%= (_sc.access_level || 'public') === 'public' ? 'selected' : '' %>>🌐 公开体验（游客可直接访问）</option>
+              <option value="login" <%= _sc.access_level === 'login' ? 'selected' : '' %>>🔑 仅登录用户</option>
+              <option value="admin" <%= _sc.access_level === 'admin' ? 'selected' : '' %>>🛡️ 仅管理员</option>
+            </select>
+          </div>
+          <div class="form-group" style="display:flex;gap:18px;flex-wrap:wrap;padding-top:18px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" id="sys-auto-start" <%= _sc.auto_start !== false ? 'checked' : '' %>> 部署后自动启动运行
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="checkbox" id="sys-show-on-home" <%= _sc.show_on_home ? 'checked' : '' %>> 展示到首页「网站页面」区
+            </label>
+          </div>
+        </div>
       </div>
 
       <div class="form-actions">
@@ -207,7 +263,15 @@ function saveProject() {
     icon: icon,
     tables: tables,
     file_dirs: fileDirs,
-    github_url: githubUrl
+    github_url: githubUrl,
+    entry_url: document.getElementById('sys-entry-url').value.trim(),
+    build_preset: document.getElementById('sys-build-preset').value,
+    runtime_type: document.getElementById('sys-runtime-type').value,
+    static_dir: document.getElementById('sys-static-dir').value.trim(),
+    start_command: document.getElementById('sys-start-cmd').value.trim(),
+    access_level: document.getElementById('sys-access-level').value,
+    auto_start: document.getElementById('sys-auto-start').checked,
+    show_on_home: document.getElementById('sys-show-on-home').checked
   };
 
   if (isEdit) {
