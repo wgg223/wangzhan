@@ -454,10 +454,16 @@ app.use((err, req, res, next) => {
   console.error('[AI服务] 服务器错误:', err);
   monitor.recordError();
   if (req.path.includes('/api/')) {
-    const status = err.status || (err.code === 'LIMIT_FILE_SIZE' || err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? 400 : 500);
-    const message = err.code === 'LIMIT_FILE_SIZE' ? '文件大小超出限制'
-      : (status >= 500 && IS_PRODUCTION ? '服务器内部错误' : (err.message || '服务器内部错误'));
+    if (err.type === 'entity.too.large' || err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: '请求数据或文件过大（上限 50MB），请压缩或拆分后重试' });
+    }
+    const status = err.status || (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? 400 : 500);
+    const message = (status >= 500 && IS_PRODUCTION ? '服务器内部错误' : (err.message || '服务器内部错误'));
     return res.status(status).json({ error: message });
+  }
+  if (err.type === 'entity.too.large' || err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).type('text/html; charset=utf-8')
+      .send('<h1>413</h1><p>请求数据或文件过大（上限 50MB），请压缩或拆分后重试</p>');
   }
   const status = err.status || 500;
   res.status(status).type('text/html; charset=utf-8')

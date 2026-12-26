@@ -532,26 +532,132 @@ function createSubmitReplyStreamParser(onDelta) {
   };
 }
 
+function isHttp413Error(err) {
+  if (!err) return false;
+  if (err.response && err.response.status === 413) return true;
+  const msg = String(err.message || '');
+  return /status code 413|payload too large|request entity too large/i.test(msg);
+}
+
+function stripBloatText(text, maxLen) {
+  let s = String(text || '');
+  s = s.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  s = s.replace(/<[^>]+>/g, ' ');
+  s = s.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  if (maxLen && s.length > maxLen) s = s.slice(0, maxLen) + '…';
+  return s;
+}
+
+function compactMessageContentFor413(content, isLatest, maxLen) {
+  if (Array.isArray(content)) {
+    const parts = content.filter(p => {
+      if (!p || typeof p !== 'object') return false;
+      if (!isLatest && p.type === 'image_url') return false;
+      return true;
+    }).map(p => (p.type === 'text' ? { type: 'text', text: stripBloatText(p.text, maxLen) } : p));
+    if (!parts.length) return '[历史多模态消息已精简]';
+    if (parts.length === 1 && parts[0].type === 'text') return parts[0].text;
+    return parts;
+  }
+  return stripBloatText(content, maxLen);
+}
+
+function compactMessagesFor413(messages, maxTotalChars = 16000) {
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) return [];
+
+  const sysTexts = [];
+  const chatMsgs = [];
+  list.forEach(m => {
+    if (!m || typeof m !== 'object') return;
+    if (m.role === 'system') {
+      const txt = stripBloatText(Array.isArray(m.content) ? m.content.map(p => (p && p.text) || '').join('\n') : m.content, 6000);
+      if (txt) sysTexts.push(txt);
+    } else {
+      chatMsgs.push(m);
+    }
+  });
+
+  const out = [];
+  const sysCap = Math.min(6000, Math.floor(maxTotalChars * 0.4));
+  if (sysTexts.length) {
+    const mergedSys = sysTexts.join('\n\n').slice(0, sysCap);
+    out.push({ role: 'system', content: mergedSys });
+  }
+
+  let budget = Math.max(2000, maxTotalChars - (out[0] ? out[0].content.length : 0));
+  const recent = chatMsgs.slice(-7); // 至多保留最近 6 条历史 + 1 条最新消息
+  const packed = [];
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const m = recent[i];
+    const isLatest = i === recent.length - 1;
+    const itemCap = isLatest ? Math.min(4000, budget) : Math.min(1400, budget);
+    if (budget <= 120 && !isLatest) break;
+    const content = compactMessageContentFor413(m.content, isLatest, Math.max(120, itemCap));
+    const cost = typeof content === 'string'
+      ? content.length
+      : content.reduce((s, p) => s + (p.type === 'text' ? String(p.text || '').length : 256), 0);
+    if (!isLatest && cost > budget) continue;
+    packed.unshift({ role: m.role, content });
+    budget = Math.max(0, budget - cost);
+  }
+
+  return out.concat(packed);
+}
+
 /**
- * 调用 OpenAI 兼容 chat/completions（支持 tools / 空响应自动重试 / submit_reply 抗截断兼容模式）
+ * 调用 OpenAI 兼容 chat/completions（支持 tools / 空响应自动重试 / submit_reply 抗截断兼容模式 / HTTP 413 自动精简重试）
  */
 async function callChatCompletion(modelInfo, messages, opts = {}) {
   const {
     stream = false, signal, onDelta, onReasoning, timeout = 90000, genParams, idleTimeout,
     tools, toolChoice, emptyRetryMax = 3, replyToolCompat = false
   } = opts;
-  // 原生多协议分发（Anthropic / Gemini / Ollama）；OpenAI 兼容保持原有抗截断与重试逻辑
+  let emittedDelta = false;
+  const wrappedOnDelta = typeof onDelta === 'function'
+    ? (d) => { if (d) emittedDelta = true; onDelta(d); }
+    : undefined;
+  const wrappedOnReasoning = typeof onReasoning === 'function'
+    ? (d) => { if (d) emittedDelta = true; onReasoning(d); }
+    : undefined;
+
+  const sanitizeMsgs = (arr) => (Array.isArray(arr) ? arr : []).map(m => {
+    if (!m || typeof m !== 'object') return m;
+    const out = {};
+    Object.keys(m).forEach(k => { if (k[0] !== '_') out[k] = m[k]; });
+    return out;
+  });
+
+  // 原生多协议分发（Anthropic / Gemini / Ollama）；支持 413 自动精简重试 1 次
   const driver = drivers.resolveDriver(modelInfo);
   if (driver && driver.protocol !== 'openai') {
-    const sanitized = (Array.isArray(messages) ? messages : []).map(m => {
-      if (!m || typeof m !== 'object') return m;
-      const out = {};
-      Object.keys(m).forEach(k => { if (k[0] !== '_') out[k] = m[k]; });
-      return out;
-    });
-    const built = driver.buildRequest(modelInfo, sanitized, { stream, genParams, tools, toolChoice });
-    await validateProviderEndpoint(built.url);
-    return executeNativeDriverRequest(driver, built, { stream, signal, onDelta, onReasoning, timeout, idleTimeout });
+    const sanitized = sanitizeMsgs(messages);
+    const runNative = async (msgs) => {
+      const built = driver.buildRequest(modelInfo, msgs, { stream, genParams, tools, toolChoice });
+      await validateProviderEndpoint(built.url);
+      return executeNativeDriverRequest(driver, built, { stream, signal, onDelta: wrappedOnDelta, onReasoning: wrappedOnReasoning, timeout, idleTimeout });
+    };
+    try {
+      return await runNative(sanitized);
+    } catch (err) {
+      if (isHttp413Error(err) && !emittedDelta && !(signal && signal.aborted)) {
+        const compacted = compactMessagesFor413(sanitized);
+        console.warn('[ai-chat] 上游返回 413，已自动精简上下文并重试 1 次（原 ' + sanitized.length + ' 条 → ' + compacted.length + ' 条）');
+        try {
+          return await runNative(compacted);
+        } catch (retryErr) {
+          const wrapped = new Error(normalizeError(retryErr));
+          wrapped.code = retryErr.code;
+          wrapped.response = retryErr.response;
+          throw wrapped;
+        }
+      }
+      const wrapped = new Error(normalizeError(err));
+      wrapped.code = err.code;
+      wrapped.response = err.response;
+      throw wrapped;
+    }
   }
 
   const isPollinations = modelInfo.provider === 'pollinations';
@@ -570,14 +676,7 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
 
   const gp = genParams || {};
   // 发送前彻底剥离内部元数据（如 _worldInfoEntries/_floor/_isPrefill），避免上游 OpenAI Schema 报错 400
-  const sanitizedMessages = (Array.isArray(messages) ? messages : []).map(m => {
-    if (!m || typeof m !== 'object') return m;
-    const out = {};
-    Object.keys(m).forEach(k => {
-      if (k[0] !== '_') out[k] = m[k];
-    });
-    return out;
-  });
+  const sanitizedMessages = sanitizeMsgs(messages);
   const body = {
     model: modelInfo.model_key,
     messages: sanitizedMessages,
@@ -626,11 +725,16 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
 
   const maxAttempts = Math.min(Math.max(parseInt(emptyRetryMax, 10) || 1, 1), 3);
 
-  const runOnce = async (reqBody) => {
+  const runOnce = async (reqBody, allowCompactRetry = true) => {
     if (stream) {
       try {
-        return await streamCompletion(url, headers, reqBody, signal, onDelta, onReasoning, idleTimeout, replyToolCompat);
+        return await streamCompletion(url, headers, reqBody, signal, wrappedOnDelta, wrappedOnReasoning, idleTimeout, replyToolCompat);
       } catch (err) {
+        if (allowCompactRetry && isHttp413Error(err) && !emittedDelta && !(signal && signal.aborted)) {
+          const compacted = compactMessagesFor413(reqBody.messages);
+          console.warn('[ai-chat] 流式请求上游返回 413，已自动精简上下文并重试 1 次（原 ' + reqBody.messages.length + ' 条 → ' + compacted.length + ' 条）');
+          return runOnce(Object.assign({}, reqBody, { messages: compacted }), false);
+        }
         const status = err && err.response && err.response.status;
         const errText = String((err && err.message) || '') + ' ' + String(
           (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
@@ -639,13 +743,23 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
           markNoStreamOptions(url);
           const retryBody = Object.assign({}, reqBody);
           delete retryBody.stream_options;
-          return streamCompletion(url, headers, retryBody, signal, onDelta, onReasoning, idleTimeout, replyToolCompat);
+          return streamCompletion(url, headers, retryBody, signal, wrappedOnDelta, wrappedOnReasoning, idleTimeout, replyToolCompat);
         }
         throw err;
       }
     }
 
-    const resp = await axios.post(url, reqBody, { headers, timeout, signal });
+    let resp;
+    try {
+      resp = await axios.post(url, reqBody, { headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity });
+    } catch (err) {
+      if (allowCompactRetry && isHttp413Error(err) && !(signal && signal.aborted)) {
+        const compacted = compactMessagesFor413(reqBody.messages);
+        console.warn('[ai-chat] 非流式请求上游返回 413，已自动精简上下文并重试 1 次（原 ' + reqBody.messages.length + ' 条 → ' + compacted.length + ' 条）');
+        return runOnce(Object.assign({}, reqBody, { messages: compacted }), false);
+      }
+      throw err;
+    }
     const data = resp.data;
     const choice = data && data.choices && data.choices[0];
     const msg = choice && choice.message;
@@ -765,7 +879,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
     };
 
     touch();
-    axios.post(url, body, { headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal })
+    axios.post(url, body, { headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity })
       .then(resp => {
         touch();
         resp.data.on('data', chunk => {
@@ -887,7 +1001,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
 async function executeNativeDriverRequest(driver, built, opts = {}) {
   const { stream, signal, onDelta, onReasoning, timeout = 90000, idleTimeout = 120000 } = opts;
   if (!stream) {
-    const resp = await axios.post(built.url, built.body, { headers: built.headers, timeout, signal });
+    const resp = await axios.post(built.url, built.body, { headers: built.headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity });
     return driver.parseNonStreamResponse(resp.data);
   }
   return new Promise((resolve, reject) => {
@@ -917,7 +1031,7 @@ async function executeNativeDriverRequest(driver, built, opts = {}) {
     let buffer = '';
 
     touch();
-    axios.post(built.url, built.body, { headers: built.headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal })
+    axios.post(built.url, built.body, { headers: built.headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity })
       .then(resp => {
         touch();
         resp.data.on('data', chunk => {
@@ -990,7 +1104,7 @@ async function callEmbeddings(embCfg, texts) {
   const headers = { 'Content-Type': 'application/json' };
   if (embCfg.api_key) headers.Authorization = 'Bearer ' + embCfg.api_key;
   try {
-    const resp = await axios.post(url, { model: embCfg.model_key, input: texts }, { headers, timeout: 60000 });
+    const resp = await axios.post(url, { model: embCfg.model_key, input: texts }, { headers, timeout: 60000, maxBodyLength: Infinity, maxContentLength: Infinity });
     const data = resp.data && resp.data.data;
     if (!Array.isArray(data)) return null;
     return data.sort((a, b) => a.index - b.index).map(d => d.embedding);
@@ -1006,5 +1120,6 @@ module.exports = {
   resolveEmbeddings, resolveUserOrGlobalEmbeddings, resolveUserTavilyKey,
   callChatCompletion, callEmbeddings,
   fetchModelList, validateProviderEndpoint, normalizeApiBaseUrl, probeModelHealth,
-  normalizeUsage, POLLINATIONS_ENDPOINT
+  normalizeUsage, POLLINATIONS_ENDPOINT,
+  isHttp413Error, compactMessagesFor413
 };

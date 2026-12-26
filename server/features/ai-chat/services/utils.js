@@ -45,6 +45,9 @@ function normalizeError(err) {
   if (status === 402 || status === 429 || /insufficient|quota|balance/i.test(String(dataMsg))) {
     return '余额不足或请求过于频繁，请稍后再试';
   }
+  if (status === 413 || /status code 413|payload too large|request entity too large/i.test(String(dataMsg || err.message || ''))) {
+    return '请求上下文或附件体积超出模型服务商限制（HTTP 413），请切换为「省流快聊」模式、在 Token 面板调小上下文上限、压缩对话历史或移除大图后重试';
+  }
   if (status === 400 && /image_url|vision|multimodal|content must be a string|does not support image/i.test(String(dataMsg))) {
     return '当前模型不支持图片输入，请切换支持视觉的模型（如 GPT-4o / Claude / Gemini / Qwen-VL）';
   }

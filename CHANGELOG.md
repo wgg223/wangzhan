@@ -2,6 +2,14 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v2026.12.26-5 (2026-12-26)
+
+**修复：上游 `Request failed with status code 413` 自动精简重试与全链路中文错误提示**
+
+- **413 自动精简上下文重试**：`server/features/ai-chat/services/provider.js` 新增 `isHttp413Error()` 与 `compactMessagesFor413()`，在 OpenAI 兼容路径（流式/非流式）及原生 3 协议（Anthropic / Gemini / Ollama）捕获到 HTTP 413 且尚未输出增量时，自动剥离 `<style>/<script>` 冗余 HTML 与历史 base64 图片并重试 1 次；所有 `axios.post` 放开 `maxBodyLength / maxContentLength`。
+- **全链路中文 413 提示**：`ai-chat/services/utils.js`、`ai-image/services/utils.js` 与 `ai-service.js` 均补齐 HTTP 413 中文提示（包括 `entity.too.large` 与 `LIMIT_FILE_SIZE`）。
+- **质量门禁**：`npm test` 141/141 通过、ESLint 0 Errors。
+
 ## v2026.12.26-4 (2026-12-26)
 
 **修复：在线更新自动重启 AI 微服务 `this-web-ai` ｜ 优化：全站角色卡导入统一与接口一致性修复**

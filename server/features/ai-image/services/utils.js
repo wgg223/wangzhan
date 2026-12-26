@@ -293,6 +293,7 @@ function normalizeError(err) {
 
     if (status === 401) return withDetails('API Key 无效或未配置，请在后台检查服务商配置');
     if (status === 403) return withDetails('API Key 无权执行此操作，请检查账号权限和服务商配置');
+    if (status === 413) return withDetails('上传图片或请求体超出服务商限制（HTTP 413），请压缩图片尺寸后重试');
     if (status === 429) return withDetails('触发服务商限流，请稍后再试');
     if (status === 400 || status === 404 || status === 422) {
       const actionable = actionableProviderError(status, details);
