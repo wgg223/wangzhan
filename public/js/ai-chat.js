@@ -3622,100 +3622,82 @@
 
   function renderWorldList() {
     els.acWorldList.innerHTML = '';
-    var kw = (els.acWorldSearch && els.acWorldSearch.value || '').toLowerCase();
+    var kw = (els.acWorldSearch && els.acWorldSearch.value || '').trim().toLowerCase();
+    var clearBtn = document.getElementById('acWorldSearchClear');
+    if (clearBtn) clearBtn.hidden = !kw;
     var tab = state.wbTab || 'all';
+    var onlyEnabled = Boolean(state.wbOnlyEnabled);
+    var onlyConst = Boolean(state.wbOnlyConst);
     var convItems = Array.isArray(state.worldBook) ? state.worldBook : [];
     var roleItems = Array.isArray(state.roleWorldBook) ? state.roleWorldBook : [];
     var merged = tab === 'role' ? roleItems : (tab === 'conv' ? convItems : roleItems.concat(convItems));
     var list = merged.filter(function (w) {
+      if (onlyEnabled && !w.enabled) return false;
+      if (onlyConst && !(w.constant || w.auto_constant)) return false;
       if (!kw) return true;
+      var autoSec = Array.isArray(w.auto_secondary_keys) ? w.auto_secondary_keys.join(' ') : '';
       return (w.name || '').toLowerCase().indexOf(kw) !== -1 ||
         (w.key || '').toLowerCase().indexOf(kw) !== -1 ||
+        (w.secondary_keys || '').toLowerCase().indexOf(kw) !== -1 ||
+        autoSec.toLowerCase().indexOf(kw) !== -1 ||
         (w.content || '').toLowerCase().indexOf(kw) !== -1;
     });
 
     if (els.acWorldCount) {
-      var enabled = merged.filter(function (w) { return w.enabled; }).length;
-      els.acWorldCount.textContent = (kw ? list.length + '/' : '') + merged.length + ' 条（' + enabled + ' 启用 · 角色卡 ' + roleItems.length + ' / 会话 ' + convItems.length + '）';
+      var enabledCount = merged.filter(function (w) { return w.enabled; }).length;
+      els.acWorldCount.textContent = (list.length !== merged.length ? (list.length + ' / ') : '') +
+        merged.length + ' 条（' + enabledCount + ' 启用 · 卡 ' + roleItems.length + ' / 会话 ' + convItems.length + '）';
     }
 
     if (!list.length) {
-      els.acWorldList.innerHTML = '<p style="font-size:13px;color:var(--ac-muted);padding:8px 0;">' +
-        (kw ? '未找到匹配的条目' : '还没有世界书条目，点击「添加」创建或绑定带世界书的角色卡。') + '</p>';
+      els.acWorldList.innerHTML = '<p style="font-size:12.5px;color:var(--ac-muted);padding:10px 0;">' +
+        ((kw || onlyEnabled || onlyConst) ? '未找到匹配的世界书条目' : '还没有世界书条目，点击「添加」创建或绑定带世界书的角色卡。') + '</p>';
       return;
     }
 
+    if (!state.wbExpandedIds) state.wbExpandedIds = {};
     var pageLimit = state.wbRenderLimit || 120;
     var slice = list.slice(0, pageLimit);
     var frag = document.createDocumentFragment();
-    slice.forEach(function (w) {
+    var addBadge = function (box, text, cls, title) {
+      var tag = document.createElement('span');
+      tag.className = 'ac-world-pos' + (cls ? (' ' + cls) : '');
+      tag.textContent = text;
+      if (title) tag.title = title;
+      box.appendChild(tag);
+    };
+
+    slice.forEach(function (w, idx) {
       var isRole = w.source === 'role';
+      var itemUid = (isRole ? 'r_' : 'c_') + (w.entry_uid || w.id || idx);
+      var isExpanded = Boolean(state.wbExpandedIds[itemUid]);
+
       var item = document.createElement('div');
-      item.className = 'ac-world-item' + (w.enabled ? '' : ' off') + ((w.constant || w.auto_constant) ? ' constant' : '');
+      item.className = 'ac-world-item' + (w.enabled ? '' : ' off') + ((w.constant || w.auto_constant) ? ' constant' : '') + (isExpanded ? ' is-expanded' : '');
+
+      var head = document.createElement('div');
+      head.className = 'ac-world-item-head';
+      head.title = isExpanded ? '点击收起详情' : '点击展开完整内容';
+
+      var chevron = document.createElement('span');
+      chevron.className = 'ac-world-chevron';
+      chevron.textContent = isExpanded ? '▾' : '▸';
+      head.appendChild(chevron);
+
+      var titleWrap = document.createElement('div');
+      titleWrap.className = 'ac-world-title-wrap';
       var key = document.createElement('span');
       key.className = 'ac-world-key';
       key.textContent = (w.name ? (w.name + ' · ') : '') + (w.key || '（常驻）');
+      titleWrap.appendChild(key);
       var prev = document.createElement('span');
       prev.className = 'ac-world-preview';
-      prev.textContent = w.content || '';
-      var pos = document.createElement('span');
-      pos.className = 'ac-world-pos';
-      pos.textContent = positionLabel(w.position);
-      item.appendChild(key);
-      item.appendChild(prev);
-      item.appendChild(pos);
-      if (isRole) {
-        var rtag = document.createElement('span');
-        rtag.className = 'ac-world-pos ac-world-role-badge';
-        rtag.textContent = '角色卡';
-        item.appendChild(rtag);
-      }
-      if (w.use_regex) {
-        var rxtag = document.createElement('span');
-        rxtag.className = 'ac-world-pos ac-world-regex-badge';
-        rxtag.textContent = '正则';
-        item.appendChild(rxtag);
-      }
-      if (w.constant) {
-        var ctag = document.createElement('span');
-        ctag.className = 'ac-world-pos ac-world-const';
-        ctag.textContent = '常驻';
-        item.appendChild(ctag);
-      }
-      if (w.selective && w.secondary_keys) {
-        var stag = document.createElement('span');
-        stag.className = 'ac-world-pos ac-world-sel';
-        stag.textContent = '二级键';
-        stag.title = '需同时命中：' + w.secondary_keys;
-        item.appendChild(stag);
-      }
-      if (w.auto_constant) {
-        var actag = document.createElement('span');
-        actag.className = 'ac-world-pos ac-world-auto';
-        actag.textContent = '自动常驻';
-        actag.title = w.auto_reason || '自动识别为全局设定，始终注入';
-        item.appendChild(actag);
-      }
-      if (w.auto_secondary_keys && w.auto_secondary_keys.length) {
-        var astag = document.createElement('span');
-        astag.className = 'ac-world-pos ac-world-auto';
-        astag.textContent = '自动二级键 ' + w.auto_secondary_keys.length;
-        astag.title = '自动补充触发词：' + w.auto_secondary_keys.join('、');
-        item.appendChild(astag);
-      }
-      var prob = w.probability == null ? 100 : Number(w.probability);
-      if (prob < 100 && w.use_probability !== 0) {
-        var ptag = document.createElement('span');
-        ptag.className = 'ac-world-pos ac-world-prob';
-        ptag.textContent = prob + '%';
-        item.appendChild(ptag);
-      }
-      if (w.position === 'in_chat') {
-        var dtag = document.createElement('span');
-        dtag.className = 'ac-world-pos ac-world-depth';
-        dtag.textContent = '深度' + (w.depth == null ? 4 : w.depth);
-        item.appendChild(dtag);
-      }
+      prev.textContent = (w.content || '').replace(/\s+/g, ' ').slice(0, 120);
+      titleWrap.appendChild(prev);
+      head.appendChild(titleWrap);
+
+      var headBtns = document.createElement('div');
+      headBtns.className = 'ac-world-head-btns';
       var tog = document.createElement('button');
       tog.type = 'button';
       tog.className = 'ac-world-toggle';
@@ -3725,10 +3707,116 @@
         if (isRole) toggleRoleWorldEntry(w);
         else toggleWorldEntry(w);
       });
-      item.appendChild(tog);
-      if (!isRole) {
-        item.addEventListener('click', function () { openWorldEdit(w); });
+      headBtns.appendChild(tog);
+      head.appendChild(headBtns);
+      item.appendChild(head);
+
+      var badges = document.createElement('div');
+      badges.className = 'ac-world-badges';
+      addBadge(badges, positionLabel(w.position));
+      if (isRole) addBadge(badges, '角色卡', 'ac-world-role-badge');
+      else addBadge(badges, '会话', '');
+      if (w.use_regex) addBadge(badges, '正则', 'ac-world-regex-badge');
+      if (w.constant) addBadge(badges, '常驻', 'ac-world-const');
+      if (w.selective && w.secondary_keys) addBadge(badges, '二级键', 'ac-world-sel', '需同时命中：' + w.secondary_keys);
+      if (w.auto_constant) addBadge(badges, '自动常驻', 'ac-world-auto', w.auto_reason || '自动识别为全局设定，始终注入');
+      if (w.auto_secondary_keys && w.auto_secondary_keys.length) {
+        addBadge(badges, '自动二级键 ' + w.auto_secondary_keys.length, 'ac-world-auto', '自动补充触发词：' + w.auto_secondary_keys.join('、'));
       }
+      var prob = w.probability == null ? 100 : Number(w.probability);
+      if (prob < 100 && w.use_probability !== 0) addBadge(badges, prob + '%', 'ac-world-prob');
+      if (w.position === 'in_chat') addBadge(badges, '深度' + (w.depth == null ? 4 : w.depth), 'ac-world-depth');
+      item.appendChild(badges);
+
+      var detail = document.createElement('div');
+      detail.className = 'ac-world-detail';
+      detail.hidden = !isExpanded;
+
+      var metaLines = [];
+      metaLines.push('主键：' + (w.key || '（常驻 / 无触发词）'));
+      if (w.secondary_keys) metaLines.push('二级键：' + w.secondary_keys);
+      if (w.auto_secondary_keys && w.auto_secondary_keys.length) metaLines.push('自动二级键：' + w.auto_secondary_keys.join('、'));
+      var extraInfo = ['位置：' + positionLabel(w.position)];
+      if (w.position === 'in_chat') extraInfo.push('深度：' + (w.depth == null ? 4 : w.depth));
+      if (w.scan_depth != null && w.scan_depth !== '') extraInfo.push('扫描深度：' + w.scan_depth);
+      extraInfo.push('概率：' + prob + '%');
+      metaLines.push(extraInfo.join(' · '));
+
+      var metaBox = document.createElement('div');
+      metaBox.className = 'ac-world-detail-meta';
+      metaLines.forEach(function (line) {
+        var row = document.createElement('div');
+        row.textContent = line;
+        metaBox.appendChild(row);
+      });
+      detail.appendChild(metaBox);
+
+      var bodyBox = document.createElement('div');
+      bodyBox.className = 'ac-world-detail-body';
+      bodyBox.textContent = w.content || '（空正文）';
+      detail.appendChild(bodyBox);
+
+      var actRow = document.createElement('div');
+      actRow.className = 'ac-world-detail-actions';
+      var copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'ac-btn ac-btn-xs';
+      copyBtn.textContent = '📋 复制正文';
+      copyBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (navigator.clipboard && w.content) {
+          navigator.clipboard.writeText(w.content).then(function () {
+            showToast('已复制世界书正文', 'success');
+          }).catch(function () { showToast('复制失败', 'error'); });
+        }
+      });
+      actRow.appendChild(copyBtn);
+
+      if (isRole) {
+        var cloneBtn = document.createElement('button');
+        cloneBtn.type = 'button';
+        cloneBtn.className = 'ac-btn ac-btn-xs ac-btn-primary';
+        cloneBtn.textContent = '📝 复制到会话编辑';
+        cloneBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          openWorldEdit({
+            key: w.key || '',
+            name: w.name || '',
+            content: w.content || '',
+            position: w.position || 'before_char',
+            depth: w.depth == null ? 4 : w.depth,
+            secondary_keys: w.secondary_keys || '',
+            selective: w.selective ? 1 : 0,
+            constant: w.constant ? 1 : 0,
+            probability: prob,
+            use_regex: w.use_regex ? 1 : 0,
+            scan_depth: w.scan_depth
+          });
+        });
+        actRow.appendChild(cloneBtn);
+      } else {
+        var editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'ac-btn ac-btn-xs ac-btn-primary';
+        editBtn.textContent = '✏️ 编辑条目';
+        editBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          openWorldEdit(w);
+        });
+        actRow.appendChild(editBtn);
+      }
+      detail.appendChild(actRow);
+      item.appendChild(detail);
+
+      head.addEventListener('click', function () {
+        var next = !state.wbExpandedIds[itemUid];
+        if (next) state.wbExpandedIds[itemUid] = true;
+        else delete state.wbExpandedIds[itemUid];
+        detail.hidden = !next;
+        chevron.textContent = next ? '▾' : '▸';
+        item.classList.toggle('is-expanded', next);
+      });
+
       frag.appendChild(item);
     });
     if (list.length > pageLimit) {
@@ -4052,9 +4140,45 @@
     }).catch(function (err) { showToast(err.message, 'error'); });
   }
 
-  // 世界书搜索
+  // 世界书搜索与快捷筛选
   if (els.acWorldSearch) {
     els.acWorldSearch.addEventListener('input', function () {
+      state.wbRenderLimit = 120;
+      renderWorldList();
+    });
+    els.acWorldSearch.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && els.acWorldSearch.value) {
+        e.stopPropagation();
+        els.acWorldSearch.value = '';
+        state.wbRenderLimit = 120;
+        renderWorldList();
+      }
+    });
+  }
+  var wbClearBtn = document.getElementById('acWorldSearchClear');
+  if (wbClearBtn) {
+    wbClearBtn.addEventListener('click', function () {
+      if (els.acWorldSearch) els.acWorldSearch.value = '';
+      state.wbRenderLimit = 120;
+      renderWorldList();
+      if (els.acWorldSearch) els.acWorldSearch.focus();
+    });
+  }
+  var wbFilterEn = document.getElementById('acWorldFilterEnabled');
+  if (wbFilterEn) {
+    wbFilterEn.addEventListener('click', function () {
+      state.wbOnlyEnabled = !state.wbOnlyEnabled;
+      wbFilterEn.classList.toggle('active', state.wbOnlyEnabled);
+      state.wbRenderLimit = 120;
+      renderWorldList();
+    });
+  }
+  var wbFilterCo = document.getElementById('acWorldFilterConst');
+  if (wbFilterCo) {
+    wbFilterCo.addEventListener('click', function () {
+      state.wbOnlyConst = !state.wbOnlyConst;
+      wbFilterCo.classList.toggle('active', state.wbOnlyConst);
+      state.wbRenderLimit = 120;
       renderWorldList();
     });
   }
@@ -5449,12 +5573,28 @@
   // ============ 右侧设置面板 ============
 
   function showPanel() {
-    if (els.acPanel) els.acPanel.classList.remove('collapsed');
+    if (els.acPanel) {
+      els.acPanel.classList.remove('collapsed');
+      els.acPanel.hidden = false;
+      els.acPanel.dataset.acUserCollapsed = '0';
+    }
     if (els.acPanelToggle) els.acPanelToggle.classList.add('active');
     try { localStorage.setItem('ac_panel_open', '1'); } catch (e) { /* ignore */ }
+    if (window.AiChatLayout && typeof window.AiChatLayout.applyLayout === 'function') {
+      window.AiChatLayout.applyLayout();
+    }
   }
   function hidePanel() {
-    if (els.acPanel) els.acPanel.classList.add('collapsed');
+    if (els.acPanel) {
+      els.acPanel.classList.add('collapsed');
+      els.acPanel.dataset.acUserCollapsed = '1';
+      if (els.acPanel.classList.contains('ac-layout-floating')) {
+        els.acPanel.hidden = true;
+      } else {
+        els.acPanel.style.width = '';
+        els.acPanel.style.flexBasis = '';
+      }
+    }
     if (els.acPanelToggle) els.acPanelToggle.classList.remove('active');
     try { localStorage.setItem('ac_panel_open', '0'); } catch (e) { /* ignore */ }
   }

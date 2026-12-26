@@ -28,7 +28,7 @@
     { id: 'sidebar', selector: '#acSidebar', label: '左侧会话栏', canFloat: true, minW: 220, minH: 240 },
     { id: 'topbar', selector: '.ac-topbar', label: '顶部导航栏', canFloat: true, minW: 420, minH: 48 },
     { id: 'messages', selector: '.ac-messages-wrap', label: '主对话消息区', canFloat: true, minW: 320, minH: 220 },
-    { id: 'composer', selector: '.ac-composer-wrap', label: '底部输入栏', canFloat: true, minW: 340, minH: 116 },
+    { id: 'composer', selector: '.ac-composer-wrap', label: '底部输入栏', canFloat: true, minW: 340, minH: 156 },
     { id: 'panel', selector: '#acPanel', label: '右侧高级面板', canFloat: true, minW: 260, minH: 240 },
     { id: 'statusHud', selector: '#acStatusHud', label: '剧情状态栏 HUD', canFloat: true, minW: 220, minH: 44 },
     { id: 'groupBar', selector: '#acGroupBar', label: '群聊成员栏', canFloat: true, minW: 220, minH: 44 },
@@ -40,6 +40,7 @@
     { id: 'acModelBtn', group: 'topbar', label: '模型切换胶囊' },
     { id: 'acRoleBtn', group: 'topbar', label: '角色选择胶囊' },
     { id: 'acPersonaBtn', group: 'topbar', label: '我的人设胶囊' },
+    { id: 'acConvTokens', group: 'topbar', label: 'Token 状态胶囊' },
     { id: 'acPlazaBtn', group: 'topbar', label: '角色卡广场' },
     { id: 'acInChatSearchBtn', group: 'topbar', label: '会话内搜索' },
     { id: 'acPinnedBtn', group: 'topbar', label: '收藏消息' },
@@ -51,8 +52,12 @@
     { id: 'acPredictBtn', group: 'composer', label: '智能预测' },
     { id: 'acImageGenBtn', group: 'composer', label: '生成场景图' },
     { id: 'acImageGenCfgBtn', group: 'composer', label: '生图 API 设置' },
+    { id: 'acQuickContextBtn', group: 'composer', label: '上下文预览按钮' },
+    { id: 'acQuickBranchBtn', group: 'composer', label: '分支路线图按钮' },
     { id: 'acPickPrompt', group: 'composer', label: '提示词库' },
     { id: 'acVoiceBtn', group: 'composer', label: '语音输入' },
+    { id: 'acMoreToolsBtn', group: 'composer', label: '更多工具菜单' },
+    { id: 'acQuickRepliesBar', group: 'composer', label: '快捷回复栏' },
     { id: 'acTokenModeBtn', group: 'composer', label: 'Token 省流模式' }
   ];
 
@@ -96,8 +101,8 @@
       var rightW = Math.min(290, Math.round(vw * 0.22));
       var innerW = Math.max(420, vw - sideW - rightW - pad * 2);
       var hudH = 56;
-      var compH = 136;
-      var compW = Math.min(860, Math.max(360, innerW));
+      var compH = Math.min(196, Math.max(172, Math.round(vh * 0.21)));
+      var compW = Math.min(840, Math.max(460, innerW));
       var compX = Math.round(sideW + (vw - sideW - rightW - compW) / 2);
       var compY = vh - compH - pad;
       var hudW = Math.min(540, compW);
@@ -142,7 +147,7 @@
       var fSideW = Math.min(252, Math.max(220, Math.round(vw * 0.18)));
       var fPanelW = Math.min(280, Math.max(260, Math.round(vw * 0.20)));
       var centerW = Math.max(360, vw - pad * 2 - fSideW - fPanelW - gap * 2);
-      var fCompH = Math.min(148, Math.max(122, Math.round(availH * 0.23)));
+      var fCompH = Math.min(192, Math.max(168, Math.round(availH * 0.24)));
       var fMsgH = Math.max(220, availH - fCompH - gap);
       var cx = pad + fSideW + gap;
       var px = cx + centerW + gap;
@@ -402,7 +407,7 @@
     return out;
   }
 
-  function resolveCollisions(activeId) {
+  function resolveCollisions(activeId, dragOrigin) {
     if (!state.antiOverlap || isMobile()) return;
     var cfg = state.widgets[activeId];
     var meta = getWidgetMeta(activeId);
@@ -410,6 +415,15 @@
     var cur = clampRect(cfg.x, cfg.y, cfg.w, cfg.h, meta);
     var others = getFloatingRectsExcept(activeId);
     var next = resolveRectOverlap(cur, others, window.innerWidth, window.innerHeight, COLLISION_GAP);
+    if (dragOrigin && Math.hypot(cur.x - dragOrigin.x, cur.y - dragOrigin.y) > 12 &&
+        Math.hypot(next.x - dragOrigin.x, next.y - dragOrigin.y) <= 10) {
+      cfg.x = cur.x;
+      cfg.y = cur.y;
+      cfg.w = cur.w;
+      cfg.h = cur.h;
+      normalizeZOrder(activeId);
+      return;
+    }
     cfg.x = next.x;
     cfg.y = next.y;
     cfg.w = next.w;
@@ -564,9 +578,12 @@
       if (!cfg || cfg.mode !== 'float' || cfg.hidden) return;
       var el = getWidgetEl(id);
       if (!el || el.hidden) return;
-      var topEdge = cfg.y != null ? cfg.y : vh;
-      if (topEdge > vh - 260) {
-        var needed = Math.min(260, (vh - topEdge) + 10);
+      var rect = el.getBoundingClientRect();
+      var topEdge = rect.height > 0
+        ? Math.min(rect.top, cfg.y != null ? cfg.y : rect.top)
+        : (cfg.y != null ? cfg.y : vh);
+      if (topEdge > vh * 0.45) {
+        var needed = Math.min(360, Math.round(vh - topEdge + 18));
         if (needed > safeBottom) safeBottom = needed;
       }
     });
@@ -607,9 +624,15 @@
         el.style.height = '';
         el.style.zIndex = '';
       } else {
-        // 右侧面板浮动时自动展开，防止变为不可见/不可用幽灵框
+        // 右侧面板浮动时仅在用户未主动收起时自动展开，避免 resize 时幽灵弹回
         if (meta.id === 'panel' && !cfg.hidden) {
-          el.classList.remove('collapsed');
+          var userClosed = el.dataset.acUserCollapsed === '1';
+          if (editing || !userClosed) {
+            el.classList.remove('collapsed');
+            el.hidden = false;
+          } else {
+            el.hidden = true;
+          }
         }
         var r = clampRect(
           cfg.x != null ? Number(cfg.x) : 40,
@@ -636,14 +659,31 @@
     normalizeZOrder();
     applyDockSafeClearance(mobile);
 
-    // 停靠态侧栏宽度
-    if (!mobile && sidebarEl && (!state.widgets.sidebar || state.widgets.sidebar.mode !== 'float')) {
-      sidebarEl.style.width = state.sidebarWidth ? state.sidebarWidth + 'px' : '';
-      sidebarEl.style.flexBasis = state.sidebarWidth ? state.sidebarWidth + 'px' : '';
+    // 停靠态侧栏宽度（收起时清空行内宽度，防止拖拽宽度覆盖 collapsed；总宽不挤占主区至少 380px）
+    var maxDockTotal = Math.max(440, window.innerWidth - 380);
+    var sideFloat = Boolean(state.widgets.sidebar && state.widgets.sidebar.mode === 'float');
+    var panelFloat = Boolean(state.widgets.panel && state.widgets.panel.mode === 'float');
+    var sideCollapsed = !sidebarEl || sidebarEl.classList.contains('collapsed') || Boolean(state.widgets.sidebar && state.widgets.sidebar.hidden);
+    var panCollapsed = !panelEl || panelEl.classList.contains('collapsed') || Boolean(state.widgets.panel && state.widgets.panel.hidden);
+    var effSideW = (!mobile && !sideFloat && !sideCollapsed && state.sidebarWidth) ? state.sidebarWidth : 0;
+    var effPanelW = (!mobile && !panelFloat && !panCollapsed && state.panelWidth) ? state.panelWidth : 0;
+    if (effSideW && effPanelW && effSideW + effPanelW > maxDockTotal) {
+      var ratio = maxDockTotal / (effSideW + effPanelW);
+      effSideW = Math.max(200, Math.floor(effSideW * ratio));
+      effPanelW = Math.max(240, Math.floor(maxDockTotal - effSideW));
+    } else if (effSideW) {
+      effSideW = Math.min(effSideW, Math.max(200, maxDockTotal - (panCollapsed || panelFloat ? 0 : 322)));
+    } else if (effPanelW) {
+      effPanelW = Math.min(effPanelW, Math.max(240, maxDockTotal - (sideCollapsed || sideFloat ? 0 : 268)));
     }
-    if (!mobile && panelEl && !panelEl.classList.contains('collapsed') && (!state.widgets.panel || state.widgets.panel.mode !== 'float')) {
-      panelEl.style.width = state.panelWidth ? state.panelWidth + 'px' : '';
-      panelEl.style.flexBasis = state.panelWidth ? state.panelWidth + 'px' : '';
+    if (!mobile && sidebarEl && !sideFloat) {
+      sidebarEl.style.width = (!sideCollapsed && effSideW) ? effSideW + 'px' : '';
+      sidebarEl.style.flexBasis = (!sideCollapsed && effSideW) ? effSideW + 'px' : '';
+    }
+    if (!mobile && panelEl && !panelFloat) {
+      panelEl.hidden = false;
+      panelEl.style.width = (!panCollapsed && effPanelW) ? effPanelW + 'px' : '';
+      panelEl.style.flexBasis = (!panCollapsed && effPanelW) ? effPanelW + 'px' : '';
     }
 
     // 顶栏被隐藏时的应急恢复按钮
@@ -753,7 +793,7 @@
     }
     if (floatingIds.indexOf('composer') !== -1) {
       var comp = state.widgets.composer;
-      comp.h = Math.max(116, Math.min(comp.h || 140, Math.round((curBottom - curTop) * 0.36)));
+      comp.h = Math.max(168, Math.min(comp.h || 180, Math.round((curBottom - curTop) * 0.34)));
       comp.x = mainLeft;
       comp.w = centerW;
       comp.y = curBottom - comp.h;
@@ -807,8 +847,9 @@
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
       hideGuides();
-      resolveCollisions(id);
+      resolveCollisions(id, { x: origX, y: origY });
       applyLayout();
+      syncSelectedControls();
       persist(false);
     }
     document.addEventListener('mousemove', onMove);
@@ -863,6 +904,7 @@
       hideGuides();
       resolveCollisions(id);
       applyLayout();
+      syncSelectedControls();
       persist(false);
     }
     document.addEventListener('mousemove', onMove);
@@ -959,7 +1001,12 @@
         var startX = e.clientX;
         var origW = sidebar.getBoundingClientRect().width;
         function onMove(ev) {
-          var nw = Math.min(Math.max(Math.round(origW + (ev.clientX - startX)), 200), 520);
+          var panEl = document.getElementById('acPanel');
+          var otherW = (panEl && !panEl.classList.contains('collapsed') && (!state.widgets.panel || state.widgets.panel.mode !== 'float'))
+            ? panEl.getBoundingClientRect().width
+            : 0;
+          var maxW = Math.min(520, Math.max(200, Math.max(440, window.innerWidth - 380) - otherW));
+          var nw = Math.min(Math.max(Math.round(origW + (ev.clientX - startX)), 200), maxW);
           state.sidebarWidth = nw;
           sidebar.style.width = nw + 'px';
           sidebar.style.flexBasis = nw + 'px';
@@ -986,7 +1033,12 @@
         var startX = e.clientX;
         var origW = panel.getBoundingClientRect().width;
         function onMove(ev) {
-          var nw = Math.min(Math.max(Math.round(origW - (ev.clientX - startX)), 240), 560);
+          var sideEl = document.getElementById('acSidebar');
+          var otherW = (sideEl && !sideEl.classList.contains('collapsed') && (!state.widgets.sidebar || state.widgets.sidebar.mode !== 'float'))
+            ? sideEl.getBoundingClientRect().width
+            : 0;
+          var maxW = Math.min(560, Math.max(240, Math.max(440, window.innerWidth - 380) - otherW));
+          var nw = Math.min(Math.max(Math.round(origW - (ev.clientX - startX)), 240), maxW);
           state.panelWidth = nw;
           panel.style.width = nw + 'px';
           panel.style.flexBasis = nw + 'px';
@@ -1011,6 +1063,17 @@
       var head = modal.querySelector('.ac-modal-head');
       if (head) {
         head.style.cursor = 'move';
+        head.title = '拖拽移动弹窗，双击复位居中';
+        head.addEventListener('dblclick', function (e) {
+          if (e.target.closest('button, input, select, a')) return;
+          modal.style.position = '';
+          modal.style.margin = '';
+          modal.style.left = '';
+          modal.style.top = '';
+          modal.style.width = '';
+          modal.style.height = '';
+          modal.style.maxWidth = '';
+        });
         head.addEventListener('mousedown', function (e) {
           if (isMobile() || e.button !== 0 || e.target.closest('button, input, select, a')) return;
           e.preventDefault();
@@ -1617,6 +1680,19 @@
         }
       });
       window.addEventListener('resize', function () { applyLayout(); });
+    }
+
+    if (typeof window.ResizeObserver === 'function') {
+      var composerEl = document.querySelector('.ac-composer-wrap');
+      if (composerEl && composerEl.dataset.acRoBound !== '1') {
+        composerEl.dataset.acRoBound = '1';
+        var ro = new window.ResizeObserver(function () {
+          if (composerEl.classList.contains('ac-layout-floating')) {
+            applyDockSafeClearance(isMobile());
+          }
+        });
+        ro.observe(composerEl);
+      }
     }
   }
 

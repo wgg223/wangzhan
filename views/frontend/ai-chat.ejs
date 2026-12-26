@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261226g';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261226i';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -465,9 +465,9 @@
             <button class="ac-btn ac-btn-sm" id="acPresetSave" title="保存预设">💾</button>
             <button class="ac-btn ac-btn-sm" id="acPresetDelete" title="删除预设">🗑</button>
           </div>
-          <div style="display:flex;gap:6px;margin-top:8px;">
-            <button type="button" class="ac-btn ac-btn-sm" id="acOpenCtxProfileFromGen" style="flex:1;">⚡ 动态上下文与思考</button>
-            <button type="button" class="ac-btn ac-btn-sm" id="acOpenStPresetBtn" style="flex:1;">🎛️ ST 预设与编排</button>
+          <div class="ac-gen-quick-row">
+            <button type="button" class="ac-btn ac-btn-sm" id="acOpenCtxProfileFromGen">⚡ 动态上下文</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acOpenStPresetBtn">🎛️ ST 预设编排</button>
           </div>
         </div>
         <div class="ac-panel-section">
@@ -540,15 +540,24 @@
       <div class="ac-panel-page" id="panel-worldbook">
         <div class="ac-panel-section">
           <div class="ac-world-toolbar">
-            <input type="text" id="acWorldSearch" class="ac-model-input" placeholder="搜索条目名称 / 触发词 / 正文…" style="flex:1;">
-            <span id="acWorldCount" class="ac-world-count">0 条</span>
+            <div class="ac-world-search-wrap">
+              <input type="text" id="acWorldSearch" class="ac-model-input" placeholder="搜索条目名 / 触发词 / 二级键 / 正文…">
+              <button type="button" id="acWorldSearchClear" class="ac-world-search-clear" title="清空搜索 (Esc)" hidden>×</button>
+            </div>
+            <div class="ac-world-meta-row">
+              <span id="acWorldCount" class="ac-world-count">0 条</span>
+              <div class="ac-world-quick-filters">
+                <button type="button" class="ac-world-qchip" id="acWorldFilterEnabled" title="仅显示启用中的条目">仅启用</button>
+                <button type="button" class="ac-world-qchip" id="acWorldFilterConst" title="仅显示常驻条目">仅常驻</button>
+              </div>
+            </div>
           </div>
           <div class="ac-world-tabs" id="acWorldSourceTabs">
             <button type="button" class="ac-world-tab active" data-wb-tab="all">全部</button>
             <button type="button" class="ac-world-tab" data-wb-tab="role">角色卡实时</button>
             <button type="button" class="ac-world-tab" data-wb-tab="conv">会话自定义</button>
           </div>
-          <div class="ac-world-hint">角色卡世界书现已实时自动生效（无需复制入库），单条可在此独立开关；支持正则触发与条目级扫描深度。</div>
+          <div class="ac-world-hint">点击任意条目即可展开查看完整正文、触发词与规则；角色卡条目支持一键复制为会话自定义副本。</div>
           <div id="acWorldList" class="ac-world-list ac-panel-world-list"></div>
           <div class="ac-world-batch">
             <button type="button" class="ac-btn ac-btn-sm" id="acWorldEnableAll">全启用</button>
