@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261226f';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261226g';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -880,7 +880,7 @@
 <div class="ac-modal-overlay" id="acModelModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>选择模型</h2><button class="ac-modal-close" data-ac-close="acModelModal">×</button></div><div class="ac-modal-body" id="acModelList"></div><div class="ac-modal-foot"><span class="ac-modal-hint">每个会话独立记录所选模型</span><span style="flex:1"></span><button type="button" class="ac-btn ac-btn-sm" id="acOpenMyModelsFromPicker">配置自有 API</button></div></div></div>
 
 <div class="ac-modal-overlay" id="acRoleModal" hidden><div class="ac-modal ac-modal-lg"><div class="ac-modal-head"><h2>选择角色</h2><div style="display:flex;gap:6px;align-items:center;"><button type="button" class="ac-btn ac-btn-xs" id="acRoleViewToggle" title="切换 3D 堆叠展台 / 网格列表">🃏 展台视图</button><button class="ac-modal-close" data-ac-close="acRoleModal">×</button></div></div><div class="ac-modal-body" style="display:flex;flex-direction:column;max-height:65vh;"><div class="ac-role-filter" id="acRoleFilter"><input type="text" class="ac-role-filter-search" id="acRoleSearch" placeholder="搜索角色…"><button class="ac-role-filter-tag active" data-cat="">全部</button><button class="ac-role-filter-tag" data-cat="default">通用</button><button class="ac-role-filter-tag" data-cat="rp">RP</button><button class="ac-role-filter-tag" data-cat="honkai_sr">星铁</button><button class="ac-role-filter-tag" data-cat="writing">写作</button><button class="ac-role-filter-tag" data-cat="my">我的</button><button class="ac-role-filter-tag" data-cat="fav">⭐ 收藏</button><button class="ac-role-filter-tag" data-cat="hub">广场导入</button><button class="ac-role-filter-tag" data-cat="shared">已分享</button><a class="ac-role-filter-tag" href="/characters" target="_blank" rel="noopener" style="text-decoration:none;">角色卡广场</a></div><div class="ac-role-grid" id="acRoleList"></div></div><div class="ac-modal-foot"><span class="ac-modal-hint">官方角色由管理员维护；广场导入的卡仅站内可用</span><button class="ac-btn ac-btn-sm" id="acRoleCreate">＋ 创建角色</button></div></div></div>
-<input type="file" id="acRoleFileInput" accept=".json,.png,.webp,.charx,.byaf" style="display:none;">
+<input type="file" id="acRoleFileInput" accept=".json,.png,.webp,.charx,.byaf" multiple style="display:none;">
 
 <div class="ac-modal-overlay" id="acRoleUrlModal" hidden><div class="ac-modal"><div class="ac-modal-head"><h2>抓取角色卡</h2><button class="ac-modal-close" data-ac-close="acRoleUrlModal">×</button></div><div class="ac-modal-body"><label class="ac-field">URL<input id="acRoleUrlInput" type="url" placeholder="https://example.com/characters/xxx" maxlength="500"></label></div><div class="ac-modal-foot"><button class="ac-btn ac-btn-sm" data-ac-close="acRoleUrlModal">取消</button><span style="flex:1"></span><button class="ac-btn ac-btn-primary ac-btn-sm" id="acRoleUrlFetch">抓取并导入</button></div></div></div>
 

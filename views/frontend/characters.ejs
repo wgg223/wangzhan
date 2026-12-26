@@ -10,7 +10,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261120a';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261226g';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -136,10 +136,10 @@
     <div class="ac-modal-body">
       <p class="ch-upload-hint" id="chUploadHint"></p>
       <label class="ch-upload-drop" id="chUploadDrop">
-        <input type="file" id="chUploadInput" accept=".json,.png" multiple hidden>
+        <input type="file" id="chUploadInput" accept=".json,.png,.webp,.charx,.byaf" multiple hidden>
         <span class="ch-upload-icon">📂</span>
-        <span class="ch-upload-text">点击选择角色卡文件（.json / .png）</span>
-        <span class="ch-upload-sub" id="chUploadSub">支持 SillyTavern / RP-Hub 的 Character Card V1/V2/V3，PNG 卡自动读取内嵌数据与头像</span>
+        <span class="ch-upload-text">点击选择角色卡文件（.json / .png / .webp / .charx / .byaf）</span>
+        <span class="ch-upload-sub" id="chUploadSub">支持 SillyTavern / RP-Hub V1/V2/V3，单卡最高保留 2000 条世界书、表情差分与互动开场</span>
       </label>
       <ul class="ch-upload-list" id="chUploadList"></ul>
       <div class="ch-upload-result" id="chUploadResult" hidden></div>

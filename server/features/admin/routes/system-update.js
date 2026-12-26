@@ -634,8 +634,23 @@ function buildStandaloneRespawnScript(parentPid, execPath, args, cwd) {
   ].join('\n');
 }
 
+// 构建 PM2 双进程重启计划：主站重启前先尝试重启伴随 AI 微服务 this-web-ai
+function buildPm2RestartPlan(env = process.env, platform = process.platform) {
+  const pm2Bin = platform === 'win32' ? 'pm2.cmd' : 'pm2';
+  const pmId = env && env.pm_id !== undefined && String(env.pm_id).trim() !== ''
+    ? String(env.pm_id).trim()
+    : '';
+  const target = /^\d+$/.test(pmId) ? pmId : 'all';
+  const selfName = String((env && env.name) || '').trim();
+  const companionCmd = (target !== 'all' && selfName !== 'this-web-ai')
+    ? `${pm2Bin} restart this-web-ai`
+    : '';
+  const selfCmd = `${pm2Bin} restart ${target}`;
+  return { companionCmd, selfCmd, target };
+}
+
 // 重启服务器：
-// - PM2 托管：优先精准重启当前 pm_id（带 cwd，规避项目更名导致的冲突）；2s 兜底主动退出由 PM2 autorestart 拉起
+// - PM2 托管：主站先尝试重启伴随微服务 this-web-ai，再精准重启当前 pm_id（带 cwd）；5s 兜底主动退出由 PM2 autorestart 拉起
 // - systemd 托管：落盘后直接退出，交由 systemd Restart=always 拉起
 // - 裸 Node 进程：启动 detached 引导子进程等待旧 PID 退出释放端口后再拉起新进程，消除 EADDRINUSE 竞态
 function doRestart(projectRoot, delayMs = 3000) {
@@ -662,30 +677,45 @@ function doRestart(projectRoot, delayMs = 3000) {
     const manager = detectProcessManager(process.env);
 
     if (manager === 'pm2') {
-      const pmId = process.env.pm_id !== undefined && String(process.env.pm_id).trim() !== ''
-        ? String(process.env.pm_id).trim()
-        : '';
-      const target = /^\d+$/.test(pmId) ? pmId : 'all';
-      const cmd = isWindows ? `pm2.cmd restart ${target}` : `pm2 restart ${target}`;
-      console.log(`[system-update] 检测到 PM2 托管，执行: ${cmd} (cwd=${projectRoot})`);
-      try {
-        exec(cmd, { cwd: projectRoot, timeout: 10000 }, (error, stdout, stderr) => {
-          if (error) {
-            console.warn(`[system-update] ${cmd} 失败:`, error.message, (stderr || '').trim());
-            // 若 PM2 命令不可用或失败，立即退出由 PM2 autorestart 接管拉起
-            process.exit(0);
-          } else {
-            console.log('[system-update] PM2 重启命令已触发');
-          }
-        });
-      } catch (e) {
-        console.warn('[system-update] 调用 PM2 命令异常:', e.message);
+      const plan = buildPm2RestartPlan(process.env, process.platform);
+      const runSelf = () => {
+        console.log(`[system-update] 检测到 PM2 托管，执行: ${plan.selfCmd} (cwd=${projectRoot})`);
+        try {
+          exec(plan.selfCmd, { cwd: projectRoot, timeout: 10000 }, (error, stdout, stderr) => {
+            if (error) {
+              console.warn(`[system-update] ${plan.selfCmd} 失败:`, error.message, (stderr || '').trim());
+              process.exit(0);
+            } else {
+              console.log('[system-update] PM2 主进程重启命令已触发');
+            }
+          });
+        } catch (e) {
+          console.warn('[system-update] 调用 PM2 命令异常:', e.message);
+        }
+      };
+      if (plan.companionCmd) {
+        console.log(`[system-update] 先重启伴随 AI 微服务: ${plan.companionCmd}`);
+        try {
+          exec(plan.companionCmd, { cwd: projectRoot, timeout: 8000 }, (err, stdout, stderr) => {
+            if (err) {
+              console.warn(`[system-update] ${plan.companionCmd} 跳过或失败（单进程部署可忽略）:`, err.message, (stderr || '').trim());
+            } else {
+              console.log('[system-update] this-web-ai 重启命令已触发');
+            }
+            runSelf();
+          });
+        } catch (e) {
+          console.warn('[system-update] 调用伴随微服务重启异常:', e.message);
+          runSelf();
+        }
+      } else {
+        runSelf();
       }
-      // 双保险：若 2 秒后进程仍存活（例如 PM2 重启命令卡住或未命中），主动退出交由 PM2 autorestart 拉起
+      // 双保险：若 5 秒后进程仍存活（确保 companionCmd 先执行完成），主动退出交由 PM2 autorestart 拉起
       const exitFallback = setTimeout(() => {
-        console.log('[system-update] 2 秒兜底退出，交由 PM2 自动拉起');
+        console.log('[system-update] 5 秒兜底退出，交由 PM2 自动拉起');
         process.exit(0);
-      }, 2000);
+      }, 5000);
       if (exitFallback.unref) exitFallback.unref();
       return;
     }
@@ -1323,7 +1353,8 @@ router._internals = {
   SKIP_UPDATE_ITEMS,
   BACKUP_ITEMS,
   detectProcessManager,
-  buildStandaloneRespawnScript
+  buildStandaloneRespawnScript,
+  buildPm2RestartPlan
 };
 
 module.exports = router;

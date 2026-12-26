@@ -473,7 +473,7 @@ app.get('/health', (req, res) => {
 
 // ============ 404 & 全局错误处理 ============
 app.use((req, res) => {
-  if (req.path.startsWith('/api/')) return res.status(404).json({ error: '接口不存在' });
+  if (req.path.startsWith('/api/') || req.path.includes('/api/')) return res.status(404).json({ error: '接口不存在' });
   try {
     res.status(404).render('frontend/error', {
       message: '页面未找到',

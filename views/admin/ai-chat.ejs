@@ -157,15 +157,15 @@
 
 <!-- ============ 角色 ============ -->
 <div class="ai-chat-panel" id="tab-roles">
-  <div class="ai-chat-hint">官方角色对全部用户可见，可在前台一键选用。支持 SillyTavern 角色卡（PNG / JSON）导入导出。</div>
+  <div class="ai-chat-hint">官方角色对全部用户可见，可在前台一键选用。支持 SillyTavern / RP-Hub 角色卡（JSON / PNG / WebP / CHARX / BYAF）批量导入导出，单卡最高保留 2000 条世界书、表情差分与互动开场。</div>
   <div class="ai-chat-actions" style="margin-bottom:10px; flex-wrap:wrap;">
     <input id="roleSearch" placeholder="搜索角色…" oninput="filterRoles()" style="padding:6px 10px;border:1px solid var(--border-color);border-radius:6px;background:var(--bg-card);color:inherit;font-size:13px;">
     <select id="roleCategoryFilter" onchange="filterRoles()" style="padding:6px 8px;border:1px solid var(--border-color);border-radius:6px;background:var(--bg-card);color:inherit;font-size:13px;">
       <option value="">全部分类</option>
       <% roleCategories.forEach(c => { %><option value="<%= c %>"><%= c %></option><% }) %>
     </select>
-    <button type="button" class="btn" onclick="document.getElementById('roleImportFile').click()">📥 导入 PNG/JSON</button>
-    <input type="file" id="roleImportFile" accept=".json,.png" multiple style="display:none;" onchange="importRoles(this.files)">
+    <button type="button" class="btn" onclick="document.getElementById('roleImportFile').click()">📥 导入角色卡（PNG/JSON/WebP/CHARX/BYAF）</button>
+    <input type="file" id="roleImportFile" accept=".json,.png,.webp,.charx,.byaf" multiple style="display:none;" onchange="importRoles(this.files)">
     <button type="button" class="btn" onclick="location.href='/admin/ai-chat/roles/export'">📦 导出全部 JSON</button>
     <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="roleSelectAll" onchange="toggleSelectAllRoles(this.checked)" style="width:auto;margin:0;"> 全选</label>
     <span id="roleBatchBar" style="display:none;">

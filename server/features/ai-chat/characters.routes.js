@@ -28,7 +28,8 @@ const { parseBool } = require('../../core/http/request-primitives');
 const { renderError } = require('../../core/utils/response');
 const { logActivity } = require('../../core/infra/activity');
 const characterCards = require('./services/characters');
-const { parseCardFiles } = require('./services/card-import');
+const { createCardUploadMiddleware, importCardFilesToDb } = require('./services/card-import');
+const roleMedia = require('./services/role-media');
 const uiPrefs = require('./services/ui-prefs');
 
 // 广场功能总开关（沿用 AI 聊天开关；关闭后游客与用户均不可访问）
@@ -371,7 +372,7 @@ router.post('/characters/api/cards/import', requireAuthJson, requireAiChatJson, 
     personality: src.personality,
     scenario: src.scenario,
     greeting: src.greeting,
-    alternate_greetings: characterCards.strArray(src.alternate_greetings, 2000, 5),
+    alternate_greetings: characterCards.strArray(src.alternate_greetings, characterCards.LIMITS.alternate, characterCards.LIMITS.alternateMax),
     system_prompt: src.system_prompt,
     post_history_instructions: src.post_history_instructions,
     examples: src.examples,
@@ -398,6 +399,7 @@ router.post('/characters/api/cards/import', requireAuthJson, requireAiChatJson, 
   db.run(`INSERT INTO ai_roles (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
     columns.map(c => payload[c]));
   const created = queryOne(db, 'SELECT * FROM ai_roles WHERE id = last_insert_rowid()');
+  if (created) roleMedia.cloneRoleMediaAndExpressions(db, src.id, created.id);
   db.run('UPDATE ai_roles SET import_count = import_count + 1 WHERE id = ?', [src.id]);
   saveDatabase();
 
@@ -503,22 +505,13 @@ router.get('/characters/api/mine', requireAuthJson, (req, res) => {
 
 // ==================== 上传（用户自建 / 管理员批量官方卡） ====================
 
-const cardUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 50 },
-  fileFilter: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    if (ext !== '.json' && ext !== '.png') return cb(new Error('仅支持 .json / .png 角色卡'));
-    cb(null, true);
-  }
-});
-
 const UPLOAD_LIMIT_ADMIN = 50; // 管理员批量上传上限
 const UPLOAD_LIMIT_USER = 10; // 普通用户单次上传上限
 const USER_CARD_CAP = 200; // 单个用户在库角色卡总量上限（防刷）
+const cardUpload = createCardUploadMiddleware(UPLOAD_LIMIT_ADMIN);
 
 /**
- * 上传角色卡文件（.json / .png，兼容 Character Card V1/V2/V3 与 SillyTavern PNG 卡）
+ * 上传角色卡文件（.json / .png / .webp / .charx / .byaf，兼容 V1/V2/V3 与 SillyTavern / RP-Hub）
  * - 管理员（aichat.manage / 超管）：批量上传，落库为官方卡（is_official=1, source_type='official'），全站可见
  * - 普通用户：上传到自己的角色卡（source_type='external'，可分享、可导出），默认不公开
  */
@@ -532,59 +525,34 @@ router.post('/characters/api/cards/upload', requireAuthJson, requireAiChatJson, 
     if (err) return res.status(400).json({ error: err.message });
     if (!hubEnabled(db)) return res.status(403).json({ error: '功能未开放' });
     const files = req.files || [];
-    if (!files.length) return res.status(400).json({ error: '请选择角色卡文件（.json / .png）' });
+    if (!files.length) return res.status(400).json({ error: '请选择角色卡文件（.json / .png / .webp / .charx / .byaf）' });
     if (files.length > maxFiles) return res.status(400).json({ error: `单次最多上传 ${maxFiles} 个文件` });
 
-    const parsed = parseCardFiles(files);
-    const errors = parsed.errors.slice();
-    const existingNames = new Set(
-      queryAll(db, isAdmin ? 'SELECT name FROM ai_roles WHERE is_official = 1' : 'SELECT name FROM ai_roles WHERE user_id = ?',
-        isAdmin ? [] : [user.id]).map(r => String(r.name).toLowerCase())
-    );
-
-    if (!isAdmin) {
-      const own = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_roles WHERE user_id = ?', [user.id]);
-      if ((own ? own.c : 0) + parsed.items.length > USER_CARD_CAP) {
-        return res.status(400).json({ error: `角色卡数量已达上限（${USER_CARD_CAP} 张），请先清理后再上传` });
-      }
+    let result;
+    try {
+      result = importCardFilesToDb(db, files, {
+        isOfficial: isAdmin,
+        userId: isAdmin ? null : user.id,
+        sourceType: isAdmin ? 'official' : 'external',
+        userCardCap: USER_CARD_CAP
+      });
+    } catch (impErr) {
+      return res.status(impErr.status || 400).json({ error: impErr.message || '上传失败' });
     }
 
-    let imported = 0;
-    let skipped = 0;
-    const created = [];
-    parsed.items.forEach(item => {
-      const norm = item.norm;
-      const lower = String(norm.name).toLowerCase();
-      if (existingNames.has(lower)) {
-        skipped++;
-        errors.push(item.fileName + '：同名角色卡「' + norm.name + '」已存在，跳过');
-        return;
-      }
-      existingNames.add(lower);
-      const cols = characterCards.cardToColumns(norm);
-      const payload = isAdmin
-        ? Object.assign({}, cols, { is_official: 1, user_id: null, sort_order: 0, source_type: 'official', source_url: '', is_shared: 0, share_token: '' })
-        : Object.assign({}, cols, { is_official: 0, user_id: user.id, sort_order: 0, source_type: 'external', source_url: '', is_shared: 0, share_token: '' });
-      const columns = Object.keys(payload);
-      db.run(`INSERT INTO ai_roles (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-        columns.map(c => payload[c]));
-      const inserted = queryOne(db, 'SELECT id FROM ai_roles WHERE rowid = last_insert_rowid()');
-      imported++;
-      created.push({ id: inserted ? inserted.id : 0, name: norm.name, fileName: item.fileName });
-    });
-    saveDatabase();
-
+    const { imported, skipped, errors, created, totalBookEntries } = result;
     created.forEach(c => logActivity(db, {
       user_id: user.id, username: user.username, action: 'create', target_type: 'character_card', target_id: c.id,
       target_title: c.name,
-      detail: `${isAdmin ? '管理员批量上传官方角色卡' : '用户上传角色卡'}：${c.name}（文件 ${c.fileName}，本批成功 ${imported}，跳过 ${skipped}）`,
+      detail: `${isAdmin ? '管理员批量上传官方角色卡' : '用户上传角色卡'}：${c.name}（文件 ${c.fileName}，世界书 ${c.bookEntries} 条，本批成功 ${imported}，跳过 ${skipped}）`,
       ip: req.ip
     }));
 
+    const wbSuffix = totalBookEntries > 0 ? `（含 ${totalBookEntries} 条世界书）` : '';
     res.json({
       success: true,
-      message: `已上传 ${imported} 张角色卡${skipped ? '，跳过 ' + skipped + ' 张' : ''}`,
-      data: { imported, skipped, errors, official: isAdmin ? 1 : 0, created }
+      message: `已上传 ${imported} 张角色卡${wbSuffix}${skipped ? '，跳过 ' + skipped + ' 张' : ''}`,
+      data: { imported, skipped, totalBookEntries, errors, official: isAdmin ? 1 : 0, created }
     });
   });
 });

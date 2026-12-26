@@ -2,6 +2,15 @@
 
 > 详细版本历史见 [README.md](./README.md)「版本历史」章节。
 
+## v2026.12.26-4 (2026-12-26)
+
+**修复：在线更新自动重启 AI 微服务 `this-web-ai` ｜ 优化：全站角色卡导入统一与接口一致性修复**
+
+- **修复在线更新后 AI 微服务未重启导致全部新接口报「接口不存在」**：`server/features/admin/routes/system-update.js` 在 PM2 托管下新增 `buildPm2RestartPlan()`，更新/回滚/重启前先重启伴随进程 `this-web-ai`，再重启主站进程 `this-web`；同步统一 `server/peripheral/bootstrap/app.js` 404 JSON 判定（`startsWith('/api/') || includes('/api/')`）。
+- **全站角色卡导入收口与完整性修复**：在 `card-import.js` 与 `role-media.js` 抽离统一 5 格式（`.json / .png / .webp / .charx / .byaf`，50MB）上传中间件与 `importCardFilesToDb` / `cloneRoleMediaAndExpressions`；`/ai-chat/api/roles/import`、`/characters/api/cards/upload`、`/characters/api/cards/import`、`/admin/ai-chat/roles/import` 全部统一走单一服务，完整保留 **2000 条**世界书、64KB 开场白、15 条备选开场白、媒体扩展（开局视频/互动开场/卡内正则/UI 模板）与表情差分；修复 `/characters` 世界书预览误导提示与前端格式限制（缓存版本升级 `v=20261226g`）。
+- **接口一致性补齐**：新增 `POST /ai-chat/api/messages/insert`（`/sendas`、`/sys`），修正 `/fork` 调用 `POST /ai-chat/api/messages/fork`；新增全量前后端接口交叉校验测试（0 缺失）。
+- **质量门禁**：`npm test` 140/140 通过、ESLint 0 Errors、EJS 117/117 OK、三层依赖 `CORE_UPPER=0`。
+
 ## v2026.12.26-3 (2026-12-26)
 
 **重大升级：AI 聊天全链路 P0–P2 对标升级、动态上下文与实时世界书引擎、前后端设置项全面补齐**

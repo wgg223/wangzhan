@@ -14,8 +14,13 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const AdmZip = require('adm-zip');
+const multer = require('multer');
+const { queryAll, queryOne, saveDatabase } = require('../../../core/db/database');
 const characterCards = require('./characters');
+const roleMedia = require('./role-media');
 
+const CARD_ALLOWED_EXTS = ['.json', '.png', '.webp', '.charx', '.byaf'];
+const CARD_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_ARCHIVE_UNZIP_BYTES = 50 * 1024 * 1024;
 
 const ROLE_AVATAR_DIR = path.join(require('../../../core/infra/app-root').projectRoot, 'public', 'uploads', 'avatars');
@@ -375,9 +380,154 @@ function parseCardFiles(files) {
   return { items, errors };
 }
 
+/**
+ * 统一角色卡上传 multer 中间件（支持 .json/.png/.webp/.charx/.byaf，单文件 50MB）
+ */
+function createCardUploadMiddleware(maxFiles = 50) {
+  return multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: CARD_MAX_FILE_BYTES, files: maxFiles },
+    fileFilter: (req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      if (!CARD_ALLOWED_EXTS.includes(ext)) {
+        return cb(new Error('仅支持 .json / .png / .webp / .charx / .byaf 角色卡'));
+      }
+      cb(null, true);
+    }
+  });
+}
+
+/**
+ * 统一角色卡批量入库服务（单一事实源）
+ * 完整保留：最多 2000 条世界书、64KB HTML 开场白、15 条备选开场白、
+ *           ai_role_media_ext（开局视频/互动开场/卡内正则/UI模板）与 ai_role_expressions（表情差分立绘）
+ */
+function importCardFilesToDb(db, files, opts = {}) {
+  const isOfficial = Boolean(opts.isOfficial);
+  const userId = isOfficial ? null : (opts.userId || null);
+  const userCardCap = opts.userCardCap != null ? opts.userCardCap : 200;
+  const sourceType = opts.sourceType || (isOfficial ? 'official' : 'external');
+  const onConflict = opts.onConflict === 'rename' ? 'rename' : 'skip';
+
+  const parsed = parseCardFiles(files);
+  const errors = parsed.errors.slice();
+  if (!parsed.items.length) {
+    return { imported: 0, skipped: 0, errors, created: [], totalBookEntries: 0 };
+  }
+
+  const existingNames = new Set(
+    queryAll(
+      db,
+      isOfficial ? 'SELECT name FROM ai_roles WHERE is_official = 1' : 'SELECT name FROM ai_roles WHERE user_id = ?',
+      isOfficial ? [] : [userId]
+    ).map(r => String(r.name || '').toLowerCase())
+  );
+
+  if (!isOfficial && userCardCap > 0) {
+    const own = queryOne(db, 'SELECT COUNT(*) AS c FROM ai_roles WHERE user_id = ?', [userId]);
+    if ((own ? own.c : 0) + parsed.items.length > userCardCap) {
+      const err = new Error(`角色卡数量已达上限（${userCardCap} 张），请先清理后再上传`);
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  let imported = 0;
+  let skipped = 0;
+  let totalBookEntries = 0;
+  const created = [];
+
+  parsed.items.forEach(item => {
+    const norm = item.norm;
+    let finalName = String(norm.name || '').trim();
+    const lower = finalName.toLowerCase();
+    if (existingNames.has(lower)) {
+      if (onConflict === 'rename') {
+        let n = 2;
+        while (existingNames.has((finalName + ' (' + n + ')').toLowerCase())) n++;
+        finalName = (finalName + ' (' + n + ')').slice(0, characterCards.LIMITS.name);
+        norm.name = finalName;
+      } else {
+        skipped++;
+        errors.push(item.fileName + '：同名角色卡「' + finalName + '」已存在，跳过');
+        return;
+      }
+    }
+    existingNames.add(finalName.toLowerCase());
+
+    const cols = characterCards.cardToColumns(norm);
+    const payload = Object.assign({}, cols, {
+      is_official: isOfficial ? 1 : 0,
+      user_id: userId,
+      sort_order: 0,
+      source_type: sourceType,
+      source_url: '',
+      is_shared: 0,
+      share_token: ''
+    });
+    const columns = Object.keys(payload);
+    db.run(
+      `INSERT INTO ai_roles (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      columns.map(c => payload[c])
+    );
+    const inserted = queryOne(db, 'SELECT id FROM ai_roles WHERE rowid = last_insert_rowid()');
+    const roleId = inserted ? inserted.id : 0;
+
+    // 同步保存媒体扩展（开局视频 / 互动开场 / 卡内正则 / 卡内 UI 模板）
+    const mediaPatch = {};
+    if (Array.isArray(norm.card_regex_scripts) && norm.card_regex_scripts.length) {
+      mediaPatch.card_regex_scripts = norm.card_regex_scripts;
+    }
+    if (Array.isArray(norm.card_ui_templates) && norm.card_ui_templates.length) {
+      mediaPatch.card_ui_templates = norm.card_ui_templates;
+    }
+    if (norm.opening_config) mediaPatch.opening_config = norm.opening_config;
+    if (norm.intro_video) {
+      if (norm.intro_video.intro_video_url) mediaPatch.intro_video_url = norm.intro_video.intro_video_url;
+      if (norm.intro_video.intro_video_poster) mediaPatch.intro_video_poster = norm.intro_video.intro_video_poster;
+      if (norm.intro_video.intro_video_autoplay !== undefined) mediaPatch.intro_video_autoplay = norm.intro_video.intro_video_autoplay;
+      if (norm.intro_video.intro_video_skippable !== undefined) mediaPatch.intro_video_skippable = norm.intro_video.intro_video_skippable;
+    }
+    const hasMediaExt = Object.keys(mediaPatch).length > 0;
+    if (roleId && hasMediaExt) {
+      try { roleMedia.saveRoleMediaExt(db, roleId, mediaPatch); } catch (e) { /* ignore */ }
+    }
+
+    // 同步保存 .charx 表情差分立绘
+    let expressionsCount = 0;
+    if (roleId && Array.isArray(norm.expressions) && norm.expressions.length) {
+      norm.expressions.forEach(expr => {
+        if (expr && expr.emotion_key && expr.image_url) {
+          try {
+            roleMedia.saveRoleExpression(db, roleId, expr);
+            expressionsCount++;
+          } catch (e) { /* ignore */ }
+        }
+      });
+    }
+
+    const bookEntries = (norm.world_book && Array.isArray(norm.world_book.entries)) ? norm.world_book.entries.length : 0;
+    totalBookEntries += bookEntries;
+    imported++;
+    created.push({
+      id: roleId,
+      name: finalName,
+      fileName: item.fileName,
+      bookEntries,
+      expressionsCount,
+      hasMediaExt
+    });
+  });
+
+  if (imported > 0) saveDatabase();
+  return { imported, skipped, errors, created, totalBookEntries };
+}
+
 module.exports = {
   PNG_SIG,
   ROLE_AVATAR_DIR,
+  CARD_ALLOWED_EXTS,
+  CARD_MAX_FILE_BYTES,
   crc32,
   pngChunk,
   extractPngChara,
@@ -389,5 +539,7 @@ module.exports = {
   placeholderPng,
   saveRoleAvatarBuffer,
   resolveImportAvatar,
-  parseCardFiles
+  parseCardFiles,
+  createCardUploadMiddleware,
+  importCardFilesToDb
 };

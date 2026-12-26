@@ -844,6 +844,23 @@ router.post('/ai-chat/api/messages/delete', isAuthenticated, hasFrontendPermissi
   res.json({ success: true, data: { mode } });
 });
 
+// 插入单条消息（供 /sendas 与 /sys 斜杠指令使用）
+router.post('/ai-chat/api/messages/insert', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
+  const db = req.db;
+  const conv = aiChatService.getOwnConversation(db, req.session.user, parseInt(req.body.conversation_id, 10));
+  if (!conv) return res.status(404).json({ error: '会话不存在' });
+  const role = ['user', 'assistant', 'system'].includes(req.body.role) ? req.body.role : 'assistant';
+  const content = String(req.body.content || '').trim().slice(0, 10000);
+  if (!content) return res.status(400).json({ error: '消息内容不能为空' });
+  const branchId = conv.current_branch_id || 0;
+  db.run("INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, status, is_active) VALUES (?, ?, ?, ?, 0, 'done', 1)",
+    [conv.id, branchId, role, content]);
+  const row = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
+  db.run('UPDATE ai_conversations SET message_count = COALESCE(message_count, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
+  saveDatabase();
+  res.json({ success: true, data: row });
+});
+
 // 首条开场白左右滑动（展开宏并原地更新开场白内容）
 router.post('/ai-chat/api/messages/greeting-swipe', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const db = req.db;
@@ -1588,6 +1605,34 @@ router.post('/ai-chat/api/roles', isAuthenticated, hasFrontendPermission('aichat
   view.card_regex_count = (view.media_ext.card_regex_scripts || []).length;
   view.card_ui_template_count = (view.media_ext.card_ui_templates || []).length;
   res.json({ success: true, data: view });
+});
+
+// 统一角色卡文件批量导入（与 /characters、后台共用 card-import.js 单一服务）
+// 支持 .json / .png / .webp / .charx / .byaf，完整保留 2000 条世界书、媒体扩展与表情差分
+router.post('/ai-chat/api/roles/import', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatRoleLimiter, (req, res) => {
+  const { createCardUploadMiddleware, importCardFilesToDb } = require('./services/card-import');
+  const upload = createCardUploadMiddleware(20);
+  upload.array('files', 20)(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: '请选择角色卡文件（.json / .png / .webp / .charx / .byaf）' });
+    try {
+      const result = importCardFilesToDb(req.db, files, {
+        isOfficial: false,
+        userId: req.session.user.id,
+        sourceType: 'external',
+        userCardCap: 200
+      });
+      const wbMsg = result.totalBookEntries > 0 ? `（含 ${result.totalBookEntries} 条世界书）` : '';
+      res.json({
+        success: true,
+        message: `已导入 ${result.imported} 张角色卡${wbMsg}${result.skipped ? '，跳过 ' + result.skipped + ' 张' : ''}`,
+        data: result
+      });
+    } catch (impErr) {
+      res.status(impErr.status || 400).json({ error: impErr.message || '角色卡导入失败' });
+    }
+  });
 });
 
 // 导出角色卡（chara_card_v2 JSON，含 character_book 与媒体扩展）

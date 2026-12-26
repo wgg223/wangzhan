@@ -263,10 +263,12 @@
           }).join('') + '</div>';
       }
       if (c.world_book && c.world_book.entries && c.world_book.entries.length) {
-        html += '<div class="ch-detail-field"><h4>📖 世界书：' + esc(c.world_book.name || '') + '（' + c.world_book.entries.length + ' 条）</h4>' +
+        var wbTotal = c.world_book.entries.length;
+        var wbHint = wbTotal > 40 ? ('（共 ' + wbTotal + ' 条，此处预览前 40 条，导入后全部 ' + wbTotal + ' 条均完整生效）') : ('（' + wbTotal + ' 条）');
+        html += '<div class="ch-detail-field"><h4>📖 世界书：' + esc(c.world_book.name || '') + wbHint + '</h4>' +
           '<div class="ch-detail-text">' + c.world_book.entries.slice(0, 40).map(function (e) {
           return '<div class="ch-book-line"><b>' + esc(e.key || '（常驻）') + '</b> ' + esc((e.comment || e.content || '').slice(0, 80)) + '</div>';
-        }).join('') + '</div></div>';
+        }).join('') + (wbTotal > 40 ? '<div class="ch-book-line" style="opacity:.7;">… 其余 ' + (wbTotal - 40) + ' 条条目将在导入与对话中完整加载</div>' : '') + '</div></div>';
       }
     }
     detailBody.innerHTML = html;
@@ -474,8 +476,8 @@
   function addFiles(list) {
     var limit = uploadLimit();
     Array.prototype.forEach.call(list || [], function (f) {
-      if (!/\.(json|png)$/i.test(f.name)) {
-        if (typeof showToast === 'function') showToast(f.name + '：仅支持 .json / .png 角色卡', 'error');
+      if (!/\.(json|png|webp|charx|byaf)$/i.test(f.name)) {
+        if (typeof showToast === 'function') showToast(f.name + '：仅支持 .json / .png / .webp / .charx / .byaf 角色卡', 'error');
         return;
       }
       if (pendingFiles.length >= limit) {
@@ -508,6 +510,13 @@
         if (uploadResult) {
           uploadResult.hidden = false;
           var lines = ['✅ ' + (json.message || ('已上传 ' + (d.imported || 0) + ' 张'))];
+          (d.created || []).forEach(function (c) {
+            var extra = [];
+            if (c.bookEntries) extra.push('世界书 ' + c.bookEntries + ' 条');
+            if (c.expressionsCount) extra.push('表情 ' + c.expressionsCount + ' 张');
+            if (c.hasMediaExt) extra.push('含扩展媒体/正则');
+            if (extra.length) lines.push('• ' + c.name + '：' + extra.join('、'));
+          });
           (d.errors || []).forEach(function (e) { lines.push('⚠️ ' + e); });
           uploadResult.innerHTML = lines.map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('');
         }

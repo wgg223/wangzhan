@@ -3230,50 +3230,40 @@
     exportRole(role);
   }
 
-  // 导入角色卡（JSON 或 PNG 文件）
-  function importRoleFile(file) {
-    if (!file) return;
-    var isPng = /\.png$/i.test(file.name) || file.type === 'image/png';
+  // 统一角色卡文件批量导入（直接走后端 POST /ai-chat/api/roles/import，支持 .json/.png/.webp/.charx/.byaf 与 2000 条世界书）
+  function importRoleFiles(files) {
+    var list = files ? Array.prototype.slice.call(files) : [];
+    if (!list.length) return;
+    var fd = new FormData();
+    list.forEach(function (f) { fd.append('files', f, f.name); });
+    showToast('正在解析并导入 ' + list.length + ' 个角色卡文件…', 'info');
+    fetch('/ai-chat/api/roles/import', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+      body: fd
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok || j.error) throw new Error((j && j.error) || ('HTTP ' + r.status));
+        return j;
+      });
+    }).then(function (json) {
+      var d = json.data || {};
+      var msg = json.message || ('已导入 ' + (d.imported || 0) + ' 张角色卡');
+      if (d.errors && d.errors.length) {
+        showToast(msg + '；' + d.errors[0], d.imported ? 'warning' : 'error');
+      } else {
+        showToast(msg, 'success');
+      }
+      if (d.imported) loadBootstrap({ autoSelect: false });
+    }).catch(function (err) {
+      showToast('导入失败：' + ((err && err.message) || '网络异常'), 'error');
+    }).then(function () {
+      if (els.acRoleFileInput) els.acRoleFileInput.value = '';
+    });
+  }
 
-    if (isPng) {
-      // PNG 角色卡：从 tEXt chunk 提取 chara 字段（base64 JSON）
-      var bufReader = new FileReader();
-      bufReader.onload = function (e) {
-        var buffer = e.target.result;
-        var charaJson = extractPngChara(buffer);
-        if (!charaJson) {
-          showToast('该 PNG 文件中未找到角色卡数据', 'error');
-          return;
-        }
-        var card;
-        try { card = JSON.parse(charaJson); } catch (err) {
-          showToast('角色卡 JSON 解析失败：' + err.message, 'error');
-          return;
-        }
-        // 自动保存 PNG 角色卡本身作为角色头像（默认用于对话头像与可选背景）
-        uploadChatMedia(file).then(function (uploadedUrl) {
-          if (uploadedUrl) card.avatar = uploadedUrl;
-          createRoleFromCard(card, file.name);
-        }).catch(function () {
-          createRoleFromCard(card, file.name);
-        });
-      };
-      bufReader.readAsArrayBuffer(file);
-    } else {
-      // JSON 角色卡
-      var textReader = new FileReader();
-      textReader.onload = function (e) {
-        var card;
-        try { card = JSON.parse(e.target.result); } catch (err) {
-          showToast('JSON 解析失败：' + err.message, 'error');
-          return;
-        }
-        createRoleFromCard(card, file.name);
-      };
-      textReader.readAsText(file, 'UTF-8');
-    }
-    // 重置 input 以便重复导入同一文件
-    if (els.acRoleFileInput) els.acRoleFileInput.value = '';
+  function importRoleFile(file) {
+    if (file) importRoleFiles([file]);
   }
 
   function decodePngCharaPayload(rawVal) {
@@ -3385,8 +3375,8 @@
   }
   if (els.acRoleFileInput) {
     els.acRoleFileInput.addEventListener('change', function () {
-      var file = els.acRoleFileInput.files && els.acRoleFileInput.files[0];
-      if (file) importRoleFile(file);
+      var files = els.acRoleFileInput.files;
+      if (files && files.length) importRoleFiles(files);
     });
   }
 
@@ -6332,7 +6322,7 @@
         else if (action === 'fork') {
           var lmFork = lastMsgOf();
           if (!state.currentConv || !lmFork) { showToast('暂无消息可分叉', 'info'); return; }
-          api('/ai-chat/api/branches', { conversation_id: state.currentConv.id, name: args || ('分支 ' + (state.branches.length + 1)), from_message_id: lmFork.id })
+          api('/ai-chat/api/messages/fork', { message_id: lmFork.id })
             .then(function (j) { showToast('已创建新分支', 'success'); if (j && j.data && j.data.id) selectConversation(state.currentConv.id); })
             .catch(function (err) { showToast(err.message, 'error'); });
         }

@@ -34,6 +34,7 @@ const { first, toInt } = require('../../../core/utils/common');
 const { ensureTokenQuotaTable, todayStr } = require('../../ai-chat/services/quota');
 const { getDefaultWorldBookTimingMap, saveDefaultWorldBookTiming } = require('../../ai-chat/services/rp');
 const characterCards = require('../../ai-chat/services/characters');
+const roleMedia = require('../../ai-chat/services/role-media');
 const contextProfileSvc = require('../../ai-chat/services/context-profile');
 const stPresetSvc = require('../../ai-chat/services/st-preset');
 
@@ -82,7 +83,7 @@ router.get('/ai-chat', isAuthenticated, hasPermission('aichat.manage'), (req, re
       const b = characterCards.parseWorldBook(r);
       return b ? b.entries.length : 0;
     })(),
-    alternate_count: characterCards.strArray(r.alternate_greetings, 2000, 5).length,
+    alternate_count: characterCards.strArray(r.alternate_greetings, characterCards.LIMITS.alternate, characterCards.LIMITS.alternateMax).length,
     excerpt: String(r.description || r.personality || r.system_prompt || '').slice(0, 140)
   }));
   const defaultWorldBook = queryAll(db, 'SELECT * FROM ai_default_world_book ORDER BY sort_order ASC, id ASC');
@@ -144,7 +145,7 @@ router.get('/ai-chat/roles/detail', isAuthenticated, hasPermission('aichat.manag
       system_prompt: row.system_prompt || '',
       post_history_instructions: row.post_history_instructions || '',
       greeting: row.greeting || '',
-      alternate_greetings: characterCards.strArray(row.alternate_greetings, 2000, 5),
+      alternate_greetings: characterCards.strArray(row.alternate_greetings, characterCards.LIMITS.alternate, characterCards.LIMITS.alternateMax),
       personality: row.personality || '',
       scenario: row.scenario || '',
       examples: row.examples || '',
@@ -368,7 +369,7 @@ router.post('/ai-chat/roles/delete', isAuthenticated, hasPermission('aichat.mana
 
 // 角色卡文件解析 / PNG chara 提取 / 头像落盘 等助手已抽到共享服务，供后台与广场上传复用
 const {
-  PNG_SIG, rebuildPngWithChara, placeholderPng, saveRoleAvatarBuffer, parseCardFiles
+  PNG_SIG, rebuildPngWithChara, placeholderPng, saveRoleAvatarBuffer, createCardUploadMiddleware, importCardFilesToDb
 } = require('../../ai-chat/services/card-import');
 
 // 导出格式：chara_card_v2（含 character_book），与前台导出保持一致
@@ -399,47 +400,27 @@ function loadRolePngBase(row) {
   return placeholderPng();
 }
 
-const roleImportUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 20 },
-  fileFilter: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    if (ext !== '.json' && ext !== '.png') return cb(new Error('仅支持 .json / .png 角色卡'));
-    cb(null, true);
-  }
-});
+const roleImportUpload = createCardUploadMiddleware(50);
 
 router.post('/ai-chat/roles/import', isAuthenticated, hasPermission('aichat.manage'), (req, res) => {
-  roleImportUpload.array('files', 20)(req, res, (err) => {
+  roleImportUpload.array('files', 50)(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.message });
     const db = req.db;
     const files = req.files || [];
-    if (!files.length) return res.status(400).json({ error: '请选择角色卡文件' });
-    // 解析交给共享服务（PNG chara / JSON 数组 / 头像落盘），本路由只负责官方卡落库与去重
-    const parsed = parseCardFiles(files);
-    const errors = parsed.errors;
-    const existingNames = new Set(queryAll(db, 'SELECT name FROM ai_roles WHERE is_official = 1').map(r => r.name.toLowerCase()));
-    let imported = 0;
-    let skipped = 0;
-    parsed.items.forEach(item => {
-      const norm = item.norm;
-      if (existingNames.has(norm.name.toLowerCase())) { skipped++; return; }
-      existingNames.add(norm.name.toLowerCase());
-      // 完整落库：V2/V3 全字段 + 内嵌世界书（character_book）随卡保存，
-      // 前台建会话时会弹窗让用户勾选注入（详见 /ai-chat/api/conversations/book-apply）
-      const cols = characterCards.cardToColumns(norm);
-      const payload = Object.assign({}, cols, {
-        is_official: 1, user_id: null, sort_order: 0,
-        source_type: 'official', source_url: '', license: ''
-      });
-      const columns = Object.keys(payload);
-      db.run(`INSERT INTO ai_roles (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-        columns.map(c => payload[c]));
-      imported++;
+    if (!files.length) return res.status(400).json({ error: '请选择角色卡文件（.json / .png / .webp / .charx / .byaf）' });
+    let result;
+    try {
+      result = importCardFilesToDb(db, files, { isOfficial: true, userId: null, sourceType: 'official' });
+    } catch (impErr) {
+      return res.status(impErr.status || 400).json({ error: impErr.message || '导入失败' });
+    }
+    logActivity(db, {
+      user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'ai_role',
+      target_title: '批量导入',
+      detail: `导入角色卡：成功 ${result.imported}（含世界书 ${result.totalBookEntries} 条），跳过 ${result.skipped}`,
+      ip: req.ip
     });
-    saveDatabase();
-    logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'ai_role', target_title: '批量导入', detail: `导入角色卡：成功 ${imported}，跳过 ${skipped}`, ip: req.ip });
-    res.json({ success: true, data: { imported, skipped, errors } });
+    res.json({ success: true, data: result });
   });
 });
 
@@ -488,8 +469,16 @@ router.post('/ai-chat/roles/duplicate', isAuthenticated, hasPermission('aichat.m
     name = row.name + '（副本' + n + '）';
     n++;
   }
-  db.run('INSERT INTO ai_roles (name, description, system_prompt, greeting, personality, scenario, examples, category, avatar, is_official, user_id, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)',
-    [name, row.description, row.system_prompt, row.greeting, row.personality, row.scenario, row.examples, row.category, row.avatar, row.sort_order]);
+  db.run(`INSERT INTO ai_roles (
+      name, description, system_prompt, greeting, personality, scenario, examples, category, avatar,
+      alternate_greetings, post_history_instructions, world_book, extensions, tags, creator, character_version, license, creator_notes,
+      is_official, user_id, sort_order, source_type
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, 'official')`,
+  [name, row.description, row.system_prompt, row.greeting, row.personality, row.scenario, row.examples, row.category, row.avatar,
+    row.alternate_greetings || '[]', row.post_history_instructions || '', row.world_book || '', row.extensions || '{}',
+    row.tags || '[]', row.creator || '', row.character_version || '', row.license || '', row.creator_notes || '', row.sort_order]);
+  const dupRow = queryOne(db, 'SELECT id FROM ai_roles WHERE rowid = last_insert_rowid()');
+  if (dupRow) roleMedia.cloneRoleMediaAndExpressions(db, row.id, dupRow.id);
   saveDatabase();
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'ai_role', target_title: name, detail: `复制角色：${row.name} → ${name}`, ip: req.ip });
   res.json({ success: true, data: { name } });

@@ -577,6 +577,39 @@ function detectMessageEmotion(text) {
   return 'neutral';
 }
 
+function cloneRoleMediaAndExpressions(db, srcRoleId, dstRoleId) {
+  const srcId = parseInt(srcRoleId, 10) || 0;
+  const dstId = parseInt(dstRoleId, 10) || 0;
+  if (!db || !srcId || !dstId || srcId === dstId) return { mediaCloned: false, expressionsCloned: 0 };
+  ensureRoleMediaTables(db);
+  ensureExpressionsTable(db);
+  let mediaCloned = false;
+  let expressionsCloned = 0;
+  try {
+    const ext = queryOne(db, 'SELECT * FROM ai_role_media_ext WHERE role_id = ?', [srcId]);
+    if (ext) {
+      db.run(`INSERT OR REPLACE INTO ai_role_media_ext
+        (role_id, intro_video_url, intro_video_poster, intro_video_autoplay, intro_video_skippable,
+         opening_config_json, card_regex_json, card_ui_templates_json, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      [dstId, ext.intro_video_url || '', ext.intro_video_poster || '',
+        ext.intro_video_autoplay ? 1 : 0, ext.intro_video_skippable === 0 ? 0 : 1,
+        ext.opening_config_json || '', ext.card_regex_json || '[]', ext.card_ui_templates_json || '[]']);
+      mediaCloned = true;
+    }
+  } catch (e) { /* ignore missing table */ }
+  try {
+    const exprs = queryAll(db, 'SELECT emotion_key, label, image_url, sort_order FROM ai_role_expressions WHERE role_id = ? ORDER BY sort_order ASC, id ASC', [srcId]);
+    exprs.forEach(ex => {
+      db.run(`INSERT OR REPLACE INTO ai_role_expressions (role_id, emotion_key, label, image_url, sort_order)
+        VALUES (?, ?, ?, ?, ?)`,
+      [dstId, ex.emotion_key, ex.label || ex.emotion_key, ex.image_url, ex.sort_order || 0]);
+      expressionsCloned++;
+    });
+  } catch (e) { /* ignore missing table */ }
+  return { mediaCloned, expressionsCloned };
+}
+
 module.exports = {
   DEFAULT_RP_RULES,
   ensureRoleMediaTables,
@@ -584,6 +617,7 @@ module.exports = {
   listRoleExpressions,
   saveRoleExpression,
   deleteRoleExpression,
+  cloneRoleMediaAndExpressions,
   detectMessageEmotion,
   validateMediaUrl,
   detectVideoExtByMagic,
