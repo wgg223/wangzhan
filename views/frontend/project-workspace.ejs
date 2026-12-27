@@ -1,7 +1,7 @@
-<link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/projects.css') : '/css/projects.css' %>?v=20261226a">
+<link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/projects.css') : '/css/projects.css' %>?v=20261227a">
 
 <div class="pm-ws" id="pmWorkspace" data-project-id="<%= projectId %>">
-  <header class="pm-topbar">
+  <div class="pm-topbar">
     <div class="pm-topbar-left">
       <a href="/projects" class="btn btn-small" title="返回项目列表">←</a>
       <h1 class="pm-title" id="pmTitle"><span><%= bundle.project.icon %></span><span><%= bundle.project.name %></span></h1>
@@ -15,7 +15,7 @@
       <a href="/projects/api/<%= projectId %>/export?format=markdown" class="btn btn-small">导出 MD</a>
       <button type="button" class="btn btn-small btn-primary" id="pmNewTaskBtn">+ 新建任务 (C)</button>
     </div>
-  </header>
+  </div>
 
   <nav class="pm-tabs" id="pmViewTabs">
     <button type="button" class="pm-tab is-active" data-view="board">📋 看板</button>

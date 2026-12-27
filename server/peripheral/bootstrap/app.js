@@ -218,6 +218,12 @@ app.use((req, res, next) => {
 app.use(protectUploads);
 app.use(publicStaticMiddleware);
 if (pkgPublicStaticMiddleware) app.use(pkgPublicStaticMiddleware);
+app.use('/uploads', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    return res.status(404).end();
+  }
+  return next();
+});
 
 app.use(expressLayouts);
 app.set('view engine', 'ejs');

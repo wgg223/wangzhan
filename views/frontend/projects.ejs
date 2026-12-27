@@ -1,7 +1,7 @@
-<link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/projects.css') : '/css/projects.css' %>?v=20261226a">
+<link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/projects.css') : '/css/projects.css' %>?v=20261227a">
 
 <div class="pm-hub">
-  <header class="pm-topbar">
+  <div class="pm-topbar">
     <div class="pm-topbar-left">
       <h1 class="pm-title">🚀 项目管理工作台</h1>
       <span class="pm-key-badge"><%= projects.length %> 个项目</span>
@@ -15,7 +15,7 @@
         <button type="button" class="btn btn-primary" onclick="document.getElementById('pmCreateModal').classList.add('is-open')">+ 新建项目</button>
       <% } %>
     </div>
-  </header>
+  </div>
 
   <% if (!projects.length) { %>
     <div class="pm-panel" style="text-align:center;padding:48px 20px;">

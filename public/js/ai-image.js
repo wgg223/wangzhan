@@ -1034,7 +1034,7 @@
     var statusColor = r.status === 'success' ? '#10b981' : '#ef4444';
     if (galleryView === 'list') {
       var thumb = r.image_path
-        ? '<img class="aiimg-history-thumb aiimg-clickable-img" src="' + escapeHtml(r.image_path) + '" alt="" loading="lazy" data-idx="' + idx + '">'
+        ? '<img class="aiimg-history-thumb aiimg-clickable-img" src="' + escapeHtml(r.image_path) + '" alt="" loading="lazy" data-idx="' + idx + '" onerror="var d=document.createElement(\'div\');d.className=\'aiimg-history-thumb\';d.style.cssText=\'display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:11px;\';d.textContent=\'失效\';this.replaceWith(d);">'
         : '<div class="aiimg-history-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:11px;">无图</div>';
       return '<div class="aiimg-history-item" data-id="' + r.id + '">' +
         '<input type="checkbox" class="aiimg-sel-check" data-id="' + r.id + '"' + (isSelected ? ' checked' : '') + '>' +
@@ -1056,7 +1056,7 @@
     }
 
     var media = r.image_path
-      ? '<img src="' + escapeHtml(r.image_path) + '" alt="" loading="lazy" class="aiimg-clickable-img" data-idx="' + idx + '">'
+      ? '<img src="' + escapeHtml(r.image_path) + '" alt="" loading="lazy" class="aiimg-clickable-img" data-idx="' + idx + '" onerror="var d=document.createElement(\'div\');d.style.cssText=\'display:flex;align-items:center;justify-content:center;height:100%;min-height:120px;font-size:12px;color:var(--text-muted);padding:12px;text-align:center;\';d.textContent=\'图片已失效\';this.replaceWith(d);">'
       : '<div style="font-size:12px;color:#ef4444;padding:12px;text-align:center;">' + escapeHtml(r.error || statusLabel) + '</div>';
     return '<article class="aiimg-gcard' + (isSelected ? ' is-selected' : '') + '" data-id="' + r.id + '">' +
       '<div class="aiimg-gcard-media">' + media +

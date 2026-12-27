@@ -101,6 +101,41 @@ const SORTS = {
 
 const SCOPES = ['public', 'official', 'mine', 'shared', 'imported'];
 
+const CATEGORY_ALIASES = {
+  default: ['default', '通用'],
+  rp: ['rp', 'RP'],
+  honkai_sr: ['honkai_sr', '星铁'],
+  writing: ['writing', '写作'],
+  assistant: ['assistant', '助手'],
+  game: ['game', '游戏'],
+  anime: ['anime', '动漫'],
+  original: ['original', '原创'],
+  other: ['other', '其他']
+};
+
+function normalizeCategoryKey(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'default';
+  const lower = s.toLowerCase();
+  const keys = Object.keys(CATEGORY_ALIASES);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === lower || CATEGORY_ALIASES[k].some(a => a.toLowerCase() === lower)) {
+      return k;
+    }
+  }
+  return s;
+}
+
+function expandCategoryAliases(raw) {
+  const key = normalizeCategoryKey(raw);
+  const aliases = CATEGORY_ALIASES[key];
+  if (!aliases) return [String(raw || '').trim()].filter(Boolean);
+  const set = new Set([key]);
+  aliases.forEach(a => set.add(a));
+  return Array.from(set);
+}
+
 // 是否具备角色卡治理能力（管理员）：super_admin 或持有 aichat.manage
 function canManageCards(req) {
   const user = req.session && req.session.user;
@@ -208,7 +243,7 @@ router.get('/characters/api/meta', (req, res) => {
   const categories = {};
   const tagCount = {};
   rows.forEach(r => {
-    const cat = String(r.category || 'default');
+    const cat = normalizeCategoryKey(r.category);
     categories[cat] = (categories[cat] || 0) + 1;
     characterCards.strArray(r.tags, 30, 10).forEach(t => { tagCount[t] = (tagCount[t] || 0) + 1; });
   });
@@ -267,7 +302,11 @@ router.get('/characters/api/cards', (req, res) => {
     params.push(like, like, like, like);
   }
   const category = String(req.query.category || '').trim().slice(0, 40);
-  if (category) { where.push('category = ?'); params.push(category); }
+  if (category) {
+    const catValues = expandCategoryAliases(category);
+    where.push(`TRIM(category) IN (${catValues.map(() => '?').join(', ')})`);
+    params.push(...catValues);
+  }
   const tag = String(req.query.tag || '').trim().slice(0, 30);
   if (tag) { where.push('tags LIKE ?'); params.push(`%"${tag}"%`); }
 
@@ -681,5 +720,7 @@ router.post('/characters/api/cards/delete', requireAuthJson, requireAiChatJson, 
     data: { deleted, denied }
   });
 });
+
+router._test = { normalizeCategoryKey, expandCategoryAliases };
 
 module.exports = router;

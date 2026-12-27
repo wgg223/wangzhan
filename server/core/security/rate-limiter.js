@@ -229,6 +229,13 @@ function createRateLimiter(options) {
   }
 
   const middleware = (req, res, next) => {
+    // 同一 HTTP 请求穿过多个挂载在 '/' 的功能模块时，同 scope 只计次一次
+    if (!req._rlCountedScopes) req._rlCountedScopes = new Set();
+    if (req._rlCountedScopes.has(scope)) {
+      return next();
+    }
+    req._rlCountedScopes.add(scope);
+
     const key = keyGenerator(req);
     const now = Date.now();
     let entry = rateLimits.get(key);

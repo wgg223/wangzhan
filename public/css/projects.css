@@ -1,6 +1,7 @@
 /* 前沿双模项目管理平台样式（复用站点 CSS 变量与暗色主题，完整适配 <= 768px 手机端） */
 .pm-hub, .pm-ws { max-width: 1480px; margin: 0 auto; padding: 18px 20px 64px; }
 .pm-topbar {
+  position: static; top: auto; z-index: auto; height: auto;
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 14px 18px; background: var(--bg-card); border: 1px solid var(--border-color);
   border-radius: 14px; margin-bottom: 16px;
