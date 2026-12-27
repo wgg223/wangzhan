@@ -611,7 +611,7 @@ function compactMessagesFor413(messages, maxTotalChars = 16000) {
  */
 async function callChatCompletion(modelInfo, messages, opts = {}) {
   const {
-    stream = false, signal, onDelta, onReasoning, timeout = 90000, genParams, idleTimeout,
+    stream = false, signal, onDelta, onReasoning, timeout = 300000, genParams, idleTimeout,
     tools, toolChoice, emptyRetryMax = 3, replyToolCompat = false
   } = opts;
   let emittedDelta = false;
@@ -677,12 +677,15 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   const gp = genParams || {};
   // 发送前彻底剥离内部元数据（如 _worldInfoEntries/_floor/_isPrefill），避免上游 OpenAI Schema 报错 400
   const sanitizedMessages = sanitizeMsgs(messages);
+  const resolvedMaxTokens = gp.max_tokens != null ? gp.max_tokens : modelInfo.max_tokens;
+  const useMaxCompletionTokens = /^(?:o[134](?:[-_]|$)|gpt-5)/i.test(String(modelInfo.model_key || '').trim());
   const body = {
     model: modelInfo.model_key,
     messages: sanitizedMessages,
-    temperature: gp.temperature != null ? gp.temperature : modelInfo.temperature,
-    max_tokens: gp.max_tokens != null ? gp.max_tokens : modelInfo.max_tokens
+    temperature: gp.temperature != null ? gp.temperature : modelInfo.temperature
   };
+  if (useMaxCompletionTokens) body.max_completion_tokens = resolvedMaxTokens;
+  else body.max_tokens = resolvedMaxTokens;
   const isOpenRouter = /openrouter\.ai/i.test(url) || String(modelInfo.provider || '').toLowerCase() === 'openrouter';
   if (isOpenRouter) {
     headers['HTTP-Referer'] = 'https://this-web.local';
@@ -739,6 +742,12 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
         const errText = String((err && err.message) || '') + ' ' + String(
           (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
         );
+        if (!emittedDelta && status === 400 && reqBody.max_tokens != null &&
+            /max_completion_tokens|unsupported parameter.*max_tokens/i.test(errText)) {
+          const retryBody = Object.assign({}, reqBody, { max_completion_tokens: reqBody.max_tokens });
+          delete retryBody.max_tokens;
+          return runOnce(retryBody, allowCompactRetry);
+        }
         if (attachStreamOpts && status === 400 && /stream_options|include_usage|unknown|unrecognized|extra_forbidden/i.test(errText)) {
           markNoStreamOptions(url);
           const retryBody = Object.assign({}, reqBody);
@@ -757,6 +766,16 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
         const compacted = compactMessagesFor413(reqBody.messages);
         console.warn('[ai-chat] 非流式请求上游返回 413，已自动精简上下文并重试 1 次（原 ' + reqBody.messages.length + ' 条 → ' + compacted.length + ' 条）');
         return runOnce(Object.assign({}, reqBody, { messages: compacted }), false);
+      }
+      const status = err && err.response && err.response.status;
+      const errText = String((err && err.message) || '') + ' ' + String(
+        (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
+      );
+      if (status === 400 && reqBody.max_tokens != null &&
+          /max_completion_tokens|unsupported parameter.*max_tokens/i.test(errText)) {
+        const retryBody = Object.assign({}, reqBody, { max_completion_tokens: reqBody.max_tokens });
+        delete retryBody.max_tokens;
+        return runOnce(retryBody, allowCompactRetry);
       }
       throw err;
     }
@@ -850,7 +869,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
       return result;
     };
 
-    const IDLE_MS = Math.max(5000, parseInt(idleTimeout, 10) || 120000);
+    const IDLE_MS = Math.max(5000, parseInt(idleTimeout, 10) || 180000);
     const idleCtrl = new AbortController();
     let timedOut = false;
     let idleTimer = null;
@@ -878,6 +897,76 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
       return e;
     };
 
+    const processSseLine = (rawLine) => {
+      const line = String(rawLine || '').trim();
+      if (!line.startsWith('data:')) return false;
+      const payload = line.slice(5).trim();
+      if (!payload) return false;
+      if (payload === '[DONE]') {
+        finish(null, buildFinalResult());
+        return true;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch (e) {
+        return false;
+      }
+      if (parsed.error) {
+        const err = new Error(parsed.error.message || '流式响应错误');
+        err.response = { status: parsed.error.code || 500, data: parsed.error };
+        finish(err);
+        return true;
+      }
+      if (parsed.usage) {
+        const normUsage = normalizeUsage(parsed.usage);
+        if (normUsage) usage = normUsage;
+      }
+      const choice = parsed.choices && parsed.choices[0];
+      if (!choice) return false;
+      if (choice.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice.delta;
+      if (!delta) return false;
+
+      const think = delta.reasoning_content || delta.reasoning;
+      if (think) {
+        reasoning += think;
+        if (typeof onReasoning === 'function') onReasoning(think);
+      }
+      if (delta.reasoning_details) {
+        reasoningDetails = Array.isArray(delta.reasoning_details)
+          ? (Array.isArray(reasoningDetails) ? reasoningDetails.concat(delta.reasoning_details) : delta.reasoning_details.slice())
+          : delta.reasoning_details;
+      }
+      if (delta.extra_content) extraContent = delta.extra_content;
+      if (delta.content) {
+        content += delta.content;
+        if (typeof onDelta === 'function') onDelta(delta.content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        delta.tool_calls.forEach((tc, pos) => {
+          const tcIdx = tc.index != null ? tc.index : pos;
+          let entry = toolMap.get(tcIdx);
+          if (!entry) {
+            entry = { id: tc.id || ('call_' + tcIdx), type: tc.type || 'function', function: { name: '', arguments: '' } };
+            toolMap.set(tcIdx, entry);
+          }
+          if (tc.id) entry.id = tc.id;
+          if (tc.extra_content) entry.extra_content = tc.extra_content;
+          if (tc.function) {
+            if (tc.function.name) entry.function.name += tc.function.name;
+            if (tc.function.arguments) {
+              entry.function.arguments += tc.function.arguments;
+              if (replyParser && entry.function.name === 'submit_reply') {
+                replyParser.feed(entry.function.arguments);
+              }
+            }
+          }
+        });
+      }
+      return false;
+    };
+
     touch();
     axios.post(url, body, { headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity })
       .then(resp => {
@@ -888,91 +977,17 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
           buffer += chunk.toString('utf8');
           let idx;
           while ((idx = buffer.indexOf('\n')) !== -1) {
-            const line = buffer.slice(0, idx).trim();
+            const line = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 1);
-            if (!line.startsWith('data:')) continue;
-            const payload = line.slice(5).trim();
-            if (payload === '[DONE]') {
-              finish(null, buildFinalResult());
-              return;
-            }
-            let parsed;
-            try {
-              parsed = JSON.parse(payload);
-            } catch (e) {
-              continue;
-            }
-            if (parsed.error) {
-              const err = new Error(parsed.error.message || '流式响应错误');
-              err.response = { status: parsed.error.code || 500, data: parsed.error };
-              finish(err);
-              return;
-            }
-            if (parsed.usage) {
-              const normUsage = normalizeUsage(parsed.usage);
-              if (normUsage) usage = normUsage;
-            }
-            const choice = parsed.choices && parsed.choices[0];
-            if (!choice) continue;
-            if (choice.finish_reason) finishReason = choice.finish_reason;
-            const delta = choice.delta;
-            if (!delta) continue;
-
-            const think = delta.reasoning_content || delta.reasoning;
-            if (think) {
-              reasoning += think;
-              if (typeof onReasoning === 'function') onReasoning(think);
-            }
-            if (delta.reasoning_details) {
-              reasoningDetails = Array.isArray(delta.reasoning_details)
-                ? (Array.isArray(reasoningDetails) ? reasoningDetails.concat(delta.reasoning_details) : delta.reasoning_details.slice())
-                : delta.reasoning_details;
-            }
-            if (delta.extra_content) extraContent = delta.extra_content;
-            if (delta.content) {
-              content += delta.content;
-              if (typeof onDelta === 'function') onDelta(delta.content);
-            }
-            if (Array.isArray(delta.tool_calls)) {
-              delta.tool_calls.forEach((tc, pos) => {
-                const tcIdx = tc.index != null ? tc.index : pos;
-                let entry = toolMap.get(tcIdx);
-                if (!entry) {
-                  entry = { id: tc.id || ('call_' + tcIdx), type: tc.type || 'function', function: { name: '', arguments: '' } };
-                  toolMap.set(tcIdx, entry);
-                }
-                if (tc.id) entry.id = tc.id;
-                if (tc.extra_content) entry.extra_content = tc.extra_content;
-                if (tc.function) {
-                  if (tc.function.name) entry.function.name += tc.function.name;
-                  if (tc.function.arguments) {
-                    entry.function.arguments += tc.function.arguments;
-                    if (replyParser && entry.function.name === 'submit_reply') {
-                      replyParser.feed(entry.function.arguments);
-                    }
-                  }
-                }
-              });
-            }
+            if (processSseLine(line)) return;
           }
         });
         resp.data.on('end', () => {
           if (!settled && buffer.trim()) {
-            const tail = buffer.trim();
+            const tailLines = buffer.split(/\r?\n/);
             buffer = '';
-            if (tail.startsWith('data:')) {
-              const payload = tail.slice(5).trim();
-              if (payload && payload !== '[DONE]') {
-                try {
-                  const parsed = JSON.parse(payload);
-                  const choice = parsed.choices && parsed.choices[0];
-                  const delta = choice && choice.delta;
-                  if (delta && delta.content) {
-                    content += delta.content;
-                    if (typeof onDelta === 'function') onDelta(delta.content);
-                  }
-                } catch (e) { /* 忽略末尾不完整碎片 */ }
-              }
+            for (const tl of tailLines) {
+              if (processSseLine(tl)) return;
             }
           }
           if (!settled) {
@@ -999,7 +1014,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
  * 执行原生协议驱动请求（Anthropic Messages / Gemini generateContent / Ollama /api/chat）
  */
 async function executeNativeDriverRequest(driver, built, opts = {}) {
-  const { stream, signal, onDelta, onReasoning, timeout = 90000, idleTimeout = 120000 } = opts;
+  const { stream, signal, onDelta, onReasoning, timeout = 300000, idleTimeout = 180000 } = opts;
   if (!stream) {
     const resp = await axios.post(built.url, built.body, { headers: built.headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity });
     return driver.parseNonStreamResponse(resp.data);
@@ -1011,7 +1026,7 @@ async function executeNativeDriverRequest(driver, built, opts = {}) {
     let timer = null;
     const touch = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { timedOut = true; idleCtrl.abort(); }, Math.max(5000, parseInt(idleTimeout, 10) || 120000));
+      timer = setTimeout(() => { timedOut = true; idleCtrl.abort(); }, Math.max(5000, parseInt(idleTimeout, 10) || 180000));
     };
     const onExtAbort = () => idleCtrl.abort();
     if (signal) {
@@ -1030,6 +1045,38 @@ async function executeNativeDriverRequest(driver, built, opts = {}) {
     const gemState = { content: '', reasoning: '', toolCalls: [], finishReason: 'stop', usage: null };
     let buffer = '';
 
+    const processNativeLine = (rawLine) => {
+      const line = String(rawLine || '').trim();
+      if (!line) return;
+      if (isOllama) {
+        let parsed;
+        try { parsed = JSON.parse(line); } catch (e) { return; }
+        if (parsed.message) {
+          if (parsed.message.thinking) { gemState.reasoning += parsed.message.thinking; if (onReasoning) onReasoning(parsed.message.thinking); }
+          if (parsed.message.content) { gemState.content += parsed.message.content; if (onDelta) onDelta(parsed.message.content); }
+        }
+        if (parsed.done) {
+          if (parsed.done_reason === 'length') gemState.finishReason = 'length';
+          gemState.usage = { prompt_tokens: Number(parsed.prompt_eval_count) || 0, completion_tokens: Number(parsed.eval_count) || 0, total_tokens: (Number(parsed.prompt_eval_count) || 0) + (Number(parsed.eval_count) || 0), cached_tokens: 0, reasoning_tokens: 0 };
+        }
+        return;
+      }
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let parsed;
+      try { parsed = JSON.parse(payload); } catch (e) { return; }
+      if (driver.protocol === 'anthropic') {
+        driver.feedStreamPayload(anthState, parsed, onDelta, onReasoning);
+      } else if (driver.protocol === 'gemini') {
+        const cand = parsed.candidates && parsed.candidates[0];
+        if (cand && cand.content && cand.content.parts) driver.parseParts(cand.content.parts, gemState, onDelta, onReasoning);
+        if (cand && cand.finishReason === 'MAX_TOKENS') gemState.finishReason = 'length';
+        const u = driver.parseUsage(parsed.usageMetadata);
+        if (u) gemState.usage = u;
+      }
+    };
+
     touch();
     axios.post(built.url, built.body, { headers: built.headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity })
       .then(resp => {
@@ -1040,39 +1087,17 @@ async function executeNativeDriverRequest(driver, built, opts = {}) {
           buffer += chunk.toString('utf8');
           let idx;
           while ((idx = buffer.indexOf('\n')) !== -1) {
-            const line = buffer.slice(0, idx).trim();
+            const line = buffer.slice(0, idx);
             buffer = buffer.slice(idx + 1);
-            if (!line) continue;
-            if (isOllama) {
-              let parsed;
-              try { parsed = JSON.parse(line); } catch (e) { continue; }
-              if (parsed.message) {
-                if (parsed.message.thinking) { gemState.reasoning += parsed.message.thinking; if (onReasoning) onReasoning(parsed.message.thinking); }
-                if (parsed.message.content) { gemState.content += parsed.message.content; if (onDelta) onDelta(parsed.message.content); }
-              }
-              if (parsed.done) {
-                if (parsed.done_reason === 'length') gemState.finishReason = 'length';
-                gemState.usage = { prompt_tokens: Number(parsed.prompt_eval_count) || 0, completion_tokens: Number(parsed.eval_count) || 0, total_tokens: (Number(parsed.prompt_eval_count) || 0) + (Number(parsed.eval_count) || 0), cached_tokens: 0, reasoning_tokens: 0 };
-              }
-              continue;
-            }
-            if (!line.startsWith('data:')) continue;
-            const payload = line.slice(5).trim();
-            if (!payload || payload === '[DONE]') continue;
-            let parsed;
-            try { parsed = JSON.parse(payload); } catch (e) { continue; }
-            if (driver.protocol === 'anthropic') {
-              driver.feedStreamPayload(anthState, parsed, onDelta, onReasoning);
-            } else if (driver.protocol === 'gemini') {
-              const cand = parsed.candidates && parsed.candidates[0];
-              if (cand && cand.content && cand.content.parts) driver.parseParts(cand.content.parts, gemState, onDelta, onReasoning);
-              if (cand && cand.finishReason === 'MAX_TOKENS') gemState.finishReason = 'length';
-              const u = driver.parseUsage(parsed.usageMetadata);
-              if (u) gemState.usage = u;
-            }
+            processNativeLine(line);
           }
         });
         resp.data.on('end', () => {
+          if (!settled && buffer.trim()) {
+            const tailLines = buffer.split(/\r?\n/);
+            buffer = '';
+            tailLines.forEach(processNativeLine);
+          }
           if (driver.protocol === 'anthropic') {
             anthState.usage.total_tokens = anthState.usage.prompt_tokens + anthState.usage.completion_tokens;
             const out = { content: anthState.content, finishReason: anthState.finishReason, usage: anthState.usage };

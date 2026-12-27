@@ -193,7 +193,7 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
       streamEnabled: String(settings.ai_stream_enabled ?? '1') !== '0',
       reasoningEnabled: String(settings.ai_reasoning_enabled ?? '1') !== '0',
       autoContinue: String(settings.ai_auto_continue ?? '1') !== '0',
-      autoContinueMax: parseIntSafe(settings.ai_auto_continue_max, 3, 0, 5),
+      autoContinueMax: parseIntSafe(settings.ai_auto_continue_max, 5, 0, 10),
       predictEnabled: String(settings.ai_predict_enabled ?? '1') !== '0',
       predictCount: parseIntSafe(settings.ai_predict_count, 3, 1, 5),
       contextSize: parseIntSafe(settings.ai_context_size, 16000, 1024, 1000000),
@@ -534,7 +534,7 @@ router.post('/ai-chat/api/conversations/import', isAuthenticated, hasFrontendPer
       if (role !== 'user' && role !== 'assistant' && role !== 'system') role = 'user';
       var content = String(m.content || '').trim();
       if (!content) return;
-      content = content.slice(0, 32000);
+      content = content.slice(0, 200000);
       var model = String(m.model || '').slice(0, 100);
       stmt.run([conv.id, role, content, estimateTokens(content), model, 'done']);
       msgCount++;
@@ -659,6 +659,8 @@ router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFronte
 
 // 流式响应公共封装（SSE + 心跳 + 客户端断开中止）
 function streamCompletionResponse(req, res, runFn) {
+  if (typeof req.setTimeout === 'function') req.setTimeout(0);
+  if (typeof res.setTimeout === 'function') res.setTimeout(0);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -1815,7 +1817,7 @@ router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aicha
   const provider = String(req.body.provider || 'openai').trim().slice(0, 50);
   const apiEndpoint = String(req.body.api_endpoint || '').trim().slice(0, 300);
   const apiKey = String(req.body.api_key || '').trim();
-  const maxTokens = Math.min(Math.max(parseInt(req.body.max_tokens, 10) || 4096, 256), 32768);
+  const maxTokens = Math.min(Math.max(parseInt(req.body.max_tokens, 10) || 4096, 256), 65536);
   const temperature = Math.min(Math.max(parseFloat(req.body.temperature) || 0.7, 0), 2);
   const isDefault = req.body.is_default === true || req.body.is_default === 1 || req.body.is_default === '1' ? 1 : 0;
   if (!name || !modelKey) return res.status(400).json({ error: '名称和模型标识不能为空' });
@@ -1936,7 +1938,9 @@ router.post('/ai-chat/api/conversations/gen-settings', isAuthenticated, hasFront
     topKRaw != null && topKRaw !== '' ? Math.max(parseInt(topKRaw, 10) || 0, 0) : null,
     clamp(pick('frequency_penalty', 'gen_frequency_penalty'), -2, 2),
     clamp(pick('presence_penalty', 'gen_presence_penalty'), -2, 2),
-    maxTokRaw != null && maxTokRaw !== '' ? Math.min(Math.max(parseInt(maxTokRaw, 10) || 4096, 256), 32768) : null,
+    maxTokRaw != null && maxTokRaw !== '' && parseInt(maxTokRaw, 10) > 0
+      ? Math.min(Math.max(parseInt(maxTokRaw, 10) || 4096, 256), 65536)
+      : null,
     String(b.author_note || '').slice(0, 2000),
     parseIntSafe(b.author_note_depth, 4, 0, 200),
     b.prompt_template_id ? parseInt(b.prompt_template_id, 10) : null,
@@ -2322,7 +2326,7 @@ router.post('/ai-chat/api/presets', isAuthenticated, hasFrontendPermission('aich
   const clamp = (v, min, max, def) => v == null || v === '' ? def : Math.min(Math.max(parseFloat(v), min), max);
   const vals = [name, clamp(b.temperature, 0, 2, 0.7), clamp(b.top_p, 0, 1, 1),
     Math.max(parseInt(b.top_k, 10) || 0, 0), clamp(b.frequency_penalty, -2, 2, 0),
-    clamp(b.presence_penalty, -2, 2, 0), Math.min(Math.max(parseInt(b.max_tokens, 10) || 4096, 256), 32768),
+    clamp(b.presence_penalty, -2, 2, 0), Math.min(Math.max(parseInt(b.max_tokens, 10) || 4096, 256), 65536),
     b.is_default ? 1 : 0];
   let savedId = id;
   if (id) {
@@ -2461,113 +2465,33 @@ router.post('/ai-chat/api/regex/test', isAuthenticated, hasFrontendPermission('a
   res.json({ success: true, data: { output, changed: output !== sample } });
 });
 
-// 继续生成（从最后一条 AI 消息续写）
+// 继续生成（从最后一条 AI 消息无缝续写，复用 SSE 心跳 + 多轮抗截断 + 接缝去重）
 router.post('/ai-chat/api/messages/continue', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatSendLimiter, (req, res) => {
   const db = req.db;
   const user = req.session.user;
   const conv = aiChatService.getOwnConversation(db, user, parseInt(req.body.conversation_id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const branchId = conv.current_branch_id || 0;
-  const lastMsg = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'assistant' AND is_active = 1 ORDER BY id DESC LIMIT 1`, [conv.id, branchId]);
-  if (!lastMsg) return res.status(400).json({ error: '没有可继续的 AI 消息' });
-  const { resolveModel } = require('./services/provider');
-  const { buildContext, estimateMessageTokens, getTokenModeConfig } = require('./services/context');
-  const modelInfo = resolveModel(db, user.id, conv.model);
-  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
-  if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
-  try {
-    const settings = getSettings(db);
-    const { buildContextDetailed } = require('./services/context');
-    const detailed = buildContextDetailed(db, conv, '请继续', { excludeMsgId: null, modelInfo, tokenMode: req.body.token_mode || undefined });
-    const messages = detailed.messages;
-    // 将最后一条 AI 消息的内容作为 assistant prefill 提示
-    messages.push({ role: 'assistant', content: String(lastMsg.content || '') + '\n' });
-    const { streamEnabled } = req.body;
-    const useStream = streamEnabled !== false && String(settings.ai_stream_enabled ?? '1') !== '0';
-    const reasoningOn = String(settings.ai_reasoning_enabled ?? '1') !== '0';
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    if (typeof res.flushHeaders === 'function') res.flushHeaders();
-    const controller = new AbortController();
-    res.on('close', () => {
-      controller.abort();
-      quotaSlot.release();
+  const settings = getSettings(db);
+  const { streamEnabled } = req.body;
+  const useStream = streamEnabled !== false && String(settings.ai_stream_enabled ?? '1') !== '0';
+  const reasoningOn = String(settings.ai_reasoning_enabled ?? '1') !== '0';
+  streamCompletionResponse(req, res, async (signal, sendEvent) => {
+    const result = await aiChatService.continueMessage(db, user, conv, {
+      stream: useStream,
+      signal,
+      tokenMode: req.body.token_mode || undefined,
+      onDelta: useStream ? delta => sendEvent('delta', { delta }) : undefined,
+      onReasoning: useStream && reasoningOn ? delta => sendEvent('reasoning', { delta }) : undefined,
+      onContinue: useStream ? info => sendEvent('continue', info) : undefined
     });
-    const { callChatCompletion } = require('./services/provider');
-    const { estimateTokens, normalizeError } = require('./services/utils');
-    const { consumeQuota } = require('./services/quota');
-    let full = '';
-    const sendEvt = (event, data) => {
-      if (res.writableEnded) return;
-      try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* ignore closed pipe */ }
-    };
-    const baseGp = aiChatService.extractGenParams ? Object.assign({}, aiChatService.extractGenParams(conv, db) || {}) : {};
-    if (detailed.contextProfile && detailed.contextProfile.maxOutputTokens > 0 && baseGp.max_tokens == null) {
-      baseGp.max_tokens = detailed.contextProfile.maxOutputTokens;
-    }
-    if (detailed.contextProfile && detailed.contextProfile.reasoningEffort && !baseGp.reasoning_effort) {
-      baseGp.reasoning_effort = detailed.contextProfile.reasoningEffort;
-    }
-    const genParams = Object.keys(baseGp).length ? baseGp : undefined;
-    callChatCompletion(modelInfo, messages, {
-      stream: useStream, signal: controller.signal,
-      onDelta: useStream ? (delta) => { full += delta; sendEvt('delta', { delta }); } : undefined,
-      onReasoning: useStream && reasoningOn ? (delta) => { sendEvt('reasoning', { delta }); } : undefined,
-      genParams
-    }).then(result => {
-      full = result.content;
-      const usage = result.usage;
-      const combined = String(lastMsg.content || '') + '\n' + full;
-      const deltaInput = usage ? usage.prompt_tokens : messages.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
-      const deltaOutput = usage ? usage.completion_tokens : (estimateTokens(full) + estimateTokens(result.reasoning || ''));
-      const deltaCached = usage ? (usage.cached_tokens || 0) : 0;
-      const deltaTotal = deltaInput + deltaOutput;
-      // 累加到原消息上而非覆盖，避免续写后历史 Token 丢失
-      const totalInput = (Number(lastMsg.input_tokens) || 0) + deltaInput;
-      const totalOutput = (Number(lastMsg.output_tokens) || 0) + deltaOutput;
-      const totalTokens = (Number(lastMsg.tokens) || 0) + deltaTotal;
-      const combinedReasoning = String(lastMsg.reasoning || '') + (result.reasoning || '');
-      let prevInfo = {};
-      try { prevInfo = lastMsg.gen_info ? JSON.parse(lastMsg.gen_info) : {}; } catch (e) { prevInfo = {}; }
-      const totalCached = (Number(prevInfo.cached_tokens) || 0) + deltaCached;
-      const genInfoObj = Object.assign({}, prevInfo, {
-        model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now(), continued: true,
-        cached_tokens: totalCached, token_mode: (detailed.contextProfile && detailed.contextProfile.presetKey) || 'auto'
-      }, genParams || {});
-      db.run('UPDATE ai_messages SET content = ?, tokens = ?, input_tokens = ?, output_tokens = ?, reasoning = ?, gen_info = ? WHERE id = ?',
-        [combined, totalTokens, totalInput, totalOutput, combinedReasoning.slice(0, 20000), JSON.stringify(genInfoObj), lastMsg.id]);
-      db.run('UPDATE ai_conversations SET token_count = COALESCE(token_count, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [deltaTotal, conv.id]);
-      saveDatabase();
-      consumeQuota(db, user, { tokens: deltaTotal, cachedTokens: deltaCached, count: true, ownApi: modelInfo.is_own });
-      quotaSlot.release();
-      sendEvt('message', {
-        id: lastMsg.id, content: combined, tokens: totalTokens, inputTokens: totalInput, outputTokens: totalOutput,
-        cachedTokens: totalCached, gen_info: genInfoObj, model: modelInfo.model_key, quota: checkQuota(db, user).quota
-      });
-      sendEvt('done', { aborted: false });
-      res.end();
-    }).catch(err => {
-      quotaSlot.release();
-      if (controller.signal.aborted) {
-        if (full) {
-          const combined = String(lastMsg.content || '') + '\n' + full;
-          db.run('UPDATE ai_messages SET content = ?, tokens = ?, status = ? WHERE id = ?', [combined, estimateTokens(combined), 'stopped', lastMsg.id]);
-          saveDatabase();
-        }
-        sendEvt('done', { aborted: true });
-      } else {
-        sendEvt('error', { message: normalizeError(err) });
-        sendEvt('done', { aborted: false });
-      }
-      res.end();
+    sendEvent('message', {
+      id: result.messageId, content: result.content, tokens: result.tokens,
+      inputTokens: result.inputTokens, outputTokens: result.outputTokens,
+      cachedTokens: result.cachedTokens || 0, reasoningTokens: result.reasoningTokens || 0,
+      reasoning: result.reasoning, gen_info: result.genInfo, model: result.model, quota: result.quota
     });
-  } catch (syncErr) {
-    quotaSlot.release();
-    throw syncErr;
-  }
+    sendEvent('done', { aborted: !!result.aborted });
+  });
 });
 
 // 模仿用户（以用户身份生成一条消息）
@@ -2587,13 +2511,18 @@ router.post('/ai-chat/api/messages/impersonate', isAuthenticated, hasFrontendPer
     const messages = buildContext(db, conv, '', { tokenMode: req.body.token_mode });
     messages.push({ role: 'system', content: 'Now generate the next user message in this conversation. Write only the user message content, no prefixes or labels. Match the user\'s style and language.' });
     const useStream = String(getSettings(db).ai_stream_enabled ?? '1') !== '0';
+    if (typeof req.setTimeout === 'function') req.setTimeout(0);
+    if (typeof res.setTimeout === 'function') res.setTimeout(0);
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     if (typeof res.flushHeaders === 'function') res.flushHeaders();
     const controller = new AbortController();
+    const impHeartbeat = setInterval(() => { try { res.write(': ping\n\n'); } catch (e) { /* ignore */ } }, 15000);
+    if (impHeartbeat.unref) impHeartbeat.unref();
     res.on('close', () => {
+      clearInterval(impHeartbeat);
       controller.abort();
       quotaSlot.release();
     });
@@ -2606,6 +2535,7 @@ router.post('/ai-chat/api/messages/impersonate', isAuthenticated, hasFrontendPer
       stream: useStream, signal: controller.signal,
       onDelta: useStream ? (delta) => { full += delta; sendEvt('delta', { delta }); } : undefined
     }).then(result => {
+      clearInterval(impHeartbeat);
       full = result.content;
       const usage = result.usage;
       const inputTokens = usage ? usage.prompt_tokens : messages.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
@@ -2627,6 +2557,7 @@ router.post('/ai-chat/api/messages/impersonate', isAuthenticated, hasFrontendPer
       sendEvt('done', { aborted: false });
       res.end();
     }).catch(err => {
+      clearInterval(impHeartbeat);
       quotaSlot.release();
       sendEvt('error', { message: normalizeError(err) });
       sendEvt('done', { aborted: false });
@@ -2675,91 +2606,27 @@ router.post('/ai-chat/api/messages/swipe-regenerate', isAuthenticated, hasFronte
   if (!target || target.role !== 'assistant') return res.status(404).json({ error: '消息不存在' });
   const conv = aiChatService.getOwnConversation(db, user, target.conversation_id);
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const { resolveModel, callChatCompletion } = require('./services/provider');
-  const { buildContextDetailed, estimateMessageTokens } = require('./services/context');
-  const { consumeQuota } = require('./services/quota');
-  const { estimateTokens, normalizeError } = require('./services/utils');
-  const branchId = target.branch_id || 0;
-  const prevUser = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id < ? AND role = 'user' ORDER BY id DESC LIMIT 1`, [conv.id, branchId, target.id]);
-  if (!prevUser) return res.status(400).json({ error: '找不到对应的用户消息' });
-  const modelInfo = resolveModel(db, user.id, conv.model);
-  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
-  if (!quotaSlot.ok) return res.status(429).json({ error: quotaSlot.reason });
-  try {
-    const settings = getSettings(db);
-    const detailed = buildContextDetailed(db, conv, prevUser.content, { excludeMsgId: prevUser.id, modelInfo, tokenMode: req.body.token_mode || undefined });
-    const messages = detailed.messages;
-    const useStream = String(settings.ai_stream_enabled ?? '1') !== '0';
-    const reasoningOn = String(settings.ai_reasoning_enabled ?? '1') !== '0';
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    if (typeof res.flushHeaders === 'function') res.flushHeaders();
-    const controller = new AbortController();
-    res.on('close', () => {
-      controller.abort();
-      quotaSlot.release();
+  const settings = getSettings(db);
+  const useStream = String(settings.ai_stream_enabled ?? '1') !== '0';
+  const reasoningOn = String(settings.ai_reasoning_enabled ?? '1') !== '0';
+  streamCompletionResponse(req, res, async (signal, sendEvent) => {
+    const result = await aiChatService.swipeRegenerateMessage(db, user, conv, targetId, {
+      stream: useStream,
+      signal,
+      tokenMode: req.body.token_mode || undefined,
+      onDelta: useStream ? delta => sendEvent('delta', { delta }) : undefined,
+      onReasoning: useStream && reasoningOn ? delta => sendEvent('reasoning', { delta }) : undefined,
+      onContinue: useStream ? info => sendEvent('continue', info) : undefined
     });
-    let full = '';
-    let reasoning = '';
-    const sendEvt = (event, data) => {
-      if (res.writableEnded) return;
-      try { res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n'); } catch (e) { /* ignore closed pipe */ }
-    };
-    const rootId = target.alternate_of || target.id;
-    const baseGp = aiChatService.extractGenParams ? Object.assign({}, aiChatService.extractGenParams(conv, db) || {}) : {};
-    if (detailed.contextProfile && detailed.contextProfile.maxOutputTokens > 0 && baseGp.max_tokens == null) {
-      baseGp.max_tokens = detailed.contextProfile.maxOutputTokens;
-    }
-    if (detailed.contextProfile && detailed.contextProfile.reasoningEffort && !baseGp.reasoning_effort) {
-      baseGp.reasoning_effort = detailed.contextProfile.reasoningEffort;
-    }
-    const genParams = Object.keys(baseGp).length ? baseGp : undefined;
-    callChatCompletion(modelInfo, messages, {
-      stream: useStream, signal: controller.signal,
-      onDelta: useStream ? (delta) => { sendEvt('delta', { delta }); } : undefined,
-      onReasoning: useStream && reasoningOn ? (delta) => { sendEvt('reasoning', { delta }); } : undefined,
-      genParams
-    }).then(result => {
-      full = result.content;
-      reasoning = result.reasoning || '';
-      const usage = result.usage;
-      const inputTokens = usage ? usage.prompt_tokens : messages.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
-      const outputTokens = usage ? usage.completion_tokens : (estimateTokens(full) + estimateTokens(reasoning));
-      const cachedTokens = usage ? (usage.cached_tokens || 0) : 0;
-      const totalTokens = inputTokens + outputTokens;
-      const genInfoObj = Object.assign({
-        model: modelInfo.model_key, finish_reason: result.finishReason || 'stop', ts: Date.now(),
-        cached_tokens: cachedTokens, token_mode: (detailed.contextProfile && detailed.contextProfile.presetKey) || 'auto'
-      }, genParams || {});
-      db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, alternate_of, is_active, reasoning, gen_info) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, 'done', ?, 0, ?, ?)`,
-        [conv.id, branchId, full, totalTokens, inputTokens, outputTokens, modelInfo.model_key, rootId, reasoning.slice(0, 20000), JSON.stringify(genInfoObj)]);
-      const newMsg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
-      db.run('UPDATE ai_conversations SET token_count = COALESCE(token_count, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [totalTokens, conv.id]);
-      saveDatabase();
-      consumeQuota(db, user, { tokens: totalTokens, cachedTokens, count: true, ownApi: modelInfo.is_own });
-      quotaSlot.release();
-      sendEvt('message', {
-        id: newMsg.id, content: full, tokens: totalTokens, inputTokens, outputTokens, cachedTokens,
-        gen_info: genInfoObj, model: modelInfo.model_key, alternate_of: rootId, quota: checkQuota(db, user).quota
-      });
-      sendEvt('done', { aborted: false });
-      res.end();
-    }).catch(err => {
-      quotaSlot.release();
-      if (controller.signal.aborted) {
-        sendEvt('done', { aborted: true });
-      } else {
-        sendEvt('error', { message: normalizeError(err) });
-        sendEvt('done', { aborted: false });
-      }
-      res.end();
+    sendEvent('message', {
+      id: result.messageId, content: result.content, tokens: result.tokens,
+      inputTokens: result.inputTokens, outputTokens: result.outputTokens,
+      cachedTokens: result.cachedTokens || 0, reasoningTokens: result.reasoningTokens || 0,
+      reasoning: result.reasoning, gen_info: result.genInfo, model: result.model,
+      alternate_of: result.alternate_of, quota: result.quota
     });
-  } catch (syncErr) {
-    quotaSlot.release();
-    throw syncErr;
-  }
+    sendEvent('done', { aborted: !!result.aborted });
+  });
 });
 
 // Token 用量与上下文预算明细（供前台 Token 弹窗展示）

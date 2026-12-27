@@ -171,7 +171,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'gemini',
       hardLimit: 1000000,
       workingDefault: 128000,
-      maxOutput: 8192,
+      maxOutput: 16384,
       supportsSystemInChat: false,
       supportsReasoning: /2\.5|3|thinking/i.test(mk)
     };
@@ -181,7 +181,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'claude',
       hardLimit: 200000,
       workingDefault: 128000,
-      maxOutput: 8192,
+      maxOutput: 16384,
       supportsSystemInChat: false,
       supportsReasoning: /3\.7|claude-4|sonnet-4|opus-4|thinking/i.test(mk)
     };
@@ -201,7 +201,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'openai-modern',
       hardLimit: 128000,
       workingDefault: 96000,
-      maxOutput: 8192,
+      maxOutput: 16384,
       supportsSystemInChat: true,
       supportsReasoning: /(?:\b|[-_])(o1|o3|o4|gpt-5)/i.test(mk)
     };
@@ -212,7 +212,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'deepseek',
       hardLimit: is128k ? 128000 : 64000,
       workingDefault: 64000,
-      maxOutput: 8192,
+      maxOutput: 16384,
       supportsSystemInChat: false,
       supportsReasoning: /r1|reasoner/i.test(mk)
     };
@@ -222,7 +222,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'cn-long',
       hardLimit: 128000,
       workingDefault: 64000,
-      maxOutput: 8192,
+      maxOutput: 16384,
       supportsSystemInChat: false,
       supportsReasoning: /qwq|qwen3|thinking|glm-z|k1\.5|k2/i.test(mk)
     };
@@ -461,10 +461,13 @@ function resolveContextProfile(db, conv, modelInfo, settings, tokenMode) {
 
   const sourceChain = ['global'];
 
-  // 1) 模型级硬上限与工作默认窗口
+  // 1) 模型级硬上限与工作默认窗口（历史默认 4096 不覆盖现代大模型的推断长输出上限）
   let modelHardLimit = inferred.hardLimit;
   let workingDefault = inferred.workingDefault;
-  let maxOutputTokens = parseInt(mInfo.max_tokens, 10) || inferred.maxOutput;
+  const rawModelMax = parseInt(mInfo.max_tokens, 10) || 0;
+  let maxOutputTokens = (rawModelMax > 0 && rawModelMax !== 4096)
+    ? rawModelMax
+    : Math.max(rawModelMax, inferred.maxOutput);
   let supportsReasoning = inferred.supportsReasoning;
   let supportsSystemInChat = inferred.supportsSystemInChat;
   let reasoningEffort = '';

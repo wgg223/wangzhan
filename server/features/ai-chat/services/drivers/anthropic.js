@@ -88,8 +88,9 @@ function buildRequest(modelInfo, messages, opts = {}) {
   if (Array.isArray(gp.stop) && gp.stop.length) body.stop_sequences = gp.stop.slice(0, 8);
   if (gp.reasoning_effort && maxTokens > 1024) {
     const budgetMap = { low: 2048, medium: 4096, high: 8192 };
-    const tb = Math.min(budgetMap[gp.reasoning_effort] || 2048, maxTokens - 256);
-    if (tb >= 1024) {
+    const maxSafeThinking = Math.max(1024, Math.min(maxTokens - 1024, Math.floor(maxTokens * 0.6)));
+    const tb = Math.min(budgetMap[gp.reasoning_effort] || 2048, maxSafeThinking);
+    if (tb >= 1024 && maxTokens - tb >= 1024) {
       body.thinking = { type: 'enabled', budget_tokens: tb };
       delete body.temperature;
     }

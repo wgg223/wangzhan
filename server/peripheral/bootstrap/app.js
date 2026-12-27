@@ -564,7 +564,7 @@ async function start() {
 
     const applyServerTuning = (s) => {
       s.timeout = 0;
-      s.requestTimeout = 120000;
+      s.requestTimeout = 0; // 取消总时长 120s 硬杀，长流式 SSE / 多轮续写由各自心跳与空闲超时控制
       s.headersTimeout = 60000;
       s.keepAliveTimeout = 65000;
     };

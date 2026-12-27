@@ -238,7 +238,7 @@ function deleteMessage(db, conv, msg, mode = 'rewind') {
 }
 
 function editMessage(db, conv, msg, content) {
-  const clean = String(content || '').slice(0, 32000);
+  const clean = String(content || '').slice(0, 200000);
   const tokens = estimateTokens(clean);
   db.run('UPDATE ai_messages SET content = ?, tokens = ? WHERE id = ?', [clean, tokens, msg.id]);
   db.run('UPDATE ai_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [conv.id]);
@@ -311,10 +311,69 @@ function extractGenParams(conv, db) {
   return Object.keys(gp).length ? gp : undefined;
 }
 
+const CONTINUE_INSTRUCTION = '请直接从你上一句的断点处无缝继续输出剩余内容。严禁重复已输出文字、不要致歉或寒暄，保持原有语气、格式和代码块/HTML标签完整性。';
+
+function normalizeFinishReason(reason) {
+  const r = String(reason || '').trim().toLowerCase();
+  if (r === 'length' || r === 'max_tokens' || r === 'model_length') return 'length';
+  return r || 'stop';
+}
+
+function isLengthTruncated(reason) {
+  return normalizeFinishReason(reason) === 'length';
+}
+
+function parseAutoContinueMax(raw) {
+  if (raw === 0 || String(raw).trim() === '0') return 0;
+  const n = parseInt(raw, 10);
+  if (!Number.isFinite(n)) return 5;
+  return Math.min(Math.max(n, 0), 10);
+}
+
 /**
- * 调用模型 + 结果落库 + 配额消耗（sendMessage / regenerateMessage 共用）
+ * 续写接缝去重：剔除 chunk 首部与 existing 尾部（最多 240 字符）的 >=4 字符重叠子串，
+ * 兼容模型在续写开头多输出前导换行的情况。
+ */
+function dedupeContinueOverlap(existing, chunk) {
+  const inc = String(chunk == null ? '' : chunk);
+  const prev = String(existing == null ? '' : existing);
+  if (!prev || !inc) return inc;
+  const tail = prev.slice(-240);
+  const checkOverlap = (candidate) => {
+    const maxLen = Math.min(tail.length, candidate.length);
+    for (let len = maxLen; len >= 4; len--) {
+      if (tail.endsWith(candidate.slice(0, len))) return len;
+    }
+    return 0;
+  };
+  const direct = checkOverlap(inc);
+  if (direct >= 4) return inc.slice(direct);
+  const trimmedLead = inc.replace(/^[ \t\r\n]+/, '');
+  if (trimmedLead && trimmedLead.length !== inc.length) {
+    const trimmedHit = checkOverlap(trimmedLead);
+    if (trimmedHit >= 4) return trimmedLead.slice(trimmedHit);
+  }
+  return inc;
+}
+
+/**
+ * 构造跨模型兼容的续写请求消息：基于原始干净 baseMessages，
+ * 移除末尾 assistant prefill（若有），仅追加一对 assistant(已有全文) + user(续写指令)。
+ */
+function buildContinueMessages(baseMessages, accumulated) {
+  const base = Array.isArray(baseMessages) ? baseMessages.slice() : [];
+  while (base.length && base[base.length - 1] && base[base.length - 1].role === 'assistant') {
+    base.pop();
+  }
+  base.push({ role: 'assistant', content: String(accumulated || '') });
+  base.push({ role: 'user', content: CONTINUE_INSTRUCTION });
+  return base;
+}
+
+/**
+ * 调用模型 + 结果落库 + 配额消耗（sendMessage / regenerateMessage / swipeRegenerate 共用）
  * 主动停止：保留半截内容，status=stopped，不计配额；失败：status=error，只计次数
- * 抗截断：finish_reason=length 时自动追加 assistant 前缀续写（RP-Hub 式，最多 N 次）
+ * 抗截断：length / max_tokens / model_length 时自动跨模型兼容续写（最多 N 次，默认 5，上限 10）
  */
 async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaCheck) {
   const { stream = true, signal, onDelta, onReasoning, onContinue, onToolEvent, tokenMode } = opts;
@@ -340,12 +399,13 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const hasGenParams = Object.keys(genParams).length ? genParams : undefined;
   const allowAutoCont = ctxProfile ? ctxProfile.allowAutoContinue !== false : modeCfg.allowAutoContinue;
   const autoContinue = allowAutoCont && String(settings.ai_auto_continue ?? '1') !== '0';
-  const maxContinue = Math.min(Math.max(parseInt(settings.ai_auto_continue_max, 10) || 3, 0), 5);
+  const maxContinue = parseAutoContinueMax(settings.ai_auto_continue_max);
   let full = '';
   let reasoning = '';
   const usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, hasUsage: false };
   let finishReason = 'stop';
   let continuePasses = 0;
+  let continueError = '';
   let toolRounds = 0;
   const toolTrace = [];
   const startMs = Date.now();
@@ -356,23 +416,63 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const prefillText = (lastInputMsg && lastInputMsg._isPrefill && typeof lastInputMsg.content === 'string') ? lastInputMsg.content : '';
   const cleanMessages = messages.map(m => (m && m._isPrefill ? { role: m.role, content: m.content } : m));
   try {
-    const workMsgs = cleanMessages.slice();
+    const baseMsgs = cleanMessages.slice();
     for (;;) {
-      const useToolsThisTurn = activeTools.length > 0 && toolRounds < MAX_TOOL_ROUNDS;
+      const isContinuePass = continuePasses > 0;
+      const reqMsgs = isContinuePass ? buildContinueMessages(baseMsgs, full) : baseMsgs;
+      const useToolsThisTurn = !isContinuePass && activeTools.length > 0 && toolRounds < MAX_TOOL_ROUNDS;
       const toolChoice = (useToolsThisTurn && toolRounds === 0 && advConfig.tools_mode === 'required')
         ? 'required'
         : undefined;
-      const result = await callChatCompletion(modelInfo, workMsgs, {
-        stream,
-        signal,
-        onDelta: stream ? (delta) => { markFirstToken(); if (onDelta) onDelta(delta); } : undefined,
-        onReasoning: stream && onReasoning ? (delta) => { markFirstToken(); onReasoning(delta); } : undefined,
-        genParams: hasGenParams,
-        tools: useToolsThisTurn ? activeTools : undefined,
-        toolChoice,
-        emptyRetryMax: 3,
-        replyToolCompat: Boolean(advConfig.reply_tool_compat)
-      });
+
+      // 续写轮流式接缝前瞻缓冲（避免重复半句推给前端）
+      let seamBuf = '';
+      let seamFlushed = !isContinuePass;
+      const prevFullForSeam = isContinuePass ? full : '';
+      const emitPassDelta = (d) => {
+        if (!d) return;
+        markFirstToken();
+        if (!stream || !onDelta) return;
+        if (seamFlushed) {
+          onDelta(d);
+          return;
+        }
+        seamBuf += d;
+        if (seamBuf.length >= 120) {
+          seamFlushed = true;
+          const clean = dedupeContinueOverlap(prevFullForSeam, seamBuf);
+          seamBuf = '';
+          if (clean) onDelta(clean);
+        }
+      };
+
+      let result;
+      try {
+        result = await callChatCompletion(modelInfo, reqMsgs, {
+          stream,
+          signal,
+          onDelta: stream ? emitPassDelta : undefined,
+          onReasoning: stream && onReasoning ? (delta) => { markFirstToken(); onReasoning(delta); } : undefined,
+          genParams: hasGenParams,
+          tools: useToolsThisTurn ? activeTools : undefined,
+          toolChoice,
+          emptyRetryMax: 3,
+          replyToolCompat: Boolean(advConfig.reply_tool_compat)
+        });
+      } catch (stepErr) {
+        if (isContinuePass && full.trim() && !(signal && signal.aborted)) {
+          if (!seamFlushed && seamBuf) {
+            const clean = dedupeContinueOverlap(prevFullForSeam, seamBuf);
+            full += clean;
+            if (stream && onDelta && clean) onDelta(clean);
+          }
+          continueError = normalizeError(stepErr);
+          finishReason = 'length';
+          break;
+        }
+        throw stepErr;
+      }
+
       if (result.usage) {
         usageAcc.hasUsage = true;
         usageAcc.prompt_tokens += Number(result.usage.prompt_tokens) || 0;
@@ -397,7 +497,7 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
         if (result.reasoning) assistantToolMsg.reasoning_content = result.reasoning;
         if (result.reasoning_details) assistantToolMsg.reasoning_details = result.reasoning_details;
         if (result.extra_content) assistantToolMsg.extra_content = result.extra_content;
-        workMsgs.push(assistantToolMsg);
+        baseMsgs.push(assistantToolMsg);
         for (const tc of realCalls) {
           const tcStart = Date.now();
           if (onToolEvent) onToolEvent({ phase: 'call', name: tc.function.name, arguments: tc.function.arguments || '{}' });
@@ -412,7 +512,7 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
             status: (toolOut && toolOut.error) ? 'error' : 'ok'
           });
           if (onToolEvent) onToolEvent({ phase: 'result', name: tc.function.name, result: toolOut, duration_ms: tcMs });
-          workMsgs.push({
+          baseMsgs.push({
             role: 'tool',
             tool_call_id: tc.id || ('call_' + toolRounds),
             content: outStr.slice(0, 8000)
@@ -421,14 +521,30 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
         continue;
       }
 
-      full += result.content || '';
-      finishReason = result.finishReason || 'stop';
-      // 抗截断自动续写：把已生成内容作为 assistant 前缀，请求模型接着写（省流模式下关闭）
-      if (autoContinue && finishReason === 'length' && continuePasses < maxContinue &&
+      const rawPiece = String(result.content || '');
+      if (isContinuePass) {
+        const cleanPiece = dedupeContinueOverlap(prevFullForSeam, rawPiece);
+        if (!seamFlushed && seamBuf) {
+          const cleanTail = dedupeContinueOverlap(prevFullForSeam, seamBuf);
+          seamBuf = '';
+          seamFlushed = true;
+          if (stream && onDelta && cleanTail) onDelta(cleanTail);
+        }
+        if (!cleanPiece.trim()) {
+          finishReason = normalizeFinishReason(result.finishReason);
+          break;
+        }
+        full += cleanPiece;
+      } else {
+        full += rawPiece;
+      }
+
+      finishReason = normalizeFinishReason(result.finishReason);
+      // 抗截断自动续写：基于干净 baseMsgs 构造 assistant(full)+user(续写指令)，兼容所有模型
+      if (autoContinue && isLengthTruncated(finishReason) && continuePasses < maxContinue &&
           !(signal && signal.aborted) && full) {
         continuePasses++;
-        workMsgs.push({ role: 'assistant', content: full });
-        if (onContinue) onContinue({ pass: continuePasses });
+        if (onContinue) onContinue({ pass: continuePasses, max: maxContinue });
         continue;
       }
       break;
@@ -449,7 +565,8 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
       const reasoningTokens = usageAcc.reasoning_tokens || 0;
       const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
       const genInfo = buildGenInfo(modelInfo, hasGenParams, finishReason, continuePasses, {
-        duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens, token_mode: modeCfg.mode
+        duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens, token_mode: modeCfg.mode,
+        continue_error: continueError || undefined
       });
       const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'stopped', '', opts.speakerRoleId, inputTokens, outputTokens,
         { reasoning, countDelta: opts.countDelta, genInfo });
@@ -495,12 +612,15 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   const tps = outputTokens > 0 ? +(outputTokens / (durationMs / 1000)).toFixed(1) : 0;
   const genInfo = buildGenInfo(modelInfo, hasGenParams, finishReason, continuePasses, {
     duration_ms: durationMs, ttft_ms: ttftMs, tps, cached_tokens: cachedTokens, reasoning_tokens: reasoningTokens,
-    token_mode: modeCfg.mode, tool_trace: toolTrace.length ? toolTrace : undefined
+    token_mode: modeCfg.mode, tool_trace: toolTrace.length ? toolTrace : undefined,
+    continue_error: continueError || undefined
   });
 
-  const msgId = saveAssistantMessage(db, conv, full, modelInfo, 'done', '', opts.speakerRoleId, inputTokens, outputTokens,
-    { reasoning, countDelta: opts.countDelta, genInfo });
-  if (uiUpdatePayload && uiUpdatePayload.length) {
+  const msgId = opts.skipSave
+    ? (opts.existingMessageId || 0)
+    : saveAssistantMessage(db, conv, full, modelInfo, 'done', '', opts.speakerRoleId, inputTokens, outputTokens,
+      { reasoning, countDelta: opts.countDelta, genInfo, alternateOf: opts.alternateOf, isActive: opts.isActive });
+  if (!opts.skipSave && uiUpdatePayload && uiUpdatePayload.length) {
     try {
       uiUpdatePayload.forEach(up => {
         const snapVars = (uiStates && uiStates[up.template_key]) || up.vars;
@@ -520,7 +640,7 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   if (quotaCheck && typeof quotaCheck.release === 'function') quotaCheck.release();
   return {
     messageId: msgId, content: full, tokens: totalTokens,
-    inputTokens, outputTokens, cachedTokens, reasoningTokens, aborted: false, reasoning, finishReason, continuePasses, genInfo,
+    inputTokens, outputTokens, cachedTokens, reasoningTokens, aborted: false, reasoning, finishReason, continuePasses, continueError, genInfo,
     uiStates, illustAnchors, toolTrace,
     model: modelInfo.model_key, quota: checkQuota(db, user).quota
   };
@@ -811,19 +931,301 @@ function saveAssistantMessage(db, conv, content, modelInfo, status, error, speak
   const ex = extra || {};
   const totalTokens = (inputTokens || 0) + (outputTokens || 0) || estimateTokens(content);
   const genInfoStr = ex.genInfo ? JSON.stringify(ex.genInfo) : '';
-  const reasoningStr = String(ex.reasoning || '').slice(0, 20000);
-  db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, speaker_role_id, reasoning, gen_info)
-    VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  [conv.id, conv.current_branch_id || 0, content, totalTokens, inputTokens || 0, outputTokens || 0,
-    modelInfo ? modelInfo.model_key : '', status, error, speakerRoleId || null, reasoningStr, genInfoStr]);
+  const reasoningStr = String(ex.reasoning || '').slice(0, 100000);
+  const hasAlt = ex.alternateOf != null;
+  if (hasAlt) {
+    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, speaker_role_id, alternate_of, is_active, reasoning, gen_info)
+      VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [conv.id, conv.current_branch_id || 0, content, totalTokens, inputTokens || 0, outputTokens || 0,
+      modelInfo ? modelInfo.model_key : '', status, error, speakerRoleId || null, ex.alternateOf, ex.isActive ? 1 : 0, reasoningStr, genInfoStr]);
+  } else {
+    db.run(`INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, input_tokens, output_tokens, model, status, error, speaker_role_id, reasoning, gen_info)
+      VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [conv.id, conv.current_branch_id || 0, content, totalTokens, inputTokens || 0, outputTokens || 0,
+      modelInfo ? modelInfo.model_key : '', status, error, speakerRoleId || null, reasoningStr, genInfoStr]);
+  }
   const msg = queryOne(db, 'SELECT * FROM ai_messages WHERE id = last_insert_rowid()');
   // 按本次请求实际插入条数计数：默认 +2（用户+AI 各一条，兼容单聊发送路径）；
-  // 重生成/群聊顶帖/群聊非首位说话人等不新增用户消息的路径由调用方传 countDelta=1
+  // 重生成/群聊顶帖/群聊非首位说话人/滑动重生成等不新增用户消息的路径由调用方传 countDelta
   const countDelta = typeof ex.countDelta === 'number' ? ex.countDelta : 2;
   db.run('UPDATE ai_conversations SET message_count = message_count + ?, token_count = COALESCE(token_count, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
     [countDelta, totalTokens, conv.id]);
   saveDatabase();
   return msg.id;
+}
+
+/**
+ * 手动续写最后一条 AI 消息（复用统一多轮自动续写 + 接缝去重 + 异常保留，不强插 \n）
+ */
+async function continueMessage(db, user, conv, opts = {}) {
+  markReplyStart(conv.id);
+  try {
+    return await continueMessageInner(db, user, conv, opts);
+  } finally {
+    markReplyEnd(conv.id);
+  }
+}
+
+async function continueMessageInner(db, user, conv, opts = {}) {
+  const settings = getSettings(db);
+  if (String(settings.ai_enabled ?? '1') === '0') {
+    throw Object.assign(new Error('AI 聊天功能暂未开放'), { status: 403 });
+  }
+  const branchId = conv.current_branch_id || 0;
+  const lastMsg = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND role = 'assistant' AND is_active = 1 ORDER BY id DESC LIMIT 1`,
+    [conv.id, branchId]);
+  if (!lastMsg) throw Object.assign(new Error('没有可继续的 AI 消息'), { status: 400 });
+
+  const modelInfo = resolveSlotModel(db, user.id, 'chat', conv.model);
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
+
+  const { stream = true, signal, onDelta, onReasoning, onContinue, tokenMode } = opts;
+  const prevContent = String(lastMsg.content || '');
+  let appended = '';
+  let appendedReasoning = '';
+  const usageAcc = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, hasUsage: false };
+  let finishReason = 'stop';
+  let continuePasses = 0;
+  let continueError = '';
+
+  try {
+    const detailed = buildContextDetailed(db, conv, '', {
+      noUserMsg: true,
+      noPrefill: true,
+      modelInfo,
+      tokenMode
+    });
+    const baseMsgs = detailed.messages.map(m => (m && m._isPrefill ? { role: m.role, content: m.content } : m));
+    const genParams = Object.assign({}, extractGenParams(conv, db) || {});
+    if (detailed.contextProfile && detailed.contextProfile.maxOutputTokens > 0 && genParams.max_tokens == null) {
+      genParams.max_tokens = detailed.contextProfile.maxOutputTokens;
+    }
+    if (detailed.contextProfile && detailed.contextProfile.reasoningEffort && !genParams.reasoning_effort) {
+      genParams.reasoning_effort = detailed.contextProfile.reasoningEffort;
+    }
+    const hasGenParams = Object.keys(genParams).length ? genParams : undefined;
+    const autoContinue = String(settings.ai_auto_continue ?? '1') !== '0';
+    const maxContinue = parseAutoContinueMax(settings.ai_auto_continue_max);
+
+    for (;;) {
+      const accumulated = prevContent + appended;
+      const reqMsgs = buildContinueMessages(baseMsgs, accumulated);
+      let seamBuf = '';
+      let seamFlushed = false;
+      const emitPassDelta = (d) => {
+        if (!d || !stream || !onDelta) return;
+        if (seamFlushed) {
+          onDelta(d);
+          return;
+        }
+        seamBuf += d;
+        if (seamBuf.length >= 120) {
+          seamFlushed = true;
+          const clean = dedupeContinueOverlap(accumulated, seamBuf);
+          seamBuf = '';
+          if (clean) onDelta(clean);
+        }
+      };
+
+      let result;
+      try {
+        result = await callChatCompletion(modelInfo, reqMsgs, {
+          stream,
+          signal,
+          onDelta: stream ? emitPassDelta : undefined,
+          onReasoning: stream && onReasoning ? onReasoning : undefined,
+          genParams: hasGenParams,
+          emptyRetryMax: 3
+        });
+      } catch (stepErr) {
+        if (continuePasses > 0 && appended.trim() && !(signal && signal.aborted)) {
+          if (!seamFlushed && seamBuf) {
+            const clean = dedupeContinueOverlap(accumulated, seamBuf);
+            appended += clean;
+            if (stream && onDelta && clean) onDelta(clean);
+          }
+          continueError = normalizeError(stepErr);
+          finishReason = 'length';
+          break;
+        }
+        throw stepErr;
+      }
+
+      if (result.usage) {
+        usageAcc.hasUsage = true;
+        usageAcc.prompt_tokens += Number(result.usage.prompt_tokens) || 0;
+        usageAcc.completion_tokens += Number(result.usage.completion_tokens) || 0;
+        usageAcc.total_tokens += Number(result.usage.total_tokens) || ((Number(result.usage.prompt_tokens) || 0) + (Number(result.usage.completion_tokens) || 0));
+        usageAcc.cached_tokens += Number(result.usage.cached_tokens) || 0;
+        usageAcc.reasoning_tokens += Number(result.usage.reasoning_tokens) || 0;
+      }
+      if (result.reasoning) appendedReasoning += result.reasoning;
+
+      const cleanPiece = dedupeContinueOverlap(accumulated, result.content || '');
+      if (!seamFlushed && seamBuf) {
+        const cleanTail = dedupeContinueOverlap(accumulated, seamBuf);
+        seamBuf = '';
+        seamFlushed = true;
+        if (stream && onDelta && cleanTail) onDelta(cleanTail);
+      }
+      if (!cleanPiece.trim()) {
+        finishReason = normalizeFinishReason(result.finishReason);
+        break;
+      }
+      appended += cleanPiece;
+      finishReason = normalizeFinishReason(result.finishReason);
+
+      if (autoContinue && isLengthTruncated(finishReason) && continuePasses < maxContinue && !(signal && signal.aborted)) {
+        continuePasses++;
+        if (onContinue) onContinue({ pass: continuePasses, max: maxContinue });
+        continue;
+      }
+      break;
+    }
+
+    const combined = prevContent + appended;
+    const deltaInput = usageAcc.hasUsage ? usageAcc.prompt_tokens : estimateTokens(flattenMessagesText(baseMsgs));
+    const deltaOutput = usageAcc.hasUsage ? usageAcc.completion_tokens : (estimateTokens(appended) + estimateTokens(appendedReasoning));
+    const deltaCached = usageAcc.cached_tokens || 0;
+    const deltaTotal = deltaInput + deltaOutput;
+
+    const totalInput = (Number(lastMsg.input_tokens) || 0) + deltaInput;
+    const totalOutput = (Number(lastMsg.output_tokens) || 0) + deltaOutput;
+    const totalTokens = (Number(lastMsg.tokens) || 0) + deltaTotal;
+    const combinedReasoning = (String(lastMsg.reasoning || '') + appendedReasoning).slice(0, 100000);
+    let prevInfo = {};
+    try { prevInfo = lastMsg.gen_info ? JSON.parse(lastMsg.gen_info) : {}; } catch (e) { prevInfo = {}; }
+    const totalCached = (Number(prevInfo.cached_tokens) || 0) + deltaCached;
+    const prevCont = typeof prevInfo.continued === 'number' ? prevInfo.continued : (prevInfo.continued ? 1 : 0);
+    const genInfoObj = Object.assign({}, prevInfo, hasGenParams || {}, {
+      model: modelInfo.model_key,
+      finish_reason: finishReason,
+      ts: Date.now(),
+      continued: prevCont + 1 + continuePasses,
+      cached_tokens: totalCached,
+      token_mode: (detailed.contextProfile && detailed.contextProfile.presetKey) || 'auto'
+    });
+    if (continueError) genInfoObj.continue_error = continueError;
+    else delete genInfoObj.continue_error;
+
+    db.run('UPDATE ai_messages SET content = ?, status = ?, tokens = ?, input_tokens = ?, output_tokens = ?, reasoning = ?, gen_info = ? WHERE id = ?',
+      [combined, 'done', totalTokens, totalInput, totalOutput, combinedReasoning, JSON.stringify(genInfoObj), lastMsg.id]);
+    db.run('UPDATE ai_conversations SET token_count = COALESCE(token_count, 0) + ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [deltaTotal, conv.id]);
+    saveDatabase();
+    consumeQuota(db, user, { tokens: deltaTotal, cachedTokens: deltaCached, count: true, ownApi: modelInfo.is_own });
+    return {
+      messageId: lastMsg.id,
+      content: combined,
+      tokens: totalTokens,
+      inputTokens: totalInput,
+      outputTokens: totalOutput,
+      cachedTokens: totalCached,
+      reasoningTokens: usageAcc.reasoning_tokens || 0,
+      reasoning: combinedReasoning,
+      finishReason,
+      continuePasses,
+      continueError,
+      genInfo: genInfoObj,
+      aborted: false,
+      model: modelInfo.model_key,
+      quota: checkQuota(db, user).quota
+    };
+  } catch (err) {
+    if (signal && signal.aborted) {
+      if (appended) {
+        const combined = prevContent + appended;
+        db.run('UPDATE ai_messages SET content = ?, tokens = ?, status = ? WHERE id = ?',
+          [combined, estimateTokens(combined), 'stopped', lastMsg.id]);
+        saveDatabase();
+        return {
+          messageId: lastMsg.id,
+          content: combined,
+          tokens: estimateTokens(combined),
+          inputTokens: Number(lastMsg.input_tokens) || 0,
+          outputTokens: (Number(lastMsg.output_tokens) || 0) + estimateTokens(appended),
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          reasoning: String(lastMsg.reasoning || '') + appendedReasoning,
+          aborted: true,
+          model: modelInfo.model_key,
+          quota: checkQuota(db, user).quota
+        };
+      }
+      return {
+        messageId: lastMsg.id,
+        content: prevContent,
+        tokens: Number(lastMsg.tokens) || estimateTokens(prevContent),
+        inputTokens: Number(lastMsg.input_tokens) || 0,
+        outputTokens: Number(lastMsg.output_tokens) || 0,
+        cachedTokens: 0,
+        reasoningTokens: 0,
+        reasoning: String(lastMsg.reasoning || ''),
+        aborted: true,
+        model: modelInfo.model_key,
+        quota: checkQuota(db, user).quota
+      };
+    }
+    throw Object.assign(new Error(normalizeError(err)), { status: err.status || 502 });
+  } finally {
+    quotaSlot.release();
+  }
+}
+
+/**
+ * 滑动备选回复生成（复用 runCompletion 多轮自动续写与接缝去重，落库为 alternate_of=rootId, is_active=0）
+ */
+async function swipeRegenerateMessage(db, user, conv, targetMsgId, opts = {}) {
+  markReplyStart(conv.id);
+  try {
+    return await swipeRegenerateMessageInner(db, user, conv, targetMsgId, opts);
+  } finally {
+    markReplyEnd(conv.id);
+  }
+}
+
+async function swipeRegenerateMessageInner(db, user, conv, targetMsgId, opts = {}) {
+  const settings = getSettings(db);
+  if (String(settings.ai_enabled ?? '1') === '0') {
+    throw Object.assign(new Error('AI 聊天功能暂未开放'), { status: 403 });
+  }
+  const target = queryOne(db, 'SELECT * FROM ai_messages WHERE id = ? AND conversation_id = ?', [targetMsgId, conv.id]);
+  if (!target || target.role !== 'assistant') {
+    throw Object.assign(new Error('消息不存在'), { status: 404 });
+  }
+  const branchId = target.branch_id || 0;
+  const prevUser = queryOne(db, `SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND id < ? AND role = 'user' ORDER BY id DESC LIMIT 1`,
+    [conv.id, branchId, target.id]);
+  if (!prevUser) throw Object.assign(new Error('找不到对应的用户消息'), { status: 400 });
+
+  const modelInfo = resolveSlotModel(db, user.id, 'chat', conv.model);
+  const quotaSlot = acquireQuotaSlot(db, user, { ownApi: modelInfo.is_own });
+  if (!quotaSlot.ok) throw Object.assign(new Error(quotaSlot.reason), { status: 429 });
+
+  try {
+    const { embCfg, queryEmbedding } = await embedUserMessage(db, conv, settings, prevUser.content);
+    const detailed = buildContextDetailed(db, conv, prevUser.content, {
+      excludeMsgId: prevUser.id,
+      modelInfo,
+      embCfg,
+      queryEmbedding,
+      speakerRoleId: target.speaker_role_id || undefined,
+      tokenMode: opts.tokenMode
+    });
+    const rootId = target.alternate_of || target.id;
+    const result = await runCompletion(db, user, conv, modelInfo, detailed.messages, Object.assign({}, opts, {
+      speakerRoleId: target.speaker_role_id || undefined,
+      countDelta: 0,
+      alternateOf: rootId,
+      isActive: 0,
+      contextProfile: detailed.contextProfile,
+      worldBookTokens: detailed.worldBookTokens
+    }), quotaSlot);
+    return Object.assign({}, result, { alternate_of: rootId });
+  } finally {
+    quotaSlot.release();
+  }
 }
 
 /**
@@ -1058,5 +1460,7 @@ module.exports = {
   pinConversation, pinMessage, autoGenerateTitle, getAttachmentDir,
   updateGroup, getOwnMessage, deleteMessage, editMessage,
   forkConversation, switchBranch, deleteBranch,
-  sendMessage, regenerateMessage, groupReply, extractGenParams, predictReplies, isOwnModel
+  sendMessage, regenerateMessage, continueMessage, swipeRegenerateMessage, groupReply,
+  extractGenParams, predictReplies, isOwnModel,
+  normalizeFinishReason, isLengthTruncated, dedupeContinueOverlap, buildContinueMessages
 };

@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261226i';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261227a';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -477,7 +477,7 @@
           <div class="ac-slider-group"><label>Top K <span id="acGenTopKVal">0</span></label><input type="range" id="acGenTopK" min="0" max="100" step="1" value="0"><small>0 = 不限制</small></div>
           <div class="ac-slider-group"><label>Freq Penalty <span id="acGenFreqVal">0</span></label><input type="range" id="acGenFreq" min="-2" max="2" step="0.1" value="0"></div>
           <div class="ac-slider-group"><label>Pres Penalty <span id="acGenPresVal">0</span></label><input type="range" id="acGenPres" min="-2" max="2" step="0.1" value="0"></div>
-          <div class="ac-slider-group"><label>Max Tokens <span id="acGenMaxVal">4096</span></label><input type="range" id="acGenMax" min="256" max="32768" step="256" value="4096"></div>
+          <div class="ac-slider-group"><label>Max Tokens <span id="acGenMaxVal">自动</span></label><input type="range" id="acGenMax" min="0" max="65536" step="256" value="0"><small>0 = 自动跟随模型上限，避免长回复截断</small></div>
           <div class="ac-panel-subhead">扩展采样参数</div>
           <div class="ac-slider-group"><label>Min P <span id="acGenMinPVal">0</span></label><input type="range" id="acGenMinP" min="0" max="1" step="0.01" value="0"></div>
           <div class="ac-slider-group"><label>Top A <span id="acGenTopAVal">0</span></label><input type="range" id="acGenTopA" min="0" max="1" step="0.01" value="0"></div>

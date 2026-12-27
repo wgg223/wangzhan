@@ -174,22 +174,27 @@
       var buffer = '';
       function parseBlock(block) {
         var event = 'message';
-        var data = '';
-        block.split('\n').forEach(function (line) {
-          if (line.indexOf('event: ') === 0) event = line.slice(7).trim();
-          else if (line.indexOf('data: ') === 0) data += line.slice(6);
+        var dataLines = [];
+        block.split(/\r?\n/).forEach(function (line) {
+          if (line.indexOf('event:') === 0) event = line.slice(6).trim();
+          else if (line.indexOf('data:') === 0) dataLines.push(line.charAt(5) === ' ' ? line.slice(6) : line.slice(5));
         });
-        if (!data) return;
-        try { onEvent(event, JSON.parse(data)); } catch (e) { /* 忽略解析失败 */ }
+        if (!dataLines.length) return;
+        try { onEvent(event, JSON.parse(dataLines.join('\n'))); } catch (e) { /* 忽略解析失败 */ }
       }
       function pump() {
         return reader.read().then(function (result) {
           if (result.done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              buffer.split(/\r?\n\r?\n/).forEach(function (b) { if (b.trim()) parseBlock(b); });
+              buffer = '';
+            }
             onEvent('__end__', null);
             return;
           }
           buffer += decoder.decode(result.value, { stream: true });
-          var blocks = buffer.split('\n\n');
+          var blocks = buffer.split(/\r?\n\r?\n/);
           buffer = blocks.pop();
           blocks.forEach(parseBlock);
           return pump();
@@ -1732,6 +1737,29 @@
           onNew: function () { regenerateAsSwipe(m); }
         }));
       }
+      var giFr = String((gi && gi.finish_reason) || '').toLowerCase();
+      var isTruncatedMsg = giFr === 'length' || giFr === 'max_tokens' || giFr === 'model_length' ||
+        Boolean(gi && gi.continue_error) || m.status === 'stopped';
+      if (isLatestAsst && isTruncatedMsg && m.content) {
+        var truncBar = document.createElement('div');
+        truncBar.className = 'ac-msg-truncated-bar';
+        var truncTip = document.createElement('span');
+        if (gi && gi.continue_error) {
+          truncTip.textContent = '⚠️ 自动续写遇阻（已保留已生成内容）：' + String(gi.continue_error).slice(0, 80);
+        } else if (m.status === 'stopped') {
+          truncTip.textContent = '⏹ 回复已手动中止，可从断点继续生成';
+        } else {
+          truncTip.textContent = '⚠️ 回复达到单次输出上限，可能尚未说完';
+        }
+        var contBtn = document.createElement('button');
+        contBtn.type = 'button';
+        contBtn.className = 'ac-btn ac-btn-xs ac-btn-primary';
+        contBtn.textContent = '✍️ 继续生成';
+        contBtn.addEventListener('click', function () { continueLatestAssistant(); });
+        truncBar.appendChild(truncTip);
+        truncBar.appendChild(contBtn);
+        body.appendChild(truncBar);
+      }
       var actions = document.createElement('div');
       actions.className = 'ac-msg-actions';
       buildMsgActions(actions, m, el);
@@ -2282,7 +2310,7 @@
     }
 
     // 截断续写提示（防截断自动续写）
-    function showContinue(pass) {
+    function showContinue(pass, max) {
       if (!lastEl) return;
       var body = lastEl.querySelector('.ac-msg-body');
       if (!body) return;
@@ -2292,7 +2320,8 @@
         tip.className = 'ac-msg-continue';
         body.appendChild(tip);
       }
-      tip.textContent = '✍️ 内容被截断，正在自动续写（第 ' + pass + ' 次）…';
+      var progress = max ? ('第 ' + pass + '/' + max + ' 次') : ('第 ' + pass + ' 次');
+      tip.textContent = '✍️ 回复较长，正在无缝自动续写（' + progress + '）…';
       scrollToBottom();
     }
 
@@ -2338,7 +2367,7 @@
         scheduleRender();
       } else if (event === 'continue') {
         if (!currentMsg) return;
-        showContinue(data.pass || 1);
+        showContinue(data.pass || 1, data.max || 0);
       } else if (event === 'message') {
         if (!currentMsg) return;
         stopRenderTimer();
@@ -5644,7 +5673,7 @@
     setSlider('acGenTopK', 'acGenTopKVal', conv.gen_top_k != null ? conv.gen_top_k : 0);
     setSlider('acGenFreq', 'acGenFreqVal', conv.gen_frequency_penalty != null ? conv.gen_frequency_penalty : 0);
     setSlider('acGenPres', 'acGenPresVal', conv.gen_presence_penalty != null ? conv.gen_presence_penalty : 0);
-    setSlider('acGenMax', 'acGenMaxVal', conv.gen_max_tokens != null ? conv.gen_max_tokens : 4096);
+    setSlider('acGenMax', 'acGenMaxVal', (conv.gen_max_tokens != null && conv.gen_max_tokens > 0) ? conv.gen_max_tokens : 0);
     var sExt = conv.sampler_ext || {};
     setSlider('acGenMinP', 'acGenMinPVal', sExt.min_p != null ? sExt.min_p : 0);
     setSlider('acGenTopA', 'acGenTopAVal', sExt.top_a != null ? sExt.top_a : 0);
@@ -5669,7 +5698,7 @@
 
   function setSlider(inputId, valId, value) {
     if (els[inputId]) els[inputId].value = value;
-    if (els[valId]) els[valId].textContent = value;
+    if (els[valId]) els[valId].textContent = (inputId === 'acGenMax' && Number(value) <= 0) ? '自动' : value;
   }
 
   function renderPanelBranches() {
@@ -5704,7 +5733,9 @@
   genSliders.forEach(function (pair) {
     if (els[pair[0]]) {
       els[pair[0]].addEventListener('input', function () {
-        if (els[pair[1]]) els[pair[1]].textContent = els[pair[0]].value;
+        if (els[pair[1]]) {
+          els[pair[1]].textContent = (pair[0] === 'acGenMax' && Number(els[pair[0]].value) <= 0) ? '自动' : els[pair[0]].value;
+        }
       });
     }
   });
@@ -5712,6 +5743,7 @@
   if (els.acGenSave) {
     els.acGenSave.addEventListener('click', function () {
       if (!state.currentConv) { showToast('请先创建会话', 'error'); return; }
+      var rawGenMax = parseInt(els.acGenMax.value, 10) || 0;
       var payload = {
         id: state.currentConv.id,
         conversation_id: state.currentConv.id,
@@ -5720,7 +5752,7 @@
         gen_top_k: parseInt(els.acGenTopK.value, 10),
         gen_frequency_penalty: parseFloat(els.acGenFreq.value),
         gen_presence_penalty: parseFloat(els.acGenPres.value),
-        gen_max_tokens: parseInt(els.acGenMax.value, 10),
+        gen_max_tokens: rawGenMax > 0 ? rawGenMax : 0,
         min_p: els.acGenMinP ? parseFloat(els.acGenMinP.value) : 0,
         top_a: els.acGenTopA ? parseFloat(els.acGenTopA.value) : 0,
         repetition_penalty: els.acGenRepPen ? parseFloat(els.acGenRepPen.value) : 1,
@@ -5737,7 +5769,7 @@
         conv.gen_top_k = payload.gen_top_k;
         conv.gen_frequency_penalty = payload.gen_frequency_penalty;
         conv.gen_presence_penalty = payload.gen_presence_penalty;
-        conv.gen_max_tokens = payload.gen_max_tokens;
+        conv.gen_max_tokens = rawGenMax > 0 ? rawGenMax : null;
         conv.sampler_ext = (json && json.data && json.data.sampler_ext) || {
           min_p: payload.min_p, top_a: payload.top_a, repetition_penalty: payload.repetition_penalty,
           seed: payload.seed, stop: payload.stop ? payload.stop.split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean) : []
@@ -6262,17 +6294,23 @@
 
   // ============ 继续生成 / 模仿用户 ============
 
+  function continueLatestAssistant() {
+    if (!state.currentConv || state.streaming) return;
+    var lastAssistant = null;
+    for (var i = state.messages.length - 1; i >= 0; i--) {
+      if (state.messages[i].role === 'assistant' && !state.messages[i].isImage) { lastAssistant = state.messages[i]; break; }
+    }
+    if (!lastAssistant) { showToast('没有可继续的 AI 消息', 'error'); return; }
+    var existingEl = els.acMessages.querySelector('.ac-msg[data-id="' + String(lastAssistant.id) + '"]');
+    if (existingEl && existingEl.parentNode) existingEl.remove();
+    lastAssistant.status = 'streaming';
+    appendMessageEl(lastAssistant, true);
+    scrollToBottom(true);
+    startStream('/ai-chat/api/messages/continue', { conversation_id: state.currentConv.id, token_mode: state.tokenMode || 'balanced' }, lastAssistant);
+  }
+
   if (els.acContinueBtn) {
-    els.acContinueBtn.addEventListener('click', function () {
-      if (!state.currentConv || state.streaming) return;
-      var lastAssistant = null;
-      for (var i = state.messages.length - 1; i >= 0; i--) {
-        if (state.messages[i].role === 'assistant') { lastAssistant = state.messages[i]; break; }
-      }
-      if (!lastAssistant) { showToast('没有可继续的 AI 消息', 'error'); return; }
-      var placeholder = { id: lastAssistant.id, role: 'assistant', content: lastAssistant.content || '', status: 'streaming', branch_id: lastAssistant.branch_id || 0 };
-      startStream('/ai-chat/api/messages/continue', { conversation_id: state.currentConv.id, token_mode: state.tokenMode || 'balanced' }, placeholder);
-    });
+    els.acContinueBtn.addEventListener('click', continueLatestAssistant);
   }
   if (els.acImpersonateBtn) {
     els.acImpersonateBtn.addEventListener('click', function () {

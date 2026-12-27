@@ -169,7 +169,7 @@ router.post('/ai-chat/models/save', isAuthenticated, hasPermission('aichat.manag
   const modelKey = (first(req.body.model_key) || '').trim().slice(0, 100);
   const provider = (first(req.body.provider) || 'openai').trim().slice(0, 50);
   const apiEndpoint = (first(req.body.api_endpoint) || '').trim().slice(0, 300);
-  const maxTokens = Math.min(Math.max(toInt(first(req.body.max_tokens), 4096), 256), 32768);
+  const maxTokens = Math.min(Math.max(toInt(first(req.body.max_tokens), 4096), 256), 65536);
   const temperature = Math.min(Math.max(parseFloat(first(req.body.temperature)) || 0.7, 0), 2);
   const isDefault = first(req.body.is_default) === '1' || first(req.body.is_default) === 'on' ? 1 : 0;
   const enabled = first(req.body.enabled) === '0' ? 0 : 1;
@@ -769,7 +769,11 @@ router.post('/ai-chat/settings/save', isAuthenticated, hasPermission('aichat.man
     ai_context_size: String(Math.min(Math.max(toInt(first(req.body.ai_context_size), 16000), 2000), 1000000)),
     ai_history_window: String(Math.min(Math.max(toInt(first(req.body.ai_history_window), 3000), 500), 200000)),
     ai_auto_continue: first(req.body.ai_auto_continue) === '1' || first(req.body.ai_auto_continue) === 'on' ? '1' : '0',
-    ai_auto_continue_max: String(Math.min(Math.max(toInt(first(req.body.ai_auto_continue_max), 3), 0), 5)),
+    ai_auto_continue_max: String(
+      first(req.body.ai_auto_continue_max) === '0'
+        ? 0
+        : Math.min(Math.max(toInt(first(req.body.ai_auto_continue_max), 5), 0), 10)
+    ),
     ai_reasoning_enabled: first(req.body.ai_reasoning_enabled) === '1' || first(req.body.ai_reasoning_enabled) === 'on' ? '1' : '0',
     // 预测建议回复
     ai_predict_enabled: first(req.body.ai_predict_enabled) === '1' || first(req.body.ai_predict_enabled) === 'on' ? '1' : '0',
@@ -1037,7 +1041,7 @@ router.post('/ai-chat/presets/save', isAuthenticated, hasPermission('aichat.mana
   const topK = Math.max(toInt(first(req.body.top_k), 0), 0);
   const freqPen = Math.min(Math.max(parseFloat(first(req.body.frequency_penalty)) || 0, -2), 2);
   const presPen = Math.min(Math.max(parseFloat(first(req.body.presence_penalty)) || 0, -2), 2);
-  const maxTokens = Math.min(Math.max(toInt(first(req.body.max_tokens), 4096), 256), 32768);
+  const maxTokens = Math.min(Math.max(toInt(first(req.body.max_tokens), 4096), 256), 65536);
   const isDefault = first(req.body.is_default) === '1' || first(req.body.is_default) === 'on' ? 1 : 0;
   let savedId = id;
   if (id) {
