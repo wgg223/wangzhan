@@ -44,30 +44,77 @@ function listItems(db, query) {
   return { page, limit, offset, items: [] };
 }
 
+function createItem(_db, payload = {}) {
+  return { created: true, payload };
+}
+
 module.exports = {
-  listItems
+  listItems,
+  createItem
 };
 `,
   [path.join(featureDir, `${name}.routes.js`)]: `const express = require('express');
 const { asyncHandler } = require('../../core/utils/async-handler');
+const { isAuthenticated, hasFrontendPermission } = require('../../core/security/auth');
+const { doubleSubmitCookie } = require('../../core/security/security');
 const service = require('./${name}.service');
 
 const router = express.Router();
 
-router.get('/api/list', asyncHandler(async (req, res) => {
+// 安全默认：所有数据读取需登录与模块访问权限，所有写操作额外挂载双提交 CSRF 校验
+router.get('/api/list', isAuthenticated, hasFrontendPermission('${name}.access'), asyncHandler(async (req, res) => {
   const data = service.listItems(req.db, req.query);
   res.json({ success: true, data });
+}));
+
+router.post('/api/items', isAuthenticated, hasFrontendPermission('${name}.manage'), doubleSubmitCookie, asyncHandler(async (req, res) => {
+  const data = service.createItem(req.db, req.body);
+  res.status(201).json({ success: true, data });
 }));
 
 module.exports = router;
 `,
   [path.join(root, 'tests', `${name}.feature.test.js`)]: `const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
+const express = require('express');
 const feature = require('../server/features/${name}/feature');
 
 test('${name} feature manifest loads cleanly', () => {
   assert.equal(feature.name, '${name}');
   assert.ok(Array.isArray(feature.mounts) && feature.mounts.length > 0);
+});
+
+test('${name} routes require authentication by default', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.session = {};
+    req.db = { prepare: () => ({ get: () => null, all: () => [], run: () => ({ changes: 0 }) }) };
+    next();
+  });
+  for (const mount of feature.mounts) {
+    app.use(mount.path, mount.router);
+  }
+  const server = http.createServer(app);
+  await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  try {
+    const port = server.address().port;
+    const getRes = await fetch(\`http://127.0.0.1:\${port}${mountPath}/api/list\`, {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual'
+    });
+    assert.ok([302, 401, 403].includes(getRes.status), \`expected 302/401/403 on GET, got \${getRes.status}\`);
+    const postRes = await fetch(\`http://127.0.0.1:\${port}${mountPath}/api/items\`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: '{}',
+      redirect: 'manual'
+    });
+    assert.ok([302, 401, 403].includes(postRes.status), \`expected 302/401/403 on POST, got \${postRes.status}\`);
+  } finally {
+    await new Promise(resolve => { server.close(resolve); });
+  }
 });
 `
 };

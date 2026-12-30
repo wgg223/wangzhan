@@ -4,7 +4,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，采用 **底层依赖层（Core）— 功能代码层（Features）— 外围接入层（Peripheral）** 三层解耦框架构建，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同）、细粒度 RBAC 权限审批、全站手机端适配以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.30-2** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
+> 当前版本：**v2026.12.30-3** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
 
 ---
 
@@ -14,7 +14,7 @@
 
 1. **底层依赖层（`server/core/`，零业务逻辑）**
    - **`framework/`**：[feature-registry.js](./server/core/framework/feature-registry.js) 提供 `defineFeature()` 与 `FeatureRegistry` 自动发现/装配引擎（统一路由挂载、布局匹配 `resolveLayout`、生命周期钩子 `onStart`/`onStop`）。
-   - **`http/`**：[app-shell.js](./server/core/http/app-shell.js) 提供共享安全响应头（Stage-1 CSP 全局移除 `data:`，仅 Office/分享路由保留 `'unsafe-eval'`）、分级请求体限制（默认 `2MB`，仅白名单写接口 `50MB`）与生产环境 fail-closed 共享会话工厂 `createSharedSessionStore`；[request-primitives.js](./server/core/http/request-primitives.js) 提供全局防呆原语（`parsePagination` 钳位上下限、`parseBool`、`parseIntSafe`/`parseFloatSafe`、`validateIdList`、`sanitizeStringArray`），以及流式 Brotli/Gzip 压缩与维护模式拦截。
+   - **`http/`**：[app-shell.js](./server/core/http/app-shell.js) 提供共享安全响应头（Stage-1 CSP 全局移除 `data:`，仅 Office 编辑路由保留 `'unsafe-eval'`，`/share/*` 全部不再豁免）、分级请求体限制（默认 `2MB`，仅白名单写接口 `50MB`）与生产环境 fail-closed 共享会话工厂 `createSharedSessionStore`；[request-primitives.js](./server/core/http/request-primitives.js) 提供全局防呆原语（`parsePagination` 钳位上下限、`parseBool`、`parseIntSafe`/`parseFloatSafe`、`validateIdList`、`sanitizeStringArray`），以及流式 Brotli/Gzip 压缩与维护模式拦截。
    - **`db/` & `infra/`**：SQLite（`better-sqlite3` 生产必备，开发环境可回退 `sql.js`；生产环境默认禁止双进程静默回退 `sql.js`）、`db-schema.js`（零 `ALTER TABLE` 唯一事实来源）、`SqliteSessionStore`（生产环境初始化失败时 fail-closed 拒绝启动）、缓存、监控与 AES-256-GCM 密钥存储。
    - **`security/` & `utils/`**：RBAC 权限树与会话实时吊销、双提交 CSRF、5 模态图形限流挑战、原子化持久化 2FA 防重放（`totp_used_steps`）、`safe-fetch` SSRF 防护与 AI 生图云端/本地解耦（`safeAxios` vs `localSafeAxios`）、[zip-safe.js](./server/core/utils/zip-safe.js) Zip-Bomb/Zip-Slip 预检、[file-validator.js](./server/core/utils/file-validator.js) 全量魔数校验（含完整 RIFF WebP/WAV、PDF、音频）及 `safeUnlinkUnder` 路径前缀校验删文件等。
 2. **功能代码层（`server/features/`，10 大独立业务域）**
@@ -58,7 +58,7 @@
 - **69 项细粒度 RBAC 与分级审批**：七大分组、模块通配符、多级审批修改授权时长、到期自动撤权与站内信/顶栏/邮件三通道提醒。
 - **5 模态 SVG 安全验证与限流无感挑战**：触发限流时自动推送图形验证（扭曲字符、滑块拼图、顺序点选、旋转角度、图形计数）+ 行为/PoW 校验，通过后签发 HMAC-SHA256 通行证继续访问。
 - **服务器运维**：20 表数据库安全扫描与单事务去重、异步运行日志查看、ZIP 备份恢复、维护模式与 GitHub Releases 在线更新/回滚。
-- **自动化 CI 质量门禁**：[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 在 Ubuntu + Node.js 22 环境自动执行 `npm ci`、`npm test`（166 用例）、ESLint、严格服务端 `no-unused-vars`/`no-undef` 检查与 `npm audit --omit=dev`。
+- **自动化 CI 质量门禁**：[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 在 Ubuntu + Node.js 22 环境自动执行 `npm ci`、`npm test`（168 用例）、ESLint、严格服务端 `no-unused-vars`/`no-undef` 检查与 `npm audit --omit=dev`。
 
 ---
 
@@ -107,7 +107,7 @@ wangzhan/
 │   └── ai-chat-extension-rfc.md       # AI 聊天沙箱扩展机制 RFC
 ├── public/                            # 静态资源（CSS 主题与移动端适配 / JS / 图标 / PWA / vendor）
 ├── views/                             # EJS 视图模板（frontend / admin / auth / share / setup / partials）
-├── tests/                             # 全站自动化测试套件（28 个测试文件，166 用例，已接入 CI）
+├── tests/                             # 全站自动化测试套件（29 个测试文件，168 用例，已接入 CI）
 ├── data/
 │   ├── office-docs/                   # >10MB 在线 Office 大文件存储目录
 │   └── project-snapshots/             # 系统模块数据快照备份目录
@@ -179,7 +179,7 @@ npm run health           # 本地健康检查（http://localhost:3000/health）
 ## 开发与校验命令
 
 ```bash
-npm test                      # 运行全部自动化单元测试（28 个测试文件，166 用例）
+npm test                      # 运行全部自动化单元测试（29 个测试文件，168 用例）
 npm run lint                  # 全站 ESLint 检查
 npm run lint:server           # 仅检查服务端与脚手架代码
 npm run lint:frontend         # 仅检查前端 public/js
@@ -192,6 +192,7 @@ npm run security:audit        # 依赖安全审计（CI 执行 npm audit --omit=
 
 ## 近期版本历史
 
+- **v2026.12.30-3**：完成第二轮外部复查全部 P0–P2 修复（`devops.service.js` 与 `sys-runtime.service.js` 统一收口 `runIsolatedCommandAsync`、双层阻断 `PATH`/`NODE_OPTIONS`/`LD_*`/`GIT_*` 等保留环境变量、收紧 `isOsIsolationConfigured()` 校验非自身 UID 与真实容器信号；小说批量上传改为 `createBoundedDiskStorage` 流式实时总量限制 + `Content-Length` 预检；从 `OFFICE_EVAL_PREFIXES` 移除 `/share`；`scripts/new-feature.js` 默认生成带登录/权限/CSRF 校验的安全路由；新增 `tests/split-routes-auth.test.js` 真实 HTTP 回归测试），168/168 测试通过、ESLint 0 错误。
 - **v2026.12.30-2**：完成外部审查 P0–P2 安全边界全量闭环（托管运行时 OS 隔离门控与资源配额、AI 生图云端/本地 SSRF 解耦、小说批量上传总量上限与全路径清理、生产 `createSharedSessionStore` fail-closed、2FA 原子防重放、RIFF WebP/WAV 魔数校验、请求体 50MB 白名单与 Stage-1 CSP 收紧）；拆分 `image-share`、`spreadsheet`、`ai-chat` 三大超大路由；放行 `tests/`、`scripts/`、`.github/` 并上线全绿 GitHub Actions CI（166/166 测试通过）。
 - **v2026.12.30-1**：完成 5 轮全局安全审查与架构治理（运行时白名单、PRAGMA 防注入、会话实时吊销、`decryptStrict`、ReDoS 防护、`/uploads/novels/` 保护与三层查询优化、20 家 AI 生图 Provider 全量 `safeAxios` SSRF 封堵、Zip-Bomb 预检、魔数校验闭环、2FA 加密与持久化防重放、迁移包路径/内存防护、`settings.js` 子路由拆分、清理 11 个死文件与 22 处服务端未使用变量、依赖锁文件同步）。
 - **v2026.12.28-1**：修复 `/projects` 下拉菜单 `z-index` 层级遮挡、去重启动壳重复挂载的限流器、修复 `/characters` 分类合并逻辑及 AI 画布/生图界面交互。

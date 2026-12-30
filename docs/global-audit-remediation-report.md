@@ -2,7 +2,7 @@
 
 > **审查对象**：`this-web`（`d:\桌面\wangzhan`）  
 > **报告日期**：2026-12-30  
-> **最新发布**：`v2026.12.30-2`（CI 修复同步至 `2f7eafc`，GitHub Actions 实测全绿：[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)）  
+> **最新发布**：`v2026.12.30-3`（已闭环第七轮外部复查 P0–P2 并补齐 29 文件 / 168 项测试；上一版本 CI 实测全绿：[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)）  
 > **覆盖范围**：第一轮全局审查修复（Phase 1–3）+ 第二轮深度复审与安全封堵 + 第三轮上传补盲、热路径性能优化与服务端零 `no-unused-vars` 清理 + 第四轮 Zip-Bomb 防护、2FA 持久化防重放、索引补齐与去重 + 第五轮 20 个 AI 生图 Provider 全量 SSRF 防护与 `settings.js` 子路由拆分 + 第六轮外部复核 P0–P2 全量闭环（运行时门控、SSRF 配置解耦、小说上传限额清理、生产 Session fail-closed、原子 2FA、WebP/WAV 魔数、CSP 与大请求体收紧、三大路由拆分、`tests/` / `scripts/` / `.github/` 纳入 Git 与 GitHub Actions CI）  
 > **历史对照**：初版问题清单保留在 `docs/global-audit-report.md`（未覆盖）。
 
@@ -12,7 +12,7 @@
 
 | 校验维度 | 实测命令 | 当前结果 |
 | --- | --- | --- |
-| 单元测试与回归测试 | `npm test` | **166 / 166 全部通过**（28 个测试文件，`TEST_EXIT:0`；`tests/` 与 `scripts/` 已纳入 Git，CI 自动验证） |
+| 单元测试与回归测试 | `npm test` | **168 / 168 全部通过**（29 个测试文件，`TEST_EXIT:0`；`tests/` 与 `scripts/` 已纳入 Git，CI 自动验证） |
 | 全仓 ESLint 错误检查 | `npm run lint -- --quiet` | **0 错误**（`LINT_EXIT:0`，覆盖 `server/`、`scripts/`、`public/js/`、`tests/`） |
 | 服务端未使用变量检查 | `npx eslint server/ --ext .js --rule "no-unused-vars: error" --rule "no-undef: error" --quiet` | **0 错误 / 0 未使用变量**（`UNUSED_EXIT:0`） |
 | 生产依赖审计与锁文件 | `npm audit --omit=dev` / `npm install --package-lock-only` | **0 漏洞**，`package-lock.json` 与 `package.json` 完全同步（已清除 `jsonwebtoken` 与 `reveal.js`） |
@@ -97,7 +97,12 @@
   - **P1 生产环境 Session Store fail-closed 统一化**：`core/http/app-shell.js` 抽取共享 `createSharedSessionStore`，主站 `app.js` 与 `ai-service.js` 复用；生产环境 SQLite 会话存储初始化失败直接抛错拒启，禁止静默回退内存存储。
   - **P2 原子化 2FA 防重放**：`two-factor-auth.service.js` 改为 `INSERT OR IGNORE` + `changes()` 原子抢占，持久化失败直接 fail-closed 返回 `false`。
   - **P2 WebP/WAV 子类型魔数校验**：`file-validator.js` 校验 RIFF 偏移 8–11 字节（`WEBP` vs `WAVE`），阻止互换伪装。
-  - **P2 请求体分级收紧与 Stage-1 CSP 收紧**：`app-shell.js` 将 `/api/v1` 收紧为 `/api/v1/articles` 并限定写方法（`POST`/`PUT`/`PATCH`）及严格路径边界；全站 `script-src`/`worker-src` 移除 `data:`，且仅在 `/office`/`/spreadsheet`/`/admin/spreadsheets`/`/share` 保留 `'unsafe-eval'`。
+  - **P2 请求体分级收紧与 Stage-1 CSP 收紧**：`app-shell.js` 将 `/api/v1` 收紧为 `/api/v1/articles` 并限定写方法（`POST`/`PUT`/`PATCH`）及严格路径边界；全站 `script-src`/`worker-src` 移除 `data:`，且仅在 `/office`/`/spreadsheet`/`/admin/spreadsheets` 保留 `'unsafe-eval'`（`/share` 已在第七轮彻底移除）。
+  - **第七轮复查闭环（P0–P2 + 实测 HTTP 回归）**：
+    - **统一构建与运行隔离 + 保留环境变量双层阻断**：`managed-runtime.core.js` 新增 `isReservedEnvKey`、`isRunningInContainer`、`getValidatedRuntimeUid`、`runIsolatedCommandAsync`（强制覆写 `NODE_OPTIONS=--max-old-space-size=...`、输出缓冲上限 1MB、超时 `SIGKILL`）；`devops.service.js` 与 `sys-runtime.service.js` 两处构建命令全部收口至 `runIsolatedCommandAsync`，`setEnvVar()` 与 `buildSafeChildEnv()` 双层拦截 `PATH`/`NODE_OPTIONS`/`LD_*`/`DYLD_*`/`GIT_*`/`NPM_CONFIG_*`/`YARN_*`/`PNPM_*` 等保留变量；`isOsIsolationConfigured()` 拒绝等于宿主 UID 的配置与无容器特征的孤立标记。
+    - **小说批量上传流式实时总量限制**：`admin/routes/upload.js` 新增 `createBoundedDiskStorage` 在写入流中逐块累加并超限即中断清理（零残余文件），`admin/routes/novels.js` 同步补齐 `Content-Length` 预检与 `413` 响应。
+    - **`/share` 移除 `'unsafe-eval'` 与安全默认脚手架**：`app-shell.js` 从 `OFFICE_EVAL_PREFIXES` 移除 `'/share'`；`scripts/new-feature.js` 默认生成挂载 `isAuthenticated`、`hasFrontendPermission`、`doubleSubmitCookie` 的安全路由及未登录拦截测试。
+    - **真实 HTTP 回归测试**：新增 `tests/split-routes-auth.test.js`（覆盖拆分后的 `image-share`、`office/spreadsheet`、`ai-chat` 路由的游客/无权限/越权 IDOR/所有者/超管及缺错有效 CSRF 校验）与 `round-7 external-review fixes` 用例。
   - **三大超大路由模块化拆分**：
     - `server/features/image-share/image-share.routes.js`：1,572 行 → 249 行（拆出 `routes/{shared,user.routes,api.routes}.js`）；
     - `server/features/office/spreadsheet.routes.js`：1,793 行 → 283 行（拆出 `routes/{shared,io.routes,collab.routes,admin-ai.routes}.js`）；

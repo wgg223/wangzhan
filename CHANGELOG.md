@@ -2,6 +2,21 @@
 
 > 详细版本历史见 [README.md](./README.md)「近期版本历史」章节。
 
+## v2026.12.30-3 (2026-12-30)
+
+**安全加固：第二轮外部复查 P0–P2 全量闭环（统一构建/运行隔离、保留环境变量阻断、流式上传限额、`/share` CSP 收紧、安全默认脚手架）与 HTTP 回归测试**
+
+- **P0 + P1：托管构建/运行统一隔离与保留环境变量双层阻断**：
+  - `server/features/projects/managed-runtime.core.js` 新增 `isReservedEnvKey()`（拦截 `PATH`、`PATHEXT`、`NODE_OPTIONS`、`NODE_PATH`、`NODE_EXTRA_CA_CERTS`、`HOME`、`SHELL`、`IFS`、`ENV`、`BASH_ENV`、`LD_*`、`DYLD_*`、`GIT_*`、`NPM_CONFIG_*`、`YARN_*`、`PNPM_*` 等）；`buildSafeChildEnv()` 自动跳过保留键；
+  - 新增 `isRunningInContainer()` 与 `getValidatedRuntimeUid()`，收紧 `isOsIsolationConfigured()`（POSIX 拒绝等于主进程 UID 或 `0`；仅设 `PROJECT_RUNTIME_ISOLATED=1` 且无容器特征不再误判已隔离）；
+  - `buildIsolatedSpawnOptions()` 强制覆写受控 `NODE_OPTIONS=--max-old-space-size=<memMb>`；新增共享 `runIsolatedCommandAsync()`（超时 `SIGKILL` + `1MB` 输出缓冲上限）；
+  - `server/features/projects/devops.service.js` 与 `sys-runtime.service.js` 全部构建命令统一委托 `runIsolatedCommandAsync()`，`setEnvVar()` 拒绝写入保留变量名（HTTP `400`）。
+- **P1：小说批量上传流式实时总量限制**：`server/features/admin/routes/upload.js` 新增有界 `createBoundedDiskStorage()`（`stream.Transform` 逐块累加，超 `50MB` 立即中断管道、等待关闭后清理全部已写/半写文件，返回 `413 LIMIT_BATCH_TOTAL_SIZE`）；`admin/routes/novels.js` 同步补齐 `Content-Length` 快速预检与 `req._batchTrackedPaths` 清理。
+- **P2：`/share` 移除 `'unsafe-eval'` CSP 豁免**：`server/core/http/app-shell.js` 从 `OFFICE_EVAL_PREFIXES` 移除 `'/share'`（全部分享模板均无 Univer 编辑器依赖）。
+- **P2：新功能脚手架安全默认值**：`scripts/new-feature.js` 默认生成挂载 `isAuthenticated`、`hasFrontendPermission` 与 `doubleSubmitCookie` 的路由及未登录拦截测试。
+- **P2：实测回归测试补齐**：`tests/global-audit-fixes.test.js` 新增 `round-7 external-review fixes`；新增 `tests/split-routes-auth.test.js` 对拆分后的 `image-share`、`office/spreadsheet`、`ai-chat` 路由进行真实 SQLite + Express HTTP 权限、越权 IDOR 与 CSRF 回归测试。
+- **质量门禁**：`npm test` 168/168 通过（29 个测试文件）、ESLint 0 Errors、严格服务端/脚手架 `no-unused-vars` & `no-undef` 0 Errors。
+
 ## v2026.12.30-2 (2026-12-30)
 
 **安全加固：外部审查 P0–P2 安全边界全量闭环 ｜ 架构拆分：三大超大路由模块化 ｜ 工程化：测试套件与 GitHub Actions CI 上线**

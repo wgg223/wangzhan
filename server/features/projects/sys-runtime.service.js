@@ -17,6 +17,7 @@ const {
   DEPLOY_BASE_DIR,
   buildSafeChildEnv,
   buildIsolatedSpawnOptions,
+  runIsolatedCommandAsync,
   resolveSpawnSpec,
   validateControlledCommand,
   allocateSharedPort,
@@ -72,38 +73,7 @@ function validateEntryUrl(raw) {
 }
 
 function runCommandAsync(bin, args, cwd, onLine, timeoutMs = 180000) {
-  return new Promise((resolve, reject) => {
-    const spec = resolveSpawnSpec(bin, args);
-    const child = spawn(spec.cmd, spec.args, {
-      cwd,
-      env: buildSafeChildEnv(),
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-    let combined = '';
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
-      reject(new Error(`命令超时 (${timeoutMs}ms): ${bin} ${args.join(' ')}`));
-    }, timeoutMs);
-
-    const handleChunk = chunk => {
-      const text = chunk.toString('utf8');
-      combined += text;
-      if (onLine) {
-        for (const line of text.split(/\r?\n/)) {
-          if (line.trim()) onLine(line);
-        }
-      }
-    };
-    child.stdout.on('data', handleChunk);
-    child.stderr.on('data', handleChunk);
-    child.on('error', err => { clearTimeout(timer); reject(err); });
-    child.on('exit', code => {
-      clearTimeout(timer);
-      if (code === 0) resolve(combined.trim());
-      else reject(new Error(`命令退出码 ${code}: ${combined.slice(-500)}`));
-    });
-  });
+  return runIsolatedCommandAsync(bin, args, cwd, buildSafeChildEnv(), onLine, timeoutMs);
 }
 
 function pushSysLog(projectId, text) {

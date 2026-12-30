@@ -29,13 +29,21 @@ const { doubleSubmitCookie } = require('../../../core/security/security');
 const { renderError } = require('../../../core/utils/response');
 
 function cleanupUploadedFiles(req) {
-  if (req && req.file && req.file.path) {
-    fsSafe.safeUnlinkSync(req.file.path);
-  }
+  const seen = new Set();
+  const remove = (p) => {
+    if (!p || seen.has(p)) return;
+    seen.add(p);
+    fsSafe.safeUnlinkSync(p);
+  };
+  if (req && req.file && req.file.path) remove(req.file.path);
   if (req && Array.isArray(req.files)) {
     req.files.forEach(f => {
-      if (f && f.path) fsSafe.safeUnlinkSync(f.path);
+      if (f && f.path) remove(f.path);
     });
+  }
+  if (req && Array.isArray(req._batchTrackedPaths)) {
+    req._batchTrackedPaths.forEach(remove);
+    req._batchTrackedPaths.length = 0;
   }
 }
 
@@ -43,11 +51,17 @@ function cleanupUploadedFiles(req) {
 // admin 路由级 CSRF 已对这里的 4 个上传路径放行（见 admin/index.js），
 // 由本函数在上传解析完成后补做校验，失败时立即清理已落盘文件。
 function csrfAfterUpload(uploadMiddleware) {
+  const maxMultipartBytes = MAX_NOVEL_BATCH_TOTAL_BYTES + 2 * 1024 * 1024;
   return function (req, res, next) {
+    const contentLength = Number(req.headers && req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > maxMultipartBytes) {
+      return res.status(413).json({ error: '单次批量上传总大小超出 50MB 上限' });
+    }
     uploadMiddleware(req, res, function (err) {
       if (err) {
         cleanupUploadedFiles(req);
-        return res.status(400).json({ error: '文件上传失败: ' + err.message });
+        const isTooLarge = err.status === 413 || err.code === 'LIMIT_BATCH_TOTAL_SIZE' || err.code === 'LIMIT_FILE_SIZE';
+        return res.status(isTooLarge ? 413 : 400).json({ error: '文件上传失败: ' + err.message });
       }
       let csrfPassed = false;
       doubleSubmitCookie(req, res, () => { csrfPassed = true; });

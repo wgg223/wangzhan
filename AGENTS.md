@@ -9,7 +9,7 @@ Node.js + Express + EJS website with admin panel. SQLite database (better-sqlite
 ```bash
 npm run dev                  # Development (Node with --expose-gc --max-old-space-size=768)
 npm start                    # Same as dev
-node --test tests/*.test.js  # Full automated test suite (alias: npm test, 166 tests across 28 files)
+node --test tests/*.test.js  # Full automated test suite (alias: npm test, 168 tests across 29 files)
 npm run new:feature <name>   # Scaffold a new feature module under server/features/<name>
 npm run lint                 # ESLint (server + scripts + frontend)
 npm run lint:fix             # Auto-fix lint issues
@@ -24,7 +24,7 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
 - **Entry point**: `server/app.js` (compat shim) → `server/peripheral/bootstrap/app.js` (Express app, middleware stack, `FeatureRegistry` auto-loading).
 - **Core layer (`server/core/`, zero business logic — `CORE -> UPPER` must stay 0)**:
   - `server/core/framework/feature-registry.js`: `defineFeature()` + `FeatureRegistry` auto-discovery, route mounting, layout resolution, `onStart`/`onStop` hooks.
-  - `server/core/http/app-shell.js`: shared security headers (`Permissions-Policy`, Stage-1 CSP removing `data:` globally and limiting `'unsafe-eval'` to Office/share paths), tiered body parsers (2MB default / 50MB mutating-method allowlist including `/api/v1/articles`), `createSharedSessionStore` (fail-closed in production), `jsJson`, `avatarOf`, `createSiteBaseUrlMiddleware`.
+  - `server/core/http/app-shell.js`: shared security headers (`Permissions-Policy`, Stage-1 CSP removing `data:` globally and limiting `'unsafe-eval'` strictly to Office editor routes `/office`, `/spreadsheet`, `/admin/spreadsheets` — `/share` is excluded), tiered body parsers (2MB default / 50MB mutating-method allowlist including `/api/v1/articles`), `createSharedSessionStore` (fail-closed in production), `jsJson`, `avatarOf`, `createSiteBaseUrlMiddleware`.
   - `server/core/http/request-primitives.js`: `parsePagination`, `parseBool`, `parseIntSafe`, `parseFloatSafe`, `validateIdList`, `sanitizeStringArray`.
   - `server/core/db/database.js`: SQLite (`better-sqlite3` required in production; silent `sql.js` fallback disabled in production unless `ALLOW_SQLJS_FALLBACK_IN_PROD=1` for single-process emergency). Schema in `server/core/db/db-schema.js` (152 `CREATE TABLE IF NOT EXISTS` declarations including 16 `pm_*` tables, 21 AI chat extension tables, and `totp_used_steps`): **CREATE TABLE only, zero `ALTER TABLE` migrations**. Unique indexes live in `server/core/db/db-indexes.js`. `db-seed.js` uses `registerSeedHook`.
   - `server/core/infra/`: `cache.js`, `monitor.js`, `constants.js` (`DEPENDENT_TABLES`, `PROJECT_DEFINITIONS`), `crypto-secure.js` (AES-256-GCM, `decryptStrict`), `notify.js`, `mailer.js`, `libreoffice.js`, `app-root.js`.
@@ -33,7 +33,7 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
 - **Feature layer (`server/features/`, 10 auto-discovered domains via `feature.js`)**:
   - `auth`, `permissions`, `admin`, `image-share`, `ai-image`, `ai-chat`, `projects`, `content`, `office`, `community`.
   - **Split sub-routers**: `admin/routes/settings-{backup,oauth}.js`; `image-share/routes/{shared,user.routes,api.routes}.js`; `office/routes/{shared,io.routes,collab.routes,admin-ai.routes}.js`; `ai-chat/routes/{shared,media-prefs,worldbook-memory,roles-models,image-presets,workshop-transfer,scale-extensions}.routes.js`.
-  - **`projects` domain (`server/features/projects/`)**: dual-mode PM workspace (`/projects`, `/projects/:id`), 16 `pm_*` tables, project-level RBAC + site RBAC (`projects.access`/`create`/`manage`/`deploy`), `pm.service.js`, `automation.service.js`, `ai-assistant.service.js`, `devops.service.js`, `managed-runtime.core.js` (OS isolation gate: `PROJECT_RUNTIME_ISOLATED`, `PROJECT_RUNTIME_UID`/`GID`, `PROJECT_RUNTIME_MAX_MEMORY_MB`, `PROJECT_RUNTIME_MAX_PROCS`; unconfigured isolation restricts execution to `super_admin`), `runtime.service.js` (ports `4100-4999`, `/projects/app/:key/` reverse-proxy/static preview), `pm_` public share pages, and `/admin/projects` dual-tab governance + module snapshots (`data/project-snapshots/`).
+  - **`projects` domain (`server/features/projects/`)**: dual-mode PM workspace (`/projects`, `/projects/:id`), 16 `pm_*` tables, project-level RBAC + site RBAC (`projects.access`/`create`/`manage`/`deploy`), `pm.service.js`, `automation.service.js`, `ai-assistant.service.js`, `devops.service.js`, `managed-runtime.core.js` (unified `runIsolatedCommandAsync` for git/npm/build/sys-runtime, reserved env blocking `isReservedEnvKey`, verifiable OS isolation gate `isOsIsolationConfigured` rejecting self UID and unverified container flags, `PROJECT_RUNTIME_ISOLATED`, `PROJECT_RUNTIME_UID`/`GID`, `PROJECT_RUNTIME_MAX_MEMORY_MB`, `PROJECT_RUNTIME_MAX_PROCS`; unconfigured isolation restricts execution to `super_admin`), `runtime.service.js` (ports `4100-4999`, `/projects/app/:key/` reverse-proxy/static preview), `pm_` public share pages, and `/admin/projects` dual-tab governance + module snapshots (`data/project-snapshots/`).
   - **`ai-image` domain (`server/features/ai-image/`)**: 20 providers use `safeAxios` (cloud: permanent `safeLookup` + `maxRedirects: 0`, ignores `ALLOW_PRIVATE_AI_ENDPOINTS`) or `localSafeAxios` (`comfyui.js` only, gated by `ALLOWED_LOCAL_AI_HOSTS`).
   - **`auth` domain (`server/features/auth/`)**: encrypted `totp_secret`, `timingSafeEqual`, and atomic `INSERT OR IGNORE` replay protection in `totp_used_steps` (fail-closed on persistence failure).
 - **Peripheral layer (`server/peripheral/`)**:
@@ -69,7 +69,7 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
 ## File Patterns
 
 - `.gitignore` uses whitelist mode (`scripts/`, `tests/`, and `.github/` are tracked; Python deploy scripts like `deploy.py` are ignored by default)
-- CI workflow: `.github/workflows/ci.yml` runs `npm ci`, `npm test` (166 tests across 28 files), ESLint, strict server `no-unused-vars`/`no-undef`, and `npm audit --omit=dev` on Ubuntu + Node.js 22
+- CI workflow: `.github/workflows/ci.yml` runs `npm ci`, `npm test` (168 tests across 29 files), ESLint, strict server `no-unused-vars`/`no-undef`, and `npm audit --omit=dev` on Ubuntu + Node.js 22
 - Sensitive files excluded: `*.key`, `*.pem`, `config.json`, `security-config.json`, `.env`, `.env.*`, `.session_secret`, `.dev_encryption_key`
 - Database file: `database.sqlite` (excluded from git)
 - Upload directory: `public/uploads/` (excluded except `dynamics/.gitkeep`)

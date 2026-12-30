@@ -21,7 +21,7 @@ const DEFAULT_LARGE_BODY_PATHS = [
   '/api/v1/articles'
 ];
 
-const OFFICE_EVAL_PREFIXES = ['/office', '/spreadsheet', '/admin/spreadsheets', '/share'];
+const OFFICE_EVAL_PREFIXES = ['/office', '/spreadsheet', '/admin/spreadsheets'];
 
 function isOfficeEvalPath(p) {
   const pathStr = String(p || '');

@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const net = require('net');
+const { spawn } = require('child_process');
 const appRoot = require('../../core/infra/app-root');
 const { esc } = require('../../core/utils/common');
 
@@ -30,6 +31,28 @@ const SAFE_HOST_ENV_KEYS = [
   'LANG', 'LC_ALL',
   'NODE_ENV', 'APPDATA', 'LOCALAPPDATA'
 ];
+
+const RESERVED_ENV_KEYS = new Set([
+  'PATH', 'PATHEXT',
+  'NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS',
+  'NODE_REDIRECT_WARNINGS', 'NODE_DEBUG',
+  'UV_THREADPOOL_SIZE', 'ELECTRON_RUN_AS_NODE',
+  'SYSTEMROOT', 'COMSPEC', 'SHELL',
+  'HOME', 'USERPROFILE', 'TMP', 'TEMP',
+  'APPDATA', 'LOCALAPPDATA',
+  'IFS', 'ENV', 'BASH_ENV', 'PROMPT_COMMAND'
+]);
+
+const RESERVED_ENV_PREFIXES = [
+  'LD_', 'DYLD_', 'GIT_', 'NPM_CONFIG_', 'YARN_', 'PNPM_'
+];
+
+function isReservedEnvKey(key) {
+  const norm = String(key || '').trim().toUpperCase();
+  if (!norm) return true;
+  if (RESERVED_ENV_KEYS.has(norm)) return true;
+  return RESERVED_ENV_PREFIXES.some(prefix => norm.startsWith(prefix));
+}
 
 const SENSITIVE_PROXY_HEADERS = [
   'cookie',
@@ -82,7 +105,7 @@ function buildSafeChildEnv(envMap = {}, extra = {}) {
   }
   if (envMap && typeof envMap === 'object') {
     for (const [k, v] of Object.entries(envMap)) {
-      if (v !== undefined && v !== null) {
+      if (v !== undefined && v !== null && !isReservedEnvKey(k)) {
         safeEnv[k] = String(v);
       }
     }
@@ -334,12 +357,32 @@ function parsePositiveIntEnv(key) {
   return val > 0 ? val : null;
 }
 
+function isRunningInContainer() {
+  if (process.platform === 'win32') return false;
+  try {
+    if (fs.existsSync('/.dockerenv') || fs.existsSync('/run/.containerenv')) return true;
+    if (fs.existsSync('/proc/1/cgroup')) {
+      const cgroup = fs.readFileSync('/proc/1/cgroup', 'utf8');
+      if (/docker|kubepods|containerd|lxc|podman/i.test(cgroup)) return true;
+    }
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
+function getValidatedRuntimeUid() {
+  if (process.platform === 'win32') return null;
+  const uid = parsePositiveIntEnv('PROJECT_RUNTIME_UID');
+  if (uid === null || uid <= 0) return null;
+  if (typeof process.getuid === 'function' && uid === process.getuid()) return null;
+  return uid;
+}
+
 /**
- * 是否已显式配置操作系统级隔离（容器隔离标记或 Linux 低权限独立 UID）
+ * 是否已显式配置并可验证操作系统级隔离（容器环境特征或非自身低权限 UID）
  */
 function isOsIsolationConfigured() {
-  if (process.env.PROJECT_RUNTIME_ISOLATED === '1') return true;
-  if (process.platform !== 'win32' && parsePositiveIntEnv('PROJECT_RUNTIME_UID') !== null) return true;
+  if (process.platform !== 'win32' && getValidatedRuntimeUid() !== null) return true;
+  if (process.env.PROJECT_RUNTIME_ISOLATED === '1' && isRunningInContainer()) return true;
   return false;
 }
 
@@ -355,15 +398,12 @@ function canExecuteProjectCode(user) {
 }
 
 /**
- * 构造带内存上限（NODE_OPTIONS --max-old-space-size）与可选低权限 UID/GID 的 spawn 参数
+ * 构造带受控内存上限（强制覆写 NODE_OPTIONS）与可选非自身低权限 UID/GID 的 spawn 参数
  */
 function buildIsolatedSpawnOptions(projectDir, childEnv = {}) {
   const memMb = Math.max(64, Math.min(1024, parseInt(process.env.PROJECT_RUNTIME_MAX_MEMORY_MB, 10) || 256));
   const env = Object.assign({}, childEnv);
-  const existingNodeOpts = String(env.NODE_OPTIONS || '').trim();
-  if (!existingNodeOpts.includes('--max-old-space-size')) {
-    env.NODE_OPTIONS = (existingNodeOpts ? existingNodeOpts + ' ' : '') + `--max-old-space-size=${memMb}`;
-  }
+  env.NODE_OPTIONS = `--max-old-space-size=${memMb}`;
   const opts = {
     cwd: projectDir,
     env,
@@ -371,12 +411,57 @@ function buildIsolatedSpawnOptions(projectDir, childEnv = {}) {
     stdio: ['ignore', 'pipe', 'pipe']
   };
   if (process.platform !== 'win32') {
-    const uid = parsePositiveIntEnv('PROJECT_RUNTIME_UID');
+    const uid = getValidatedRuntimeUid();
     const gid = parsePositiveIntEnv('PROJECT_RUNTIME_GID');
     if (uid !== null) opts.uid = uid;
     if (gid !== null) opts.gid = gid;
   }
   return opts;
+}
+
+/**
+ * 统一隔离命令执行器（供 Git 拉取、npm 构建与系统模块部署共同复用）
+ */
+function runIsolatedCommandAsync(bin, args, cwd, env, onLine, timeoutMs = 120000, opts = {}) {
+  const maxOutputBytes = Math.max(16 * 1024, Number(opts.maxOutputBytes) || 1024 * 1024);
+  return new Promise((resolve, reject) => {
+    const spec = resolveSpawnSpec(bin, args);
+    const spawnOpts = buildIsolatedSpawnOptions(cwd, env);
+    const child = spawn(spec.cmd, spec.args, spawnOpts);
+    let combined = '';
+    let truncated = false;
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+      reject(new Error(`命令超时 (${timeoutMs}ms): ${bin} ${args.join(' ')}`));
+    }, timeoutMs);
+
+    const handleChunk = chunk => {
+      const text = chunk.toString('utf8');
+      if (combined.length < maxOutputBytes) {
+        const remain = maxOutputBytes - combined.length;
+        if (text.length <= remain) {
+          combined += text;
+        } else {
+          combined += text.slice(0, remain);
+          truncated = true;
+        }
+      }
+      if (onLine) {
+        for (const line of text.split(/\r?\n/)) {
+          if (line.trim()) onLine(line);
+        }
+      }
+    };
+    child.stdout.on('data', handleChunk);
+    child.stderr.on('data', handleChunk);
+    child.on('error', err => { clearTimeout(timer); reject(err); });
+    child.on('exit', code => {
+      clearTimeout(timer);
+      const output = truncated ? (combined + '\n...[输出已截断]') : combined.trim();
+      if (code === 0) resolve(output);
+      else reject(new Error(`命令退出码 ${code}: ${output.slice(-500)}`));
+    });
+  });
 }
 
 module.exports = {
@@ -387,8 +472,12 @@ module.exports = {
   FORBIDDEN_CMD_RE,
   MIME_MAP,
   SANDBOX_CSP,
+  isReservedEnvKey,
+  isRunningInContainer,
+  getValidatedRuntimeUid,
   buildSafeChildEnv,
   buildIsolatedSpawnOptions,
+  runIsolatedCommandAsync,
   isOsIsolationConfigured,
   canExecuteProjectCode,
   resolveSpawnSpec,

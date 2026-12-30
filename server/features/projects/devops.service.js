@@ -11,12 +11,11 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
 const { queryAll, queryOne, saveDatabase } = require('../../core/db/database');
 const { encrypt, decryptStrict } = require('../../core/infra/crypto-secure');
 const appRoot = require('../../core/infra/app-root');
 const runtimeService = require('./runtime.service');
-const { buildSafeChildEnv, resolveSpawnSpec } = require('./managed-runtime.core');
+const { buildSafeChildEnv, isReservedEnvKey, runIsolatedCommandAsync } = require('./managed-runtime.core');
 
 const SNAPSHOT_DIR = path.join(appRoot.projectRoot, 'data', 'project-snapshots');
 
@@ -110,31 +109,7 @@ function subscribeDeployLogs(db, projectId, deployId, res) {
 }
 
 function runCommandAsync(bin, args, cwd, env, onLine, timeoutMs = 120000) {
-  return new Promise((resolve, reject) => {
-    const { cmd, args: resolvedArgs } = resolveSpawnSpec(bin, args);
-    const child = spawn(cmd, resolvedArgs, { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
-    let combined = '';
-    const timer = setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
-      reject(new Error(`命令超时 (${timeoutMs}ms): ${bin} ${args.join(' ')}`));
-    }, timeoutMs);
-
-    const handleChunk = chunk => {
-      const text = chunk.toString('utf8');
-      combined += text;
-      for (const line of text.split(/\r?\n/)) {
-        if (line.trim() && onLine) onLine(line);
-      }
-    };
-    child.stdout.on('data', handleChunk);
-    child.stderr.on('data', handleChunk);
-    child.on('error', err => { clearTimeout(timer); reject(err); });
-    child.on('exit', code => {
-      clearTimeout(timer);
-      if (code === 0) resolve(combined.trim());
-      else reject(new Error(`命令退出码 ${code}: ${combined.slice(-500)}`));
-    });
-  });
+  return runIsolatedCommandAsync(bin, args, cwd, env, onLine, timeoutMs);
 }
 
 // ============ 加密环境变量 ============
@@ -149,6 +124,9 @@ function setEnvVar(db, projectId, envKey, envValue, scope = 'prod', userId = nul
   const key = String(envKey || '').trim().toUpperCase();
   if (!/^[A-Z_][A-Z0-9_]{0,63}$/.test(key)) {
     throw Object.assign(new Error('环境变量名仅允许大写字母/数字/下划线，且不能以数字开头'), { status: 400 });
+  }
+  if (isReservedEnvKey(key)) {
+    throw Object.assign(new Error(`保留的系统环境变量名 ${key} 禁止覆写`), { status: 400 });
   }
   const safeScope = ['dev', 'staging', 'prod'].includes(scope) ? scope : 'prod';
   const enc = encrypt(String(envValue ?? ''));
@@ -393,6 +371,7 @@ module.exports = {
   startDeployment,
   subscribeDeployLogs,
   listRepoCommits,
+  runCommandAsync,
   createModuleSnapshot,
   restoreModuleSnapshot
 };

@@ -705,6 +705,9 @@ test('round-6 external-review fixes: runtime exec gate, no global SSRF bypass, W
   assert.doesNotMatch(normalCsp, /script-src[^;]*data:/);
   assert.doesNotMatch(normalCsp, /worker-src[^;]*data:/);
   assert.match(getCsp('/office/1'), /script-src[^;]*'unsafe-eval'/);
+  assert.doesNotMatch(getCsp('/share/abc'), /script-src[^;]*'unsafe-eval'/);
+  assert.doesNotMatch(getCsp('/share/abc/embed'), /script-src[^;]*'unsafe-eval'/);
+  assert.doesNotMatch(getCsp('/share/pm_demo'), /script-src[^;]*'unsafe-eval'/);
 
   // P2: complete WebP/WAV RIFF subtype check
   const { validateMagicBytes } = require('../server/core/utils/file-validator');
@@ -743,4 +746,123 @@ test('round-6 external-review fixes: runtime exec gate, no global SSRF bypass, W
   const brokenDb = { run() { throw new Error('disk full'); }, get() { return null; } };
   assert.equal(verifyTOTP(makeOtp(sFail), sFail, 1, brokenDb), false, 'must fail closed when replay DB fails');
   _clearMemoryUsedSteps();
+});
+
+test('round-7 external-review fixes: unified build isolation, reserved env blocking, streaming batch upload limit, /share CSP, secure scaffolder', async () => {
+  const http = require('node:http');
+  const os = require('node:os');
+  const express = require('express');
+  const multer = require('multer');
+  const rtCore = require('../server/features/projects/managed-runtime.core');
+  const devops = require('../server/features/projects/devops.service');
+
+  // P0/P1: reserved env keys rejected in both setEnvVar() and buildSafeChildEnv()
+  for (const k of ['PATH', 'NODE_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'GIT_SSH_COMMAND', 'NPM_CONFIG_SCRIPT_SHELL']) {
+    assert.equal(rtCore.isReservedEnvKey(k), true, `${k} must be reserved`);
+  }
+  assert.equal(rtCore.isReservedEnvKey('MY_APP_TOKEN'), false);
+
+  const mergedEnv = rtCore.buildSafeChildEnv({
+    PATH: '/evil/bin',
+    NODE_OPTIONS: '--require=/tmp/evil.js',
+    LD_PRELOAD: '/tmp/evil.so',
+    GIT_SSH_COMMAND: 'id',
+    MY_APP_TOKEN: 'ok-123'
+  });
+  assert.equal(mergedEnv.MY_APP_TOKEN, 'ok-123');
+  assert.notEqual(mergedEnv.PATH, '/evil/bin');
+  assert.equal(mergedEnv.NODE_OPTIONS, undefined);
+  assert.equal(mergedEnv.LD_PRELOAD, undefined);
+  assert.equal(mergedEnv.GIT_SSH_COMMAND, undefined);
+
+  const spOpts = rtCore.buildIsolatedSpawnOptions(os.tmpdir(), { NODE_OPTIONS: '--require=/evil.js', FOO: '1' });
+  assert.doesNotMatch(spOpts.env.NODE_OPTIONS, /--require/);
+  assert.match(spOpts.env.NODE_OPTIONS, /^--max-old-space-size=\d+$/);
+
+  const mockDb = { run() { throw new Error('should not write reserved env'); } };
+  assert.throws(() => devops.setEnvVar(mockDb, 1, 'NODE_OPTIONS', '--require=x'), (err) => err && err.status === 400);
+  assert.throws(() => devops.setEnvVar(mockDb, 1, 'PATH', '/evil'), (err) => err && err.status === 400);
+  assert.throws(() => devops.setEnvVar(mockDb, 1, 'GIT_SSH_COMMAND', 'evil'), (err) => err && err.status === 400);
+
+  // P0: devops & sys-runtime build commands both delegate to unified runIsolatedCommandAsync (no naked spawn)
+  const devopsSrc = fs.readFileSync(path.join(ROOT, 'server/features/projects/devops.service.js'), 'utf8');
+  const sysRtSrc = fs.readFileSync(path.join(ROOT, 'server/features/projects/sys-runtime.service.js'), 'utf8');
+  assert.match(devopsSrc, /runIsolatedCommandAsync\s*\(/);
+  assert.doesNotMatch(devopsSrc, /\bspawn\s*\(/);
+  assert.match(sysRtSrc, /runIsolatedCommandAsync\s*\(/);
+  for (const m of sysRtSrc.matchAll(/\bspawn\s*\(([^;]+)\);/g)) {
+    assert.match(m[1], /buildIsolatedSpawnOptions\s*\(/, 'every spawn in sys-runtime must use buildIsolatedSpawnOptions');
+  }
+
+  // Verify runIsolatedCommandAsync executes with forced NODE_OPTIONS
+  const out = await devops.runCommandAsync('node', ['-e', 'console.log(process.env.NODE_OPTIONS)'], os.tmpdir(), rtCore.buildSafeChildEnv({ NODE_OPTIONS: '--require=/nope' }), null, 10000);
+  assert.match(out, /^--max-old-space-size=\d+$/);
+
+  // P0: isOsIsolationConfigured rejects self UID on POSIX and unverified container flag
+  const prevIso = process.env.PROJECT_RUNTIME_ISOLATED;
+  const prevUid = process.env.PROJECT_RUNTIME_UID;
+  try {
+    delete process.env.PROJECT_RUNTIME_UID;
+    process.env.PROJECT_RUNTIME_ISOLATED = '1';
+    if (!rtCore.isRunningInContainer()) {
+      assert.equal(rtCore.isOsIsolationConfigured(), false, 'PROJECT_RUNTIME_ISOLATED=1 alone without container must not claim isolation');
+    }
+    if (process.platform !== 'win32' && typeof process.getuid === 'function') {
+      process.env.PROJECT_RUNTIME_ISOLATED = '0';
+      process.env.PROJECT_RUNTIME_UID = String(process.getuid());
+      assert.equal(rtCore.getValidatedRuntimeUid(), null, 'same UID as host process must be rejected');
+      assert.equal(rtCore.isOsIsolationConfigured(), false);
+    }
+  } finally {
+    if (prevIso !== undefined) process.env.PROJECT_RUNTIME_ISOLATED = prevIso;
+    else delete process.env.PROJECT_RUNTIME_ISOLATED;
+    if (prevUid !== undefined) process.env.PROJECT_RUNTIME_UID = prevUid;
+    else delete process.env.PROJECT_RUNTIME_UID;
+  }
+
+  // P1: streaming bounded storage aborts oversized batch mid-stream and leaves 0 residual files
+  const { createBoundedDiskStorage } = require('../server/features/admin/routes/upload');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wangzhan-bounded-'));
+  const boundedUpload = multer({
+    storage: createBoundedDiskStorage({
+      destination: (_req, _file, cb) => cb(null, tmpDir),
+      filename: (_req, file, cb) => cb(null, `${Date.now()}-${Math.random().toString(36).slice(2)}-${file.originalname}`),
+      maxTotalBytes: 120 * 1024
+    }),
+    limits: { fileSize: 100 * 1024, files: 10 }
+  });
+  const app = express();
+  app.post('/upload', (req, res) => {
+    boundedUpload.array('chapter_files', 10)(req, res, (err) => {
+      if (err) {
+        return res.status(err.status || 400).json({ code: err.code || '', error: err.message });
+      }
+      return res.json({ count: (req.files || []).length });
+    });
+  });
+  const server = http.createServer(app);
+  await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  try {
+    const port = server.address().port;
+    const form = new FormData();
+    const chunk60k = Buffer.alloc(60 * 1024, 0x61);
+    form.append('chapter_files', new Blob([chunk60k], { type: 'text/plain' }), 'c1.txt');
+    form.append('chapter_files', new Blob([chunk60k], { type: 'text/plain' }), 'c2.txt');
+    form.append('chapter_files', new Blob([chunk60k], { type: 'text/plain' }), 'c3.txt');
+    const resp = await fetch(`http://127.0.0.1:${port}/upload`, { method: 'POST', body: form });
+    assert.equal(resp.status, 413);
+    const body = await resp.json();
+    assert.equal(body.code, 'LIMIT_BATCH_TOTAL_SIZE');
+    const remaining = fs.readdirSync(tmpDir);
+    assert.deepEqual(remaining, [], 'aborted batch must leave 0 files on disk');
+  } finally {
+    await new Promise(resolve => { server.close(resolve); });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // P2: scaffolder defaults to authenticated + permission + CSRF protected routes
+  const scaffolderSrc = fs.readFileSync(path.join(ROOT, 'scripts/new-feature.js'), 'utf8');
+  assert.match(scaffolderSrc, /isAuthenticated/);
+  assert.match(scaffolderSrc, /hasFrontendPermission/);
+  assert.match(scaffolderSrc, /doubleSubmitCookie/);
 });

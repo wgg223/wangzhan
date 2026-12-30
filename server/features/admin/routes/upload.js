@@ -6,6 +6,7 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { Transform } = require('stream');
 const { publicDir, backupDir } = require('../../../core/infra/app-root');
 const { validateMagicBytesFile } = require('../../../core/utils/file-validator');
 const fsSafe = require('../../../core/utils/fs-safe');
@@ -137,8 +138,148 @@ const imageUpload = multer({
   }
 });
 
-// 小说文件上传（仅允许 TXT / JSON）
-const novelStorage = multer.diskStorage({
+function formatByteLimit(bytes) {
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))}MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))}KB`;
+}
+
+/**
+ * 带流式实时总量限制的 Multer StorageEngine：
+ * 在每个 data chunk 写入前累计当前请求已接收字节数，一旦超出 maxTotalBytes
+ * 立即中止写入并清理本次请求已创建/半写文件，避免先落盘 500MB 再拒绝。
+ */
+function createBoundedDiskStorage({ destination, filename, maxTotalBytes }) {
+  const limitBytes = Number(maxTotalBytes) || (50 * 1024 * 1024);
+
+  function cleanupTracked(paths) {
+    if (!Array.isArray(paths)) return;
+    for (const p of paths) {
+      if (p) fsSafe.safeUnlinkSync(p);
+    }
+  }
+
+  return {
+    _handleFile(req, file, cb) {
+      if (!req._batchTrackedPaths) req._batchTrackedPaths = [];
+      if (typeof req._batchUploadBytes !== 'number') req._batchUploadBytes = 0;
+
+      if (req._batchAborted) {
+        const err = req._batchAbortError || Object.assign(
+          new Error(`单次批量上传总大小超出 ${formatByteLimit(limitBytes)} 上限`),
+          { code: 'LIMIT_BATCH_TOTAL_SIZE', status: 413 }
+        );
+        file.stream.resume();
+        return cb(err);
+      }
+
+      destination(req, file, (destErr, destDir) => {
+        if (destErr) return cb(destErr);
+        filename(req, file, (nameErr, fname) => {
+          if (nameErr) return cb(nameErr);
+          if (req._batchAborted) {
+            const err = req._batchAbortError || Object.assign(
+              new Error(`单次批量上传总大小超出 ${formatByteLimit(limitBytes)} 上限`),
+              { code: 'LIMIT_BATCH_TOTAL_SIZE', status: 413 }
+            );
+            file.stream.resume();
+            return cb(err);
+          }
+
+          const finalPath = path.join(destDir, fname);
+          req._batchTrackedPaths.push(finalPath);
+          const outStream = fs.createWriteStream(finalPath);
+          let fileBytes = 0;
+          let settled = false;
+
+          const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            req._batchAborted = true;
+            if (!req._batchAbortError) req._batchAbortError = err;
+            try { file.stream.unpipe(counter); } catch (e) { /* ignore */ }
+            try { counter.unpipe(outStream); } catch (e) { /* ignore */ }
+            try { file.stream.resume(); } catch (e) { /* ignore */ }
+            const finishCleanup = () => {
+              cleanupTracked(req._batchTrackedPaths);
+              req._batchTrackedPaths.length = 0;
+              cb(err);
+            };
+            if (outStream.closed || outStream.destroyed) {
+              setImmediate(() => {
+                cleanupTracked(req._batchTrackedPaths);
+                req._batchTrackedPaths.length = 0;
+                cb(err);
+              });
+              return;
+            }
+            outStream.once('close', finishCleanup);
+            try { outStream.destroy(); } catch (e) { finishCleanup(); }
+          };
+
+          const counter = new Transform({
+            transform(chunk, _enc, done) {
+              if (req._batchAborted) {
+                return done(req._batchAbortError || Object.assign(
+                  new Error(`单次批量上传总大小超出 ${formatByteLimit(limitBytes)} 上限`),
+                  { code: 'LIMIT_BATCH_TOTAL_SIZE', status: 413 }
+                ));
+              }
+              req._batchUploadBytes += chunk.length;
+              fileBytes += chunk.length;
+              if (req._batchUploadBytes > limitBytes) {
+                const limitErr = Object.assign(
+                  new Error(`单次批量上传总大小超出 ${formatByteLimit(limitBytes)} 上限`),
+                  { code: 'LIMIT_BATCH_TOTAL_SIZE', status: 413 }
+                );
+                req._batchAborted = true;
+                req._batchAbortError = limitErr;
+                return done(limitErr);
+              }
+              done(null, chunk);
+            }
+          });
+
+          file.stream.on('error', fail);
+          counter.on('error', fail);
+          outStream.on('error', fail);
+          outStream.on('finish', () => {
+            if (settled) return;
+            if (req._batchAborted) {
+              return fail(req._batchAbortError || Object.assign(
+                new Error(`单次批量上传总大小超出 ${formatByteLimit(limitBytes)} 上限`),
+                { code: 'LIMIT_BATCH_TOTAL_SIZE', status: 413 }
+              ));
+            }
+            settled = true;
+            cb(null, {
+              destination: destDir,
+              filename: fname,
+              path: finalPath,
+              size: fileBytes
+            });
+          });
+
+          file.stream.pipe(counter).pipe(outStream);
+        });
+      });
+    },
+    _removeFile(req, file, cb) {
+      const target = file && file.path;
+      if (!target) return cb(null);
+      fs.unlink(target, (err) => {
+        if (err && err.code !== 'ENOENT') return cb(err);
+        return cb(null);
+      });
+    }
+  };
+}
+
+// 小说文件上传（仅允许 TXT / JSON，流式实时限制整批总体积 ≤50MB）
+const MAX_NOVEL_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_NOVEL_BATCH_FILES = 50;
+const MAX_NOVEL_BATCH_TOTAL_BYTES = 50 * 1024 * 1024;
+
+const novelStorage = createBoundedDiskStorage({
   destination: function (req, file, cb) {
     const uploadDir = path.join(publicDir, 'uploads', 'novels');
     if (!fs.existsSync(uploadDir)) {
@@ -150,12 +291,9 @@ const novelStorage = multer.diskStorage({
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
     const ext = getFileExtension(file.originalname);
     cb(null, file.fieldname + '-' + uniqueSuffix + ext);
-  }
+  },
+  maxTotalBytes: MAX_NOVEL_BATCH_TOTAL_BYTES
 });
-
-const MAX_NOVEL_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_NOVEL_BATCH_FILES = 50;
-const MAX_NOVEL_BATCH_TOTAL_BYTES = 50 * 1024 * 1024;
 
 const novelUpload = multer({
   storage: novelStorage,
@@ -323,5 +461,6 @@ module.exports = {
   MAX_NOVEL_FILE_BYTES,
   MAX_NOVEL_BATCH_FILES,
   MAX_NOVEL_BATCH_TOTAL_BYTES,
+  createBoundedDiskStorage,
   verifyUploadedMagicBytes
 };
