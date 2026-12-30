@@ -2,7 +2,8 @@
 
 > **审查对象**：`this-web`（`d:\桌面\wangzhan`）  
 > **报告日期**：2026-12-30  
-> **覆盖范围**：第一轮全局审查修复（Phase 1–3）+ 第二轮深度复审与安全封堵 + 第三轮上传补盲、热路径性能优化与服务端零 `no-unused-vars` 清理 + 第四轮 Zip-Bomb 防护、2FA 持久化防重放、索引补齐与去重 + 第五轮 20 个 AI 生图 Provider 全量 SSRF 防护与 `settings.js` 子路由拆分 + 第六轮外部复核 P0–P2 全量闭环（运行时门控、SSRF 配置解耦、小说上传限额清理、生产 Session fail-closed、原子 2FA、WebP/WAV 魔数、CSP 与大请求体收紧、三大路由拆分、`tests/` 纳入 Git 与 GitHub Actions CI）  
+> **最新发布**：`v2026.12.30-2`（CI 修复同步至 `2f7eafc`，GitHub Actions 实测全绿：[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)）  
+> **覆盖范围**：第一轮全局审查修复（Phase 1–3）+ 第二轮深度复审与安全封堵 + 第三轮上传补盲、热路径性能优化与服务端零 `no-unused-vars` 清理 + 第四轮 Zip-Bomb 防护、2FA 持久化防重放、索引补齐与去重 + 第五轮 20 个 AI 生图 Provider 全量 SSRF 防护与 `settings.js` 子路由拆分 + 第六轮外部复核 P0–P2 全量闭环（运行时门控、SSRF 配置解耦、小说上传限额清理、生产 Session fail-closed、原子 2FA、WebP/WAV 魔数、CSP 与大请求体收紧、三大路由拆分、`tests/` / `scripts/` / `.github/` 纳入 Git 与 GitHub Actions CI）  
 > **历史对照**：初版问题清单保留在 `docs/global-audit-report.md`（未覆盖）。
 
 ---
@@ -11,10 +12,11 @@
 
 | 校验维度 | 实测命令 | 当前结果 |
 | --- | --- | --- |
-| 单元测试与回归测试 | `npm test` | **166 / 166 全部通过**（`TEST_EXIT:0`，`tests/` 已解除忽略并纳入 Git，CI 自动验证） |
+| 单元测试与回归测试 | `npm test` | **166 / 166 全部通过**（28 个测试文件，`TEST_EXIT:0`；`tests/` 与 `scripts/` 已纳入 Git，CI 自动验证） |
 | 全仓 ESLint 错误检查 | `npm run lint -- --quiet` | **0 错误**（`LINT_EXIT:0`，覆盖 `server/`、`scripts/`、`public/js/`、`tests/`） |
-| 服务端未使用变量检查 | `npx eslint server/ --ext .js --rule "no-unused-vars: error" --quiet` | **0 未使用变量**（`UNUSED_EXIT:0`） |
+| 服务端未使用变量检查 | `npx eslint server/ --ext .js --rule "no-unused-vars: error" --rule "no-undef: error" --quiet` | **0 错误 / 0 未使用变量**（`UNUSED_EXIT:0`） |
 | 生产依赖审计与锁文件 | `npm audit --omit=dev` / `npm install --package-lock-only` | **0 漏洞**，`package-lock.json` 与 `package.json` 完全同步（已清除 `jsonwebtoken` 与 `reveal.js`） |
+| GitHub Actions CI | Ubuntu + Node.js 22 | **全绿通过**（[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)） |
 
 ---
 
@@ -96,7 +98,11 @@
   - **P2 原子化 2FA 防重放**：`two-factor-auth.service.js` 改为 `INSERT OR IGNORE` + `changes()` 原子抢占，持久化失败直接 fail-closed 返回 `false`。
   - **P2 WebP/WAV 子类型魔数校验**：`file-validator.js` 校验 RIFF 偏移 8–11 字节（`WEBP` vs `WAVE`），阻止互换伪装。
   - **P2 请求体分级收紧与 Stage-1 CSP 收紧**：`app-shell.js` 将 `/api/v1` 收紧为 `/api/v1/articles` 并限定写方法（`POST`/`PUT`/`PATCH`）及严格路径边界；全站 `script-src`/`worker-src` 移除 `data:`，且仅在 `/office`/`/spreadsheet`/`/admin/spreadsheets`/`/share` 保留 `'unsafe-eval'`。
-  - **测试与 CI 透明度**：`.gitignore` 放行 `!/tests/` 与 `!/.github/`，新增 `.github/workflows/ci.yml` 自动执行 `npm ci`、`npm test`、`npm run lint`、严格服务端检查与 `npm audit --omit=dev`；同步修正 `README.md`、`AGENTS.md` 测试数量。
+  - **三大超大路由模块化拆分**：
+    - `server/features/image-share/image-share.routes.js`：1,572 行 → 249 行（拆出 `routes/{shared,user.routes,api.routes}.js`）；
+    - `server/features/office/spreadsheet.routes.js`：1,793 行 → 283 行（拆出 `routes/{shared,io.routes,collab.routes,admin-ai.routes}.js`）；
+    - `server/features/ai-chat/ai-chat.routes.js`：3,668 行 → 1,621 行（拆出 `routes/{shared,media-prefs,worldbook-memory,roles-models,image-presets,workshop-transfer,scale-extensions}.routes.js`）。
+  - **测试与 CI 透明度**：`.gitignore` 放行 `!/tests/`、`!/scripts/` 与 `!/.github/`，新增 `.github/workflows/ci.yml`（随 `b3ba2e4` / `2f7eafc` 修复 YAML 块标量与脚手架跟踪）自动执行 `npm ci`、`npm test`、`npm run lint`、严格服务端检查与 `npm audit --omit=dev`；实测 GitHub Actions 全绿（[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)）。
 
 ---
 
@@ -148,9 +154,10 @@
 - **AI 聊天与生图**：`server/features/ai-chat/ai-chat.routes.js`、`server/features/ai-chat/services/characters.js`、`server/features/ai-chat/services/index.js`、`server/features/ai-chat/services/provider.js`、`server/features/ai-chat/services/regex.js`、`server/features/ai-chat/services/transfer-pack.js`、`server/features/ai-chat/services/tts.js`、`server/features/ai-image/prompt-enhance.service.js`、`server/features/ai-image/services/runninghub-workflow.js`
 - **内容、办公、图片与 API**：`server/features/content/share.routes.js`、`server/features/image-share/image-share.routes.js`、`server/features/image-share/media-utils.js`、`server/features/office/doc-html-renderer.js`、`server/features/office/docx-export.js`、`server/features/office/spreadsheet-import.js`、`server/features/office/spreadsheet.routes.js`、`server/peripheral/api-v1/images.js`、`server/peripheral/api-v1/messages.js`
 - **后台管理与托管项目**：`server/features/admin/routes/image-share.js`、`server/features/admin/routes/media.js`、`server/features/admin/routes/music.js`、`server/features/admin/routes/novels.js`、`server/features/admin/routes/reset.js`、`server/features/admin/routes/settings.js`、`server/features/admin/routes/upload.js`、`server/features/admin/routes/users.js`、`server/features/projects/managed-runtime.core.js`、`server/features/projects/devops.service.js`、`server/features/projects/ai-assistant.service.js`
-- **测试与依赖**：`tests/global-audit-fixes.test.js`、`tests/site-browser-fixes.test.js`、`tests/site-theme.test.js`、`package.json`、`package-lock.json`
+- **测试、工程与依赖**：`.gitignore`、`.github/workflows/ci.yml`、`scripts/new-feature.js`、`tests/global-audit-fixes.test.js`、`tests/site-browser-fixes.test.js`、`tests/site-theme.test.js`、`package.json`、`package-lock.json`
+- **拆分新增子路由**：`server/features/admin/routes/settings-{backup,oauth}.js`、`server/features/image-share/routes/{shared,user.routes,api.routes}.js`、`server/features/office/routes/{shared,io.routes,collab.routes,admin-ai.routes}.js`、`server/features/ai-chat/routes/{shared,media-prefs,worldbook-memory,roles-models,image-presets,workshop-transfer,scale-extensions}.routes.js`
 
 ### 4.2 后续中长期架构演进建议（非安全缺陷，未纳入本轮）
 1. **后台设置路由渐进归位**：`server/features/admin/routes/settings.js` 与 `settings-{basic,appearance,smtp,agreement,popup}.js` 可按职责逐步拆分合并；重构时需保留 `/admin/settings`（CDN 与高级总览）入口以兼容 `public/js/admin.js` 侧栏导航。
-2. **超大单文件按子域拆分**：`ai-chat.routes.js`（3668 行）、`spreadsheet.routes.js`（1793 行）、`image-share.routes.js`（1572 行）建议后续按子功能拆分为独立子 Router，降低维护与权限审查成本。
-3. **限流器共享存储**：如未来从单机扩展为多进程 PM2 集群或分布式部署，可将限流窗口迁移至共享存储（Redis/SQLite；2FA `usedSteps` 防重放已在第四轮完成 SQLite 持久化）。
+2. **持续拆解剩余主路由与前端依赖图**：三大超大路由（`image-share`、`spreadsheet`、`ai-chat`）已完成第一轮子模块拆分，后续可继续拆解 `ai-chat.routes.js`（1,621 行）剩余的聊天流式主路由，并在完成依赖图梳理后拆分前端大体积 JS/CSS。
+3. **限流器共享存储与多租户容器隔离**：如未来从单机扩展为多进程 PM2 集群或分布式部署，可将限流窗口迁移至共享存储（Redis/SQLite；2FA `usedSteps` 防重放已在第四轮完成 SQLite 持久化）；如需向普通项目成员开放不可信代码自动运行，必须在生产侧补齐独立容器/低权限系统用户/出站防火墙隔离。

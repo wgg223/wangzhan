@@ -1,6 +1,56 @@
 # 更新日志（Changelog）
 
-> 详细版本历史见 [README.md](./README.md)「版本历史」章节。
+> 详细版本历史见 [README.md](./README.md)「近期版本历史」章节。
+
+## v2026.12.30-2 (2026-12-30)
+
+**安全加固：外部审查 P0–P2 安全边界全量闭环 ｜ 架构拆分：三大超大路由模块化 ｜ 工程化：测试套件与 GitHub Actions CI 上线**
+
+- **P0–P2 安全边界闭环**：
+  - **托管项目运行时 OS 隔离门控与配额**：`server/features/projects/managed-runtime.core.js` 新增 `isOsIsolationConfigured`、`canExecuteProjectCode`、`buildIsolatedSpawnOptions`（注入 `--max-old-space-size` 与 POSIX 低权限 `uid`/`gid`）及并发上限 `MAX_CONCURRENT_RUNTIMES`；未配置 OS 级隔离时，`projects.routes.js` 默认仅允许 `super_admin` 触发部署/回滚/启停与 Webhook 自动构建。
+  - **AI 生图云端/本地 SSRF 解耦**：`server/features/ai-image/services/utils.js` 中云端 `safeAxios` 永久绑定 `safeLookup` 且忽略 `ALLOW_PRIVATE_AI_ENDPOINTS`；仅 `localSafeAxios` 允许 `ALLOWED_LOCAL_AI_HOSTS`（默认 `127.0.0.1,localhost,::1`）并持续拦截链路本地/元数据地址。
+  - **小说批量上传总量上限与全失败路径清理**：`admin/routes/upload.js` 收紧为单文件 `10MB`、单批 `50` 个、总体积 `50MB`；`admin/routes/novels.js` 覆盖 multer 错误、CSRF 失败、超总体积、缺失/无效 `novel_id`、读取失败与数据库异常的物理文件清理，`reupload-chapter` 改为新文件读取入库成功后再删除旧文件。
+  - **生产 Session Store fail-closed 统一化**：`server/core/http/app-shell.js` 抽取共享 `createSharedSessionStore`，主站 `app.js` 与 AI 独立服务 `ai-service.js` 共用；生产环境 SQLite 会话存储初始化失败直接抛错拒启，禁止静默回退内存存储。
+  - **原子化 2FA 防重放**：`server/features/auth/two-factor-auth.service.js` 改为 `INSERT OR IGNORE` + `changes()` 原子抢占 `totp_used_steps`，持久化失败直接 fail-closed 返回 `false`。
+  - **RIFF 子类型魔数校验**：`server/core/utils/file-validator.js` 校验偏移 8–11 字节（`WEBP` vs `WAVE`），阻止 WebP 与 WAV 互换伪装。
+  - **请求体分级与 Stage-1 CSP 收紧**：`server/core/http/app-shell.js` 将 `/api/v1` 大请求体收紧为 `/api/v1/articles` 且限定写方法（`POST`/`PUT`/`PATCH`）与严格路径边界；全站 `script-src`/`worker-src` 移除 `data:`，仅在 `/office`、`/spreadsheet`、`/admin/spreadsheets`、`/share` 保留 `'unsafe-eval'`。
+- **三大超大路由子模块拆分**：
+  - `server/features/image-share/image-share.routes.js`：1,572 → 249 行，拆出 `routes/{shared,user.routes,api.routes}.js`；
+  - `server/features/office/spreadsheet.routes.js`：1,793 → 283 行，拆出 `routes/{shared,io.routes,collab.routes,admin-ai.routes}.js`；
+  - `server/features/ai-chat/ai-chat.routes.js`：3,668 → 1,621 行，拆出 `routes/{shared,media-prefs,worldbook-memory,roles-models,image-presets,workshop-transfer,scale-extensions}.routes.js`。
+- **测试透明化与自动化 CI**：`.gitignore` 放行 `!/tests/`、`!/scripts/`、`!/.github/`；新增 `.github/workflows/ci.yml`（含后续提交 `b3ba2e4`、`2f7eafc` 修复 YAML 块标量与脚手架跟踪），在 Ubuntu + Node.js 22 上实测全绿（[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)）。
+- **质量门禁**：`npm test` 166/166 通过（28 个测试文件）、ESLint 0 Errors、服务端 `no-unused-vars` & `no-undef` 0 Errors、`npm audit --omit=dev` 0 漏洞。
+
+## v2026.12.30-1 (2026-12-30)
+
+**安全与架构治理：完成 5 轮全局安全审查修复、SSRF/上传/Zip-Bomb/2FA 全链路加固与 `settings.js` 模块化拆分**
+
+- **运行时与核心安全加固**：收敛托管项目环境变量与命令白名单、静态预览 `realpathSync` 校验与反向代理敏感头剥离；新增 `validatePragmaSettings` 防 SQL/PRAGMA 注入；新增 `verifySessionUser` 实现会话实时吊销；新增 `decryptStrict` 禁止密文异常回退明文；`isSafeRegexPattern` 拦截 ReDoS 嵌套量词；补齐 `/uploads/novels/` 保护且 DB 未就绪 fail-closed 返回 `503`。
+- **SSRF、上传魔数与 Zip-Bomb 闭环**：`server/core/utils/safe-fetch.js` 新增非 keep-alive 安全 Agent 与 `maxRedirects: 0`；20 家 AI 生图 Provider（70 处外呼）全量接入 `safeAxios` / `localSafeAxios`；新增 `server/core/utils/zip-safe.js` 统一预检 Zip-Bomb / Zip-Slip（接入 `office-import.js` 与 `system-update.js`）；扩展 `file-validator.js` 支持 PDF 与音频格式并修复 `verifyUploadedMagicBytes` 接线覆盖全站上传入口。
+- **2FA、账号与迁移包防护**：`totp_secret` 加密存储、`timingSafeEqual` 比对与 `totp_used_steps` SQLite 持久化防重放；`/2fa/disable` 强制复核登录密码；改密即时吊销其他设备会话；邮箱验证限流与 5 次自动作废；迁移包限制单用户并发分片、同步解析上限 `64MB` 与物理路径脱敏。
+- **性能与工程清理**：`upload-protect.js` 优化为三层查询 + `urlMetaCache`（TTL 30s），补齐 4 个查询索引；`settings.js` 拆出 `settings-backup.js` 与 `settings-oauth.js`，复用 `settings-smtp.js:handleTestSmtp`；收敛 `server/core/utils/sanitize-avatar.js`；删除 11 个无效历史文件并清零服务端 22 处 `no-unused-vars`；同步 `package-lock.json` 并移除 `jsonwebtoken` 与 `reveal.js`。
+
+## v2026.12.28-1 (2026-12-28)
+
+**修复与优化：`/projects` 下拉菜单层级遮挡 ｜ 限流器重复挂载去重 ｜ `/characters` 分类合并 ｜ 画布与生图界面优化**
+
+- 修复 `public/css/projects.css` 及 `views/frontend/{projects,project-workspace}.ejs` 中下拉菜单被后续元素遮挡的 `z-index` 层级问题。
+- 在 `server/core/security/rate-limiter.js` 与 `server/peripheral/bootstrap/app.js` 去重重复挂载的限流器。
+- 修复 `server/features/ai-chat/characters.routes.js` 中角色卡分类合并与展示逻辑。
+- 优化 `public/js/{ai-image-canvas,ai-image}.js` 及对应前端模板交互体验。
+
+## v2026.12.27-1 (2026-12-27)
+
+**修复：端到端解决 AI 聊天长输出截断问题**
+
+- 协同调整 `server/features/ai-chat/services/{context-profile,index,provider}.js`、`drivers/anthropic.js`、`ai-chat.routes.js`、`admin/routes/ai-chat.js` 与前后台模板/脚本（`ai-chat.js`、`ai-chat-html-card.js`、`ai-chat.css`、`ai-chat.ejs`），消除上下文画像封顶与协议层传参导致的回复截断问题。
+
+## v2026.12.26-6 (2026-12-26)
+
+**优化与修复：AI 聊天世界书展开/搜索与自由布局自定义体验**
+
+- 修复 `public/js/ai-chat.js` 与 `views/frontend/ai-chat.ejs` 中世界书面板条目展开与搜索交互。
+- 优化 `public/js/ai-chat-layout.js` 与 `public/css/ai-chat.css` 自由布局自定义样式与拖拽/防遮挡行为。
 
 ## v2026.12.26-5 (2026-12-26)
 

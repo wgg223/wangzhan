@@ -1,8 +1,10 @@
 # this web
 
+[![CI](https://github.com/wgg223/wangzhan/actions/workflows/ci.yml/badge.svg)](https://github.com/wgg223/wangzhan/actions/workflows/ci.yml)
+
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，采用 **底层依赖层（Core）— 功能代码层（Features）— 外围接入层（Peripheral）** 三层解耦框架构建，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同）、细粒度 RBAC 权限审批、全站手机端适配以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.30-2** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.30-2** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
 
 ---
 
@@ -12,9 +14,9 @@
 
 1. **底层依赖层（`server/core/`，零业务逻辑）**
    - **`framework/`**：[feature-registry.js](./server/core/framework/feature-registry.js) 提供 `defineFeature()` 与 `FeatureRegistry` 自动发现/装配引擎（统一路由挂载、布局匹配 `resolveLayout`、生命周期钩子 `onStart`/`onStop`）。
-   - **`http/`**：[request-primitives.js](./server/core/http/request-primitives.js) 提供全局防呆原语（`parsePagination` 钳位上下限、`parseBool`、`parseIntSafe`/`parseFloatSafe`、`validateIdList`、`sanitizeStringArray`），以及流式 Brotli/Gzip 压缩与维护模式拦截。
-   - **`db/` & `infra/`**：SQLite（`better-sqlite3` 优先 + `sql.js` 自动回退）、`db-schema.js`（零 `ALTER TABLE` 唯一事实来源）、`SqliteSessionStore`、缓存、监控与 AES-256-GCM 密钥存储。
-   - **`security/` & `utils/`**：RBAC 权限树与缓存失效、双提交 CSRF、5 模态图形限流挑战、`safe-fetch` SSRF 防护、`safeUnlinkUnder` 路径前缀校验删文件等。
+   - **`http/`**：[app-shell.js](./server/core/http/app-shell.js) 提供共享安全响应头（Stage-1 CSP 全局移除 `data:`，仅 Office/分享路由保留 `'unsafe-eval'`）、分级请求体限制（默认 `2MB`，仅白名单写接口 `50MB`）与生产环境 fail-closed 共享会话工厂 `createSharedSessionStore`；[request-primitives.js](./server/core/http/request-primitives.js) 提供全局防呆原语（`parsePagination` 钳位上下限、`parseBool`、`parseIntSafe`/`parseFloatSafe`、`validateIdList`、`sanitizeStringArray`），以及流式 Brotli/Gzip 压缩与维护模式拦截。
+   - **`db/` & `infra/`**：SQLite（`better-sqlite3` 生产必备，开发环境可回退 `sql.js`；生产环境默认禁止双进程静默回退 `sql.js`）、`db-schema.js`（零 `ALTER TABLE` 唯一事实来源）、`SqliteSessionStore`（生产环境初始化失败时 fail-closed 拒绝启动）、缓存、监控与 AES-256-GCM 密钥存储。
+   - **`security/` & `utils/`**：RBAC 权限树与会话实时吊销、双提交 CSRF、5 模态图形限流挑战、原子化持久化 2FA 防重放（`totp_used_steps`）、`safe-fetch` SSRF 防护与 AI 生图云端/本地解耦（`safeAxios` vs `localSafeAxios`）、[zip-safe.js](./server/core/utils/zip-safe.js) Zip-Bomb/Zip-Slip 预检、[file-validator.js](./server/core/utils/file-validator.js) 全量魔数校验（含完整 RIFF WebP/WAV、PDF、音频）及 `safeUnlinkUnder` 路径前缀校验删文件等。
 2. **功能代码层（`server/features/`，10 大独立业务域）**
    - `auth`、`permissions`、`admin`、`image-share`、`ai-image`、`ai-chat`、`projects`、`content`、`office`、`community` 各自通过 `feature.js` 声明挂载点、布局规则与后台生命周期任务，禁止跨功能路由直连。
    - **一键新增功能脚手架**：执行 `npm run new:feature <name>`（[new-feature.js](./scripts/new-feature.js)）即可自动生成标准 `feature.js`、`*.routes.js`、`*.service.js` 与单元测试并被框架自动加载。
@@ -45,7 +47,7 @@
 ### 双模项目管理与 DevOps 托管（`/projects` & `/admin/projects`）
 - **5 视图协作工作台**：融合既有系统模块与现代协同工作台，支持看板拖拽、列表批量操作、甘特图、里程碑/迭代燃尽图、`Ctrl+K` 命令面板、`C` 快速建任务、Checklist 全完成自动移列、DFS 依赖环检测、`@mention` 站内信、15 分钟到期巡检、`pm_` 只读公开进度页（`/share/:token`）与 JSON/CSV/Markdown 导出。
 - **项目独立 AI 助手**：支持选择站点模型或独立 OpenAI 兼容端点（AES-256-GCM 加密 API Key），提供需求拆解、风险分析、排期建议、周报生成及离线规则回退。
-- **GitHub 拉取部署与受控运行时托管**：异步 `spawn` clone/fetch/checkout 与白名单构建预设、SSE 实时部署/运行日志（敏感变量自动脱敏）、Commit 回滚、AES-256-GCM 加密环境变量（`dev`/`staging`/`prod`）、HMAC-SHA256 Webhook 验签、自动识别 Node.js / 静态站点及超管受控自定义命令、端口自动分配（`4100-4999`）与 `/projects/app/:key/` 双通道预览。
+- **GitHub 拉取部署与受控运行时托管**：异步 `spawn` clone/fetch/checkout 与白名单构建预设、SSE 实时部署/运行日志（敏感变量自动脱敏）、Commit 回滚、AES-256-GCM 加密环境变量（`dev`/`staging`/`prod`）、HMAC-SHA256 Webhook 验签、自动识别 Node.js / 静态站点及超管受控自定义命令、端口自动分配（`4100-4999`）与 `/projects/app/:key/` 双通道预览；未配置 OS 级隔离（独立容器或 Linux 低权限 `PROJECT_RUNTIME_UID`/`GID`）时，默认仅 `super_admin` 可触发代码部署、回滚与托管运行。
 - **后台双 Tab 治理台（`/admin/projects`）**：统一管理协作项目与系统模块快照备份/事务还原，并支持安全重置。
 
 ### 全站手机端深度适配
@@ -56,15 +58,16 @@
 - **69 项细粒度 RBAC 与分级审批**：七大分组、模块通配符、多级审批修改授权时长、到期自动撤权与站内信/顶栏/邮件三通道提醒。
 - **5 模态 SVG 安全验证与限流无感挑战**：触发限流时自动推送图形验证（扭曲字符、滑块拼图、顺序点选、旋转角度、图形计数）+ 行为/PoW 校验，通过后签发 HMAC-SHA256 通行证继续访问。
 - **服务器运维**：20 表数据库安全扫描与单事务去重、异步运行日志查看、ZIP 备份恢复、维护模式与 GitHub Releases 在线更新/回滚。
+- **自动化 CI 质量门禁**：[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 在 Ubuntu + Node.js 22 环境自动执行 `npm ci`、`npm test`（166 用例）、ESLint、严格服务端 `no-unused-vars`/`no-undef` 检查与 `npm audit --omit=dev`。
 
 ---
 
 ## 技术栈
 
-- **运行时 / 框架**：Node.js（最低 >= 22，适配 `better-sqlite3@13`）+ Express 4
+- **运行时 / 框架**：Node.js（最低 `>= 22.0.0`，适配 `better-sqlite3@13`）+ Express 4
 - **视图 / 前端**：EJS + `express-ejs-layouts`、原生 JavaScript、CSS 变量双层主题引擎、Univer、ECharts、Quill、PWA
-- **数据库与会话**：`better-sqlite3`（自动回退 `sql.js`）+ `SqliteSessionStore`
-- **安全与校验**：`bcryptjs`、AES-256-GCM 密钥存储、SVG 多模态验证码、TOTP 2FA、双提交 CSRF、SSRF 安全抓取、ESLint + `node --test`
+- **数据库与会话**：`better-sqlite3`（生产必备，开发可回退 `sql.js`）+ `SqliteSessionStore`（生产初始化失败 fail-closed 拒启）
+- **安全与校验**：`bcryptjs`、AES-256-GCM 密钥存储、SVG 多模态验证码、TOTP 2FA（`totp_used_steps` 原子防重放）、双提交 CSRF、SSRF 安全抓取与云端/本地解耦、Zip-Bomb/Zip-Slip 预检、ESLint + `node --test` + GitHub Actions CI
 
 ---
 
@@ -72,39 +75,45 @@
 
 ```text
 wangzhan/
+├── .github/workflows/ci.yml           # GitHub Actions CI 质量门禁（测试 / Lint / 依赖审计）
 ├── server/
 │   ├── app.js                         # 兼容入口（转发至 peripheral/bootstrap/app.js）
 │   ├── core/                          # 【底层依赖层】零业务逻辑基础设施
 │   │   ├── framework/                 # FeatureRegistry 自动装配引擎（defineFeature）
-│   │   ├── http/                      # 请求防呆原语、Brotli/Gzip 压缩、维护模式、日志中间件
+│   │   ├── http/                      # app-shell、请求防呆原语、Brotli/Gzip 压缩、维护模式、日志中间件
 │   │   ├── db/                        # SQLite 驱动、Schema（无 ALTER TABLE）、索引、Session 存储
 │   │   ├── infra/                     # 缓存、监控、常量、密钥加解密、Token、验证码
 │   │   ├── security/                  # RBAC 鉴权、CSRF、限流、上传目录直链保护
-│   │   └── utils/                     # asyncHandler、safe-fetch、html-sanitizer、fs-safe 等
+│   │   └── utils/                     # asyncHandler、safe-fetch、zip-safe、file-validator、sanitize-avatar、fs-safe 等
 │   ├── features/                      # 【功能代码层】按域内聚，通过 feature.js 自动加载
-│   │   ├── auth/                      # 登录/注册/2FA/账号/安全验证/安装向导
+│   │   ├── auth/                      # 登录/注册/2FA（原子防重放）/账号/安全验证/安装向导
 │   │   ├── permissions/               # 权限申请/分级审批/到期巡检通知
-│   │   ├── admin/                     # 管理后台（用户/权限/更新/日志/备份/去重）
-│   │   ├── ai-chat/                   # AI 聊天/角色卡/记忆/工作坊/模型路由
-│   │   ├── ai-image/                  # AI 生图/创作画布/提示词库
+│   │   ├── admin/                     # 管理后台（含 routes/settings-{backup,oauth}.js 拆分）
+│   │   ├── ai-chat/                   # AI 聊天/角色卡/记忆/工作坊/模型路由（含 routes/ 子路由）
+│   │   ├── ai-image/                  # AI 生图（20 家 Provider SSRF 隔离）/创作画布/提示词库
 │   │   ├── content/                   # 文章/小说/页面/分享
 │   │   ├── community/                 # 社区动态/私信/音乐
-│   │   ├── office/                    # 在线文档/表格/演示文稿及导入导出引擎
-│   │   ├── projects/                  # 双模项目管理/AI 助手/DevOps 部署/运行时托管
-│   │   └── image-share/               # 图片分享站与媒体工具
+│   │   ├── office/                    # 在线文档/表格/演示文稿及导入导出引擎（含 routes/ 子路由）
+│   │   ├── projects/                  # 双模项目管理/AI 助手/DevOps 部署/受控运行时托管
+│   │   └── image-share/               # 图片分享站与媒体工具（含 routes/ 子路由）
 │   └── peripheral/                    # 【外围接入层】
 │       ├── bootstrap/app.js           # 精简 Express 启动壳
 │       ├── api-v1/                    # 客户端统一 JSON API（/api/v1）
 │       └── adapters/                  # OAuth、AI-SSO、主题同步、AI 独立网关、Mailer、LibreOffice
 ├── scripts/
 │   └── new-feature.js                 # 一键新增功能模块脚手架（npm run new:feature）
+├── docs/
+│   ├── global-audit-remediation-report.md  # 全局安全审查与六轮整改报告
+│   └── ai-chat-extension-rfc.md       # AI 聊天沙箱扩展机制 RFC
 ├── public/                            # 静态资源（CSS 主题与移动端适配 / JS / 图标 / PWA / vendor）
 ├── views/                             # EJS 视图模板（frontend / admin / auth / share / setup / partials）
-├── tests/                             # 全站自动化测试套件（node --test）
+├── tests/                             # 全站自动化测试套件（28 个测试文件，166 用例，已接入 CI）
 ├── data/
 │   ├── office-docs/                   # >10MB 在线 Office 大文件存储目录
 │   └── project-snapshots/             # 系统模块数据快照备份目录
 ├── deploy/projects/                   # 从 GitHub 拉取并托管运行的应用目录（部署时保留）
+├── AGENTS.md                          # 协作开发与架构约定文档
+├── CHANGELOG.md                       # 完整版本更新日志
 ├── cdn-config.js                      # CDN 分流与版本化缓存配置
 ├── ecosystem.config.js                # PM2 进程守护配置
 ├── package.json                       # 依赖与脚本清单
@@ -151,30 +160,50 @@ npm run health           # 本地健康检查（http://localhost:3000/health）
 | --- | --- | --- |
 | `NODE_ENV` | 生产是 | `development` 或 `production` |
 | `PORT` | 否 | 服务监听端口，默认 `3000` |
-| `SESSION_SECRET` | 生产必填 | 至少 32 位随机密钥，用于签名会话 Cookie |
-| `DATA_ENCRYPTION_KEY` | 否 | 敏感配置（SMTP/AI Key/OAuth）AES-256-GCM 加密密钥，缺省回退 `SESSION_SECRET` |
+| `SESSION_SECRET` | 生产必填 | 至少 32 位随机密钥，用于签名会话 Cookie（`this-web` 与 `this-web-ai` 共用） |
+| `DATA_ENCRYPTION_KEY` | 推荐 | 敏感配置（SMTP/AI Key/OAuth/2FA）AES-256-GCM 加密密钥，缺省回退 `SESSION_SECRET` |
 | `SITE_URL` | 否 | 对外站点根 URL（反代 HTTPS 场景推荐配置 `https://...`） |
 | `TRUST_PROXY` | 否 | 位于 Nginx/Cloudflare 后设为 `1`，直连设为 `0` |
 | `CDN_ENABLED` / `CDN_BASE_URL` | 否 | 开启静态资源 CDN 分流 |
+| `OFFICE_IMPORT_MAX_MB` | 否 | 在线 Office 文件导入大小上限（MB），默认 `50` |
+| `ALLOWED_LOCAL_AI_HOSTS` | 否 | 本地生图服务（ComfyUI `localSafeAxios`）主机白名单，默认 `127.0.0.1,localhost,::1` |
+| `ALLOW_PRIVATE_AI_ENDPOINTS` | 否 | 仅对 AI 聊天/Ollama 生效；**不再**放宽云端 AI 生图 `safeAxios` SSRF 防护 |
+| `PROJECT_RUNTIME_ISOLATED` | 否 | 声明已部署容器/隔离执行环境（`1` 时放开非超管受控部署运行） |
+| `PROJECT_RUNTIME_UID` / `PROJECT_RUNTIME_GID` | 否 | POSIX 下托管项目子进程切换的低权限用户 UID/GID |
+| `PROJECT_RUNTIME_MAX_MEMORY_MB` / `PROJECT_RUNTIME_MAX_PROCS` | 否 | 托管项目子进程堆内存上限（默认 `256` MB）与并发进程上限（默认 `5`） |
+| `ALLOW_UNTRUSTED_PROJECT_RUNTIME` | 否 | 未配置隔离时仅 `super_admin` 可执行代码；严禁在无隔离宿主机上随意开启 `1` |
+| `ALLOW_SQLJS_FALLBACK_IN_PROD` | 否 | 多进程生产环境**禁止开启**，仅限明确单进程应急场景 |
 
 ---
 
 ## 开发与校验命令
 
 ```bash
-node --test tests/*.test.js   # 运行全部自动化单元测试（166+ 用例）
+npm test                      # 运行全部自动化单元测试（28 个测试文件，166 用例）
 npm run lint                  # 全站 ESLint 检查
 npm run lint:server           # 仅检查服务端与脚手架代码
 npm run lint:frontend         # 仅检查前端 public/js
-npm run security:audit        # 依赖安全审计
+npm run security:audit        # 依赖安全审计（CI 执行 npm audit --omit=dev）
 ```
+
+> 所有合并到 `main` 分支的提交都会由 GitHub Actions CI（[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)）自动执行上述测试、ESLint、严格服务端 `no-unused-vars`/`no-undef` 检查与生产依赖审计。
 
 ---
 
 ## 近期版本历史
 
+- **v2026.12.30-2**：完成外部审查 P0–P2 安全边界全量闭环（托管运行时 OS 隔离门控与资源配额、AI 生图云端/本地 SSRF 解耦、小说批量上传总量上限与全路径清理、生产 `createSharedSessionStore` fail-closed、2FA 原子防重放、RIFF WebP/WAV 魔数校验、请求体 50MB 白名单与 Stage-1 CSP 收紧）；拆分 `image-share`、`spreadsheet`、`ai-chat` 三大超大路由；放行 `tests/`、`scripts/`、`.github/` 并上线全绿 GitHub Actions CI（166/166 测试通过）。
+- **v2026.12.30-1**：完成 5 轮全局安全审查与架构治理（运行时白名单、PRAGMA 防注入、会话实时吊销、`decryptStrict`、ReDoS 防护、`/uploads/novels/` 保护与三层查询优化、20 家 AI 生图 Provider 全量 `safeAxios` SSRF 封堵、Zip-Bomb 预检、魔数校验闭环、2FA 加密与持久化防重放、迁移包路径/内存防护、`settings.js` 子路由拆分、清理 11 个死文件与 22 处服务端未使用变量、依赖锁文件同步）。
+- **v2026.12.28-1**：修复 `/projects` 下拉菜单 `z-index` 层级遮挡、去重启动壳重复挂载的限流器、修复 `/characters` 分类合并逻辑及 AI 画布/生图界面交互。
+- **v2026.12.27-1**：端到端修复 AI 聊天长输出截断问题（上下文画像、Anthropic 驱动、流式链路与前后台配置）。
+- **v2026.12.26-6**：修复 AI 聊天世界书面板展开与搜索体验及自由布局自定义交互样式。
+- **v2026.12.26-5**：上游 HTTP 413 自动精简上下文重试与全链路中文错误提示。
+- **v2026.12.26-4**：在线更新自动重启 AI 微服务 `this-web-ai`、全站角色卡导入统一收口与接口一致性修复。
+- **v2026.12.26-3**：AI 聊天全链路 P0–P2 对标升级、动态上下文与实时世界书引擎、前后端设置项全面补齐。
 - **v2026.12.26-2**：上线前沿双模项目管理平台（`server/features/projects/`、16 张 `pm_*` 伴生表、5 视图工作台、项目独立 AI 助手、GitHub 拉取部署与受控运行时托管、双通道预览及 `/admin/projects` 双 Tab 治理台）；修复后台重置弹窗透明遮罩卡死、静默禁用与原生弹窗拦截问题，补齐 CSRF 头、系统模块快照 UI 及 `DEPENDENT_TABLES` 遗漏子表；修复并现代化 `deploy.py` 与项目文档。
 - **v2026.12.26-1**：完成项目三层架构（`server/core` / `server/features` / `server/peripheral`）物理重构与 FeatureRegistry 自动装配引擎，新增 `npm run new:feature` 一键脚手架；全面修复审计与全站复测问题（DOM XSS、路径穿越删文件、`limit=-1` 绕过分页、SSE 并发竞态、AI 内联生图与 Office 复制 Bug、`cdn-config.js` 旧路径、`new-feature.js` `asyncHandler` 导入、游客 `/characters/api/cards` 误返 401 及 `monitor.js` V8 `heap_size_limit` 误报警）；依赖安全漏洞清零（`0 vulnerabilities`），全量 99/99 单元测试与 51 页 / 20 接口登录态巡检全部通过。
 - **v2026.12.22-1**：完成全站手机端适配与第二轮深度打磨（AI 工作区、前台常用业务页及管理后台全量表格统一卡片化）。
 - **v2026.12.21-6**：AI 聊天控件统一透明度、浮动可用性修复与防遮挡引擎。
 - **v2026.12.21-5**：全站 CSS 大厂极简重构、双层云端主题自定义引擎与管理后台全面升级。
+
+> 更多历史版本详情见 [CHANGELOG.md](./CHANGELOG.md)。
