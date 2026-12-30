@@ -89,7 +89,7 @@ const { saveDatabase, queryOne, queryAll, generateUid } = require('../../core/db
 const { logActivity } = require('../../core/infra/activity');
 const { createNotification } = require('../../core/infra/notify');
 const logger = require('../../core/utils/logger');
-const { ROLE_HIERARCHY, validatePassword } = require('../../core/security/auth');
+const { ROLE_HIERARCHY, validatePassword, invalidateUserSessionCache } = require('../../core/security/auth');
 const { getMaintenanceStatus } = require('../../core/http/maintenance');
 const { getSettings, getImageConfigs } = require('../../core/utils/settings');
 const { grantDefaultPermissions } = require('../../core/db/db-helpers');
@@ -187,11 +187,6 @@ function verifyAuthCaptcha(req) {
     delete req.session.captchaExpires;
   }
   return ok;
-}
-
-// 辅助函数：获取站点名称
-function getSiteName(db, source) {
-  return getSiteMeta(db, source).siteName;
 }
 
 // 辅助函数：根据模式获取标题和副标题
@@ -567,7 +562,8 @@ router.post('/:source/login', loginLimiter, loginAnomalyDetection, (req, res) =>
       email: user.email,
       nickname: user.nickname || user.username,
       role: user.role,
-      avatar: user.avatar || '/assets/images/default-avatar.png'
+      avatar: user.avatar || '/assets/images/default-avatar.png',
+      token_version: Number(user.token_version || 0)
     };
     req.session.promptBindEmail = !user.email;
     if (remember === '1' || remember === 'on') {
@@ -987,6 +983,7 @@ router.post('/admin-reset-password/:userId', doubleSubmitCookie, resetPasswordLi
   db.run('UPDATE users SET password = ?, must_change_password = 1, reset_token = NULL, reset_token_expires = NULL, token_version = token_version + 1 WHERE id = ?',
     [hashedPassword, userId]);
   saveDatabase();
+  invalidateUserSessionCache(userId);
 
   // 记录管理员重置密码日志
   try {
@@ -1129,26 +1126,26 @@ router.get('/delete-account', (req, res) => {
   });
 });
 
-// 注销账号 CSRF 校验（双提交 Cookie 模式 + 时序安全比对）
-function checkDeleteAccountCsrf(req) {
-  const submittedToken = req.headers['x-csrf-token']
-    || req.headers['csrf-token']
-    || req.headers['x-xsrf-token']
-    || (req.body && req.body._csrf);
-  const expected = req.session && req.session.doubleSubmitToken;
-  if (!submittedToken || !expected) return false;
-  const submittedBuf = Buffer.from(String(submittedToken));
-  const expectedBuf = Buffer.from(String(expected));
-  if (submittedBuf.length !== expectedBuf.length) return false;
-  return crypto.timingSafeEqual(submittedBuf, expectedBuf);
+// 注销账号防爆破限流与失败计数（单用户最多 5 次失败后作废验证码）
+const deleteAccountLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  keyGenerator: r => `delacc:${r.session && r.session.user ? r.session.user.id : r.ip}`,
+  message: '操作过于频繁，请稍后再试'
+});
+const deleteCodeAttempts = new Map();
+const MAX_DELETE_CODE_ATTEMPTS = 5;
+
+function timingSafeCodeEqual(expected, submitted) {
+  const a = Buffer.from(String(expected || ''), 'utf8');
+  const b = Buffer.from(String(submitted || ''), 'utf8');
+  if (!a.length || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 // 注销账号 - 发送邮箱验证码
-router.post('/delete-account/send-code', sendCodeLimiter, (req, res) => {
+router.post('/delete-account/send-code', doubleSubmitCookie, sendCodeLimiter, (req, res) => {
   if (!req.session.user) return res.redirect('/auth/frontend/login');
-  if (!checkDeleteAccountCsrf(req)) {
-    return res.redirect('/auth/delete-account?error=' + encodeURIComponent('安全验证失败，请刷新页面后重试'));
-  }
 
   const db = req.db;
   const user = req.session.user;
@@ -1161,13 +1158,14 @@ router.post('/delete-account/send-code', sendCodeLimiter, (req, res) => {
   const code = generateCode();
   const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   db.run('UPDATE users SET delete_token = ?, delete_token_expires = ? WHERE id = ?', [code, expires, user.id]);
+  deleteCodeAttempts.delete(String(user.id));
   saveDatabase();
 
   const rowAg = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'delete_account_agreement'");
   const baseState = { user, agreementContent: rowAg ? rowAg.setting_value : '', smtpConfigured: true, userHasEmail: true };
   const { sendMail, buildDeleteAccountEmail } = require('../../core/infra/mailer');
   const siteName = res.locals.settings.site_name || '本站';
-  const siteUrl = process.env.SITE_URL || `http://${req.headers.host}`;
+  const siteUrl = req.siteBaseUrl || process.env.SITE_URL || '';
 
   sendMail(db, {
     to: user.email,
@@ -1182,13 +1180,10 @@ router.post('/delete-account/send-code', sendCodeLimiter, (req, res) => {
 });
 
 // 注销账号处理
-router.post('/delete-account', (req, res) => {
+router.post('/delete-account', doubleSubmitCookie, deleteAccountLimiter, (req, res) => {
   const db = req.db;
   const user = req.session.user;
   if (!user) return res.redirect('/auth/frontend/login');
-  if (!checkDeleteAccountCsrf(req)) {
-    return res.redirect('/auth/delete-account?error=' + encodeURIComponent('安全验证失败，请刷新页面后重试'));
-  }
 
   const rowAg = queryOne(db, "SELECT setting_value FROM settings WHERE setting_key = 'delete_account_agreement'");
   const baseState = {
@@ -1207,8 +1202,23 @@ router.post('/delete-account', (req, res) => {
   if (code) {
     const row = queryOne(db, 'SELECT * FROM users WHERE id = ?', [user.id]);
     if (!row) return renderDelete('用户不存在', null, 'confirm');
-    if (row.delete_token !== code) return renderDelete('验证码错误，请重新输入', null, 'verify');
-    if (new Date() > new Date(row.delete_token_expires)) return renderDelete('验证码已过期，请重新获取', null, 'confirm');
+    const attemptKey = String(user.id);
+    if (!row.delete_token || !row.delete_token_expires || new Date() > new Date(row.delete_token_expires)) {
+      deleteCodeAttempts.delete(attemptKey);
+      return renderDelete('验证码已过期，请重新获取', null, 'confirm');
+    }
+    if (!timingSafeCodeEqual(row.delete_token, code)) {
+      const nextAttempts = (deleteCodeAttempts.get(attemptKey) || 0) + 1;
+      if (nextAttempts >= MAX_DELETE_CODE_ATTEMPTS) {
+        deleteCodeAttempts.delete(attemptKey);
+        db.run('UPDATE users SET delete_token = NULL, delete_token_expires = NULL WHERE id = ?', [user.id]);
+        saveDatabase();
+        return renderDelete('验证码错误次数过多，已作废，请重新获取', null, 'confirm');
+      }
+      deleteCodeAttempts.set(attemptKey, nextAttempts);
+      return renderDelete('验证码错误，请重新输入', null, 'verify');
+    }
+    deleteCodeAttempts.delete(attemptKey);
     return performDeleteAccount(db, user, req, res, baseState);
   }
 
@@ -1223,11 +1233,12 @@ router.post('/delete-account', (req, res) => {
     const verifyCode = generateCode();
     const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     db.run('UPDATE users SET delete_token = ?, delete_token_expires = ? WHERE id = ?', [verifyCode, expires, user.id]);
+    deleteCodeAttempts.delete(String(user.id));
     saveDatabase();
 
     const { sendMail, buildDeleteAccountEmail } = require('../../core/infra/mailer');
     const siteName = res.locals.settings.site_name || '本站';
-    const siteUrl = process.env.SITE_URL || `http://${req.headers.host}`;
+    const siteUrl = req.siteBaseUrl || process.env.SITE_URL || '';
     sendMail(db, {
       to: user.email,
       subject: `【${siteName}】账号注销确认`,
@@ -1246,8 +1257,9 @@ router.post('/delete-account', (req, res) => {
 // 辅助函数：执行账户注销（逻辑删除：禁用账号而非物理删除）
 function performDeleteAccount(db, user, req, res, baseState) {
   try {
-    db.run("UPDATE users SET status = 'disabled', deactivated_at = CURRENT_TIMESTAMP, delete_token = NULL, delete_token_expires = NULL WHERE id = ?", [user.id]);
+    db.run("UPDATE users SET status = 'disabled', deactivated_at = CURRENT_TIMESTAMP, delete_token = NULL, delete_token_expires = NULL, token_version = token_version + 1 WHERE id = ?", [user.id]);
     saveDatabase();
+    invalidateUserSessionCache(user.id);
     logAuthActivity(db, req, { user_id: user.id, username: user.username, action: 'delete_account', target_type: 'user_account', target_title: user.username, detail: `用户 ${user.username} 自行注销了账号（账号已禁用，数据保留）` });
 
     if (baseState.smtpConfigured && baseState.userHasEmail) {

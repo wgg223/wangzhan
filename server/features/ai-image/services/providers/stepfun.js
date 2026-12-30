@@ -2,8 +2,7 @@
  * 阶跃星辰 StepFun 适配器
  * OpenAI 兼容：POST {base}/images/generations（api_base 默认 https://api.stepfun.com/v1）
  */
-const axios = require('axios');
-const { resolveImageItem, apiUrl } = require('../utils');
+const { resolveImageItem, apiUrl, safeAxios: axios } = require('../utils');
 
 module.exports = {
   key: 'stepfun',

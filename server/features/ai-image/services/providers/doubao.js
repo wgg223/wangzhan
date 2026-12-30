@@ -3,8 +3,7 @@
  * 文生图、单图生图和多参考图统一使用 POST {base}/images/generations。
  * Seedream 5.0 pro / flash 的 image 最多 10 张，Seedream 4.0 最多 14 张。
  */
-const axios = require('axios');
-const { resolveImageItem, readImageDataUrl, normalizeApiBase } = require('../utils');
+const { resolveImageItem, readImageDataUrl, normalizeApiBase, safeAxios: axios } = require('../utils');
 
 const DEFAULT_MODEL = 'doubao-seedream-4-0-250828';
 const REQUEST_TIMEOUT = 120000;

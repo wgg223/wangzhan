@@ -176,10 +176,25 @@ router.post('/articles/:id/like', apiAuth, apiRequirePermission('articles.detail
 });
 
 // ============ 附件下载计数 ============
-// 仅累加下载次数（实际文件下载走 Web 端鉴权接口），失败静默
-router.post('/attachments/:id/download', (req, res) => {
+// 需登录校验，仅对已发布文章（或作者/超管）的真实附件累加下载次数，防匿名刷计数
+router.post('/attachments/:id/download', apiAuth, (req, res) => {
   const db = getDb();
-  const id = parseInt(req.params.id);
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id) || id <= 0) {
+    return res.status(400).json({ error: '无效的附件 ID' });
+  }
+  const att = queryOne(
+    db,
+    'SELECT a.id, a.uploaded_by, art.status AS article_status, art.author_id FROM article_attachments a LEFT JOIN articles art ON a.article_id = art.id WHERE a.id = ?',
+    [id]
+  );
+  if (!att) {
+    return res.status(404).json({ error: '附件不存在' });
+  }
+  const u = req.apiUser;
+  if (att.article_status && att.article_status !== 'published' && u.role !== 'super_admin' && att.author_id !== u.id && att.uploaded_by !== u.id) {
+    return res.status(403).json({ error: '无权访问此附件' });
+  }
   try {
     db.run('UPDATE article_attachments SET download_count = download_count + 1 WHERE id = ?', [id]);
     saveDatabase();

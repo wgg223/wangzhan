@@ -13,6 +13,7 @@ const IMAGES_PREFIX = '/uploads/images/';           // 图片分享/文章/小�
 const AI_IMAGES_PREFIX = '/uploads/ai-images/';     // AI 生图目录
 const DYNAMICS_PREFIX = '/uploads/dynamics/';       // 社区动态图片目录
 const CANVAS_PREFIX = '/uploads/canvas/';           // AI 创作画布素材目录
+const NOVELS_PREFIX = '/uploads/novels/';           // 小说章节文本目录
 const ATTACHMENTS_PREFIX = '/uploads/attachments/'; // 附件目录
 const CHUNKS_PREFIX = '/uploads/.chunks/';          // 分片上传临时目录
 
@@ -21,11 +22,32 @@ const DECISION_CACHE_TTL = 30 * 1000;
 const DECISION_CACHE_MAX = 10000; // 最大条目数，防止恶意构造大量不同路径撑爆内存
 const decisionCache = new Map();
 
+// URL 元数据短缓存（TTL 30 秒）：避免同一 URL 在多用户并发下重复触发 LIKE 扫表
+const URL_META_CACHE_TTL = 30 * 1000;
+const URL_META_CACHE_MAX = 5000;
+const urlMetaCache = new Map();
+
+function getCachedUrlMeta(key, loader) {
+  const now = Date.now();
+  const cached = urlMetaCache.get(key);
+  if (cached && now <= cached.expires) return cached.value;
+  const value = loader();
+  if (urlMetaCache.size >= URL_META_CACHE_MAX) {
+    const oldest = urlMetaCache.keys().next().value;
+    if (oldest !== undefined) urlMetaCache.delete(oldest);
+  }
+  urlMetaCache.set(key, { value, expires: now + URL_META_CACHE_TTL });
+  return value;
+}
+
 // 每分钟清理一次过期缓存条目
 const decisionCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of decisionCache) {
     if (now > entry.expires) decisionCache.delete(key);
+  }
+  for (const [key, entry] of urlMetaCache) {
+    if (now > entry.expires) urlMetaCache.delete(key);
   }
   if (decisionCache.size > DECISION_CACHE_MAX) {
     const excess = decisionCache.size - DECISION_CACHE_MAX;
@@ -45,6 +67,7 @@ if (decisionCleanupTimer.unref) decisionCleanupTimer.unref();
  */
 function clearUploadDecisionCache(userId) {
   try { require('./auth').invalidateUserPermCache(userId); } catch (e) { /* 启动初期忽略 */ }
+  urlMetaCache.clear();
   if (userId === undefined || userId === null || userId === '') {
     decisionCache.clear();
     return;
@@ -150,18 +173,20 @@ function protectDynamicImage(db, req, url) {
   if (user.role === 'super_admin') return true;
   const keys = resolveUserPermKeys(req);
 
-  const candidates = queryAll(
-    db,
-    'SELECT id, user_id, status, images FROM community_posts WHERE images LIKE ?',
-    ['%' + url + '%']
-  );
-  const matchedPosts = (candidates || []).filter((p) => {
-    try {
-      const arr = JSON.parse(p.images || '[]');
-      return Array.isArray(arr) && arr.indexOf(url) !== -1;
-    } catch (e) {
-      return false;
-    }
+  const matchedPosts = getCachedUrlMeta('dyn:' + url, () => {
+    const candidates = queryAll(
+      db,
+      'SELECT id, user_id, status, images FROM community_posts WHERE images LIKE ?',
+      ['%' + url + '%']
+    );
+    return (candidates || []).filter((p) => {
+      try {
+        const arr = JSON.parse(p.images || '[]');
+        return Array.isArray(arr) && arr.indexOf(url) !== -1;
+      } catch (e) {
+        return false;
+      }
+    }).map((p) => ({ id: p.id, user_id: p.user_id, status: p.status }));
   });
 
   if (matchedPosts.length > 0) {
@@ -224,12 +249,28 @@ function protectImage(db, req, url) {
   const userAvatar = queryOne(db, 'SELECT id FROM users WHERE avatar = ?', [url]);
   if (userAvatar) return true;
 
-  // 5. 文章封面或正文内嵌图片
-  const article = queryOne(
-    db,
-    'SELECT id, status, author_id FROM articles WHERE cover_image = ? OR content LIKE ?',
-    [url, '%' + url + '%']
-  );
+  // 5. 文章封面、附件或正文内嵌图片（优先走精确等值查询，未命中再兜底 LIKE 并短缓存）
+  const article = getCachedUrlMeta('art:' + url, () => {
+    const byCover = queryOne(
+      db,
+      'SELECT id, status, author_id FROM articles WHERE cover_image = ?',
+      [url]
+    );
+    if (byCover) return byCover;
+    try {
+      const byAttachment = queryOne(
+        db,
+        'SELECT a.id, a.status, a.author_id FROM article_attachments att JOIN articles a ON att.article_id = a.id WHERE att.file_path = ?',
+        [url]
+      );
+      if (byAttachment) return byAttachment;
+    } catch (e) { /* 精简测试库可能无附件表 */ }
+    return queryOne(
+      db,
+      'SELECT id, status, author_id FROM articles WHERE content LIKE ?',
+      ['%' + url + '%']
+    ) || null;
+  });
   if (article) {
     if (user && (user.role === 'super_admin' || article.author_id === user.id || hasPermKey(keys, 'articles.view'))) {
       return true;
@@ -239,13 +280,33 @@ function protectImage(db, req, url) {
     return hasPermKey(keys, 'articles.access') || hasPermKey(keys, 'articles.detail.access');
   }
 
-  // 6. 未绑定具体业务的通用/遗留上传文件：拒绝未登录直链；已登录需至少持文章/图片/管理之一权限
+  // 6. 未绑定具体业务的通用/遗留上传文件：拒绝未登录及普通用户直链，仅超管或媒体/页面管理员可访问
   if (!user) return false;
   if (user.role === 'super_admin') return true;
-  return hasPermKey(keys, 'articles.access') ||
-    hasPermKey(keys, 'image-share.access') ||
-    hasPermKey(keys, 'media.manage') ||
-    hasPermKey(keys, 'pages.manage');
+  return hasPermKey(keys, 'media.manage') || hasPermKey(keys, 'pages.manage');
+}
+
+/**
+ * /uploads/novels/*：小说章节源文件访问判定
+ */
+function protectNovelFile(db, req, url) {
+  const user = req.session && req.session.user;
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  const keys = resolveUserPermKeys(req);
+  const chapter = queryOne(
+    db,
+    'SELECT n.status, n.uploaded_by FROM novel_chapters c JOIN novels n ON c.novel_id = n.id WHERE c.file_path = ?',
+    [url]
+  );
+  if (chapter) {
+    if (chapter.uploaded_by === user.id || hasPermKey(keys, 'novels.view') || hasPermKey(keys, 'novels.manage')) {
+      return true;
+    }
+    if (chapter.status !== 'published') return false;
+    return hasPermKey(keys, 'novels.access') || hasPermKey(keys, 'novels.detail.access');
+  }
+  return hasPermKey(keys, 'novels.view') || hasPermKey(keys, 'novels.manage');
 }
 
 /**
@@ -263,13 +324,14 @@ function protectUploads(req, res, next) {
   const isAiImages = pathname.startsWith(AI_IMAGES_PREFIX);
   const isDynamics = pathname.startsWith(DYNAMICS_PREFIX);
   const isCanvas = pathname.startsWith(CANVAS_PREFIX);
+  const isNovels = pathname.startsWith(NOVELS_PREFIX);
 
-  if (!isImages && !isAiImages && !isDynamics && !isCanvas) {
+  if (!isImages && !isAiImages && !isDynamics && !isCanvas && !isNovels) {
     return next();
   }
 
   const db = getDb();
-  if (!db) return next();
+  if (!db) return res.status(503).end();
 
   const userId = (req.session && req.session.user && req.session.user.id) || 'guest';
   const cacheKey = `${pathname}:${userId}`;
@@ -285,6 +347,8 @@ function protectUploads(req, res, next) {
     allowed = protectDynamicImage(db, req, pathname);
   } else if (isCanvas) {
     allowed = protectCanvasImage(db, req, pathname);
+  } else if (isNovels) {
+    allowed = protectNovelFile(db, req, pathname);
   } else {
     allowed = protectImage(db, req, pathname);
   }

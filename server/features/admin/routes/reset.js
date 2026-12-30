@@ -15,8 +15,18 @@ const express = require('express');
 const router = express.Router();
 const path = require('path');
 const bcrypt = require('bcryptjs');
-const { isAuthenticated, isSuperAdmin } = require('../../../core/security/auth');
+const { isAuthenticated, isSuperAdmin, invalidateUserPermCache, invalidateUserSessionCache } = require('../../../core/security/auth');
+const { clearUploadDecisionCache } = require('../../../core/security/upload-protect');
+const { pageCache, settingsCache } = require('../../../core/infra/cache');
 const { saveDatabase, queryAll, queryOne, closeAndDeleteDatabase } = require('../../../core/db/database');
+
+function clearAllRuntimeCaches() {
+  pageCache.clear();
+  settingsCache.clear();
+  clearUploadDecisionCache();
+  invalidateUserPermCache();
+  invalidateUserSessionCache();
+}
 const { logActivity } = require('../../../core/infra/activity');
 const { getProjectStats, cleanProjectFiles, getAllProjectDefinitions, isAllowedTable } = require('../../content/project-utils');
 const { DEPENDENT_TABLES, ALL_TABLES } = require('../../../core/infra/constants');
@@ -141,11 +151,17 @@ router.post('/reset/selective', isAuthenticated, isSuperAdmin, asyncHandler(asyn
       db.run("DELETE FROM users WHERE role != 'super_admin'");
       db.run('DELETE FROM user_permissions WHERE user_id NOT IN (SELECT id FROM users)');
       db.run('DELETE FROM user_follows');
+      try { db.run('DELETE FROM api_tokens WHERE user_id NOT IN (SELECT id FROM users)'); } catch (e) { /* ignore */ }
+      try { db.run('DELETE FROM user_oauth_bindings WHERE user_id NOT IN (SELECT id FROM users)'); } catch (e) { /* ignore */ }
       results.push('用户数据');
     }
 
     // 内容数据
     if (validTypes.includes('content')) {
+      try {
+        await deleteDbFiles(db, 'SELECT file_path FROM article_attachments', 'file_path');
+        db.run('DELETE FROM article_attachments');
+      } catch (e) { /* ignore */ }
       db.run('DELETE FROM articles');
       db.run('DELETE FROM pages');
       db.run('DELETE FROM comments');
@@ -189,6 +205,7 @@ router.post('/reset/selective', isAuthenticated, isSuperAdmin, asyncHandler(asyn
     }
 
     saveDatabase();
+    clearAllRuntimeCaches();
 
     logActivity(db, {
       user_id: req.session.user.id,
@@ -289,6 +306,7 @@ router.post('/reset/execute', isAuthenticated, isSuperAdmin, asyncHandler(async 
   db.run('DELETE FROM user_permissions WHERE user_id NOT IN (SELECT id FROM users)');
 
   saveDatabase();
+  clearAllRuntimeCaches();
 
   logActivity(db, {
     user_id: req.session.user.id,

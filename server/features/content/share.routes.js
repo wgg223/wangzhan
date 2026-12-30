@@ -205,8 +205,16 @@ function sourceWebPath(share, source) {
 // 源文件绝对路径（白名单：必须位于 public 目录内）
 function resolveFilePath(webPath) {
   if (!webPath || !webPath.startsWith('/uploads/')) return null;
+  const normalizedPublic = path.normalize(publicDir);
   const abs = path.normalize(path.join(publicDir, webPath.replace(/^\//, '')));
-  if (!abs.startsWith(path.normalize(publicDir) + path.sep)) return null;
+  if (!abs.startsWith(normalizedPublic + path.sep)) return null;
+  if (fs.existsSync(abs)) {
+    try {
+      if (!fs.realpathSync(abs).startsWith(fs.realpathSync(publicDir) + path.sep)) return null;
+    } catch (e) {
+      return null;
+    }
+  }
   return abs;
 }
 
@@ -435,7 +443,7 @@ router.get('/:token/embed', (req, res) => {
   // 嵌入页允许被任意站点 iframe（覆盖全局 X-Frame-Options 与 CSP frame-ancestors）
   res.setHeader('X-Frame-Options', 'ALLOWALL');
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors *");
+    "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors *");
   renderOfficeShare(req, res, resolved.share, resolved.source, true);
 });
 
@@ -444,6 +452,9 @@ router.get('/:token/data', (req, res) => {
   const resolved = resolveOfficeShare(req.db, req.params.token);
   if (!resolved) {
     return res.status(404).json({ error: '分享链接不存在或已失效' });
+  }
+  if ((resolved.source.doc_type || 'spreadsheet') !== 'presentation') {
+    return res.status(403).json({ error: '文档与表格仅支持只读视图访问，禁止下载原始数据' });
   }
   let entry;
   try {

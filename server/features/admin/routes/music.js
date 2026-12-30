@@ -13,7 +13,7 @@ const { publicDir } = require('../../../core/infra/app-root');
 const { isSuperAdmin } = require('../../../core/security/auth');
 const { saveDatabase, queryOne } = require('../../../core/db/database');
 const { logActivity } = require('../../../core/infra/activity');
-const { audioUpload } = require('./upload');
+const { audioUpload, verifyUploadedMagicBytes } = require('./upload');
 const { decodeUploadName } = require('../../office/office-import');
 const { buildPlaylist } = require('../../community/music.routes');
 
@@ -26,7 +26,7 @@ router.get('/music', isSuperAdmin, (req, res) => {
   });
 });
 
-router.post('/music/upload', isSuperAdmin, audioUpload.single('musicFile'), decodeUploadName, (req, res) => {
+router.post('/music/upload', isSuperAdmin, audioUpload.single('musicFile'), verifyUploadedMagicBytes(), decodeUploadName, (req, res) => {
   const db = req.db;
   if (!req.file) {
     return res.status(400).json({ error: '请选择音频文件' });

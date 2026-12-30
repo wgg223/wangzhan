@@ -19,13 +19,32 @@ const {
   applyPragmaSettings,
   saveDatabase,
   closeDatabase,
+  initDatabase,
   getDbPath,
   insertDefaultDataIfNeeded,
   generateUid
 } = require('../../core/db/database');
 const { dbUpload } = require('../admin/routes/upload');
 const { validatePassword } = require('../../core/security/auth');
+const { doubleSubmitCookie } = require('../../core/security/security');
 const fs = require('fs');
+
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
+function isValidSqliteFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    return bytesRead === 16 && buf.equals(SQLITE_HEADER);
+  } catch (e) {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch (e) { /* ignore */ }
+    }
+  }
+}
 
 // 数据库模式预设
 const PRAGMA_PRESETS = {
@@ -97,7 +116,7 @@ router.get('/', (req, res) => {
 /**
  * POST /setup - 处理安装表单提交
  */
-router.post('/', (req, res) => {
+router.post('/', doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const { username, password, confirm_password, email, db_mode } = req.body;
 
@@ -168,7 +187,8 @@ router.post('/', (req, res) => {
       email: adminUser.email,
       nickname: adminUser.username,
       role: 'super_admin',
-      avatar: '/assets/images/default-avatar.png'
+      avatar: '/assets/images/default-avatar.png',
+      token_version: 0
     };
 
     // 7. 重定向到管理后台
@@ -187,7 +207,7 @@ router.post('/', (req, res) => {
  * POST /setup/restore - 上传数据库文件恢复
  */
 router.post('/restore', (req, res) => {
-  dbUpload.single('dbfile')(req, res, function (err) {
+  dbUpload.single('dbfile')(req, res, async function (err) {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
         return res.status(413).json({ success: false, message: '文件大小超出限制（最大200MB）' });
@@ -195,8 +215,26 @@ router.post('/restore', (req, res) => {
       return res.status(400).json({ success: false, message: err.message });
     }
 
+    const cleanupTemp = () => {
+      if (!req.file) return;
+      try { if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
+      try { fs.rmdirSync(require('path').dirname(req.file.path)); } catch (e) { /* ignore */ }
+    };
+
+    let csrfPassed = false;
+    doubleSubmitCookie(req, res, () => { csrfPassed = true; });
+    if (!csrfPassed) {
+      cleanupTemp();
+      return;
+    }
+
     if (!req.file) {
       return res.status(400).json({ success: false, message: '请选择数据库文件' });
+    }
+
+    if (!isValidSqliteFile(req.file.path)) {
+      cleanupTemp();
+      return res.status(400).json({ success: false, message: '上传的文件不是有效的 SQLite 数据库文件' });
     }
 
     try {
@@ -215,12 +253,12 @@ router.post('/restore', (req, res) => {
       fs.copyFileSync(uploadedPath, dbPath);
 
       // 清理临时文件
-      try { fs.unlinkSync(uploadedPath); } catch (e) { /* ignore */ }
-      const tmpDir = require('path').dirname(uploadedPath);
-      try { fs.rmdirSync(tmpDir); } catch (e) { /* ignore */ }
+      cleanupTemp();
 
-      // 标记安装完成（数据库已关闭，直接写文件标记；
-      // 重启后 ensureSetupStatus 会依据新库 app_setup 表同步状态）
+      // 重新初始化数据库连接，避免恢复后整站持续 503
+      await initDatabase({ skipSeed: true });
+
+      // 标记安装完成
       try {
         fs.writeFileSync(require('path').join(require('../../core/infra/app-root').projectRoot, '.setup_completed'), new Date().toISOString());
       } catch (e) { /* 标记写入失败不影响主流程 */ }

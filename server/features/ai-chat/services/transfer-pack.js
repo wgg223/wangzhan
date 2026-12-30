@@ -16,8 +16,25 @@ const characterCards = require('./characters');
 
 const MAX_PACK_BYTES = 1024 * 1024 * 1024; // 1GB（支持分片上传与断点续传）
 const MAX_CHUNK_BYTES = 5 * 1024 * 1024;   // 单片 ≤ 5MB
+const MAX_SYNC_PARSE_BYTES = 64 * 1024 * 1024; // 同步内存 JSON.parse 安全上限
+const MAX_ACTIVE_CHUNKS_PER_USER = 3;
 const DEFAULT_EXPIRE_DAYS = 15;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function isPathInsideDir(targetPath, baseDir) {
+  if (!targetPath || !baseDir) return false;
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  if (!resolvedTarget.startsWith(resolvedBase + path.sep)) return false;
+  try {
+    if (fs.existsSync(resolvedTarget) && fs.existsSync(resolvedBase)) {
+      return fs.realpathSync(resolvedTarget).startsWith(fs.realpathSync(resolvedBase) + path.sep);
+    }
+  } catch (e) {
+    return false;
+  }
+  return true;
+}
 
 function getPacksDir() {
   const dir = path.join(appRoot.dataDir, 'ai-transfer-packs');
@@ -134,7 +151,7 @@ function createTransferPack(db, user, opts = {}) {
   const jsonStr = JSON.stringify(payload);
   const byteSize = Buffer.byteLength(jsonStr, 'utf8');
   if (byteSize > MAX_PACK_BYTES) {
-    throw Object.assign(new Error('快照包超出 50MB 上限，请减少勾选的会话数量'), { status: 400 });
+    throw Object.assign(new Error('快照包超出 1GB 上限，请减少勾选的会话数量'), { status: 400 });
   }
 
   const packCode = generatePackCode();
@@ -172,11 +189,18 @@ function findPackByCode(db, rawCode) {
   if (clean.length !== 16) return null;
   const formatted = `${clean.slice(0, 4)}-${clean.slice(4, 8)}-${clean.slice(8, 12)}-${clean.slice(12, 16)}`;
   const row = queryOne(db, "SELECT * FROM ai_transfer_packs WHERE pack_code = ? AND expires_at > datetime('now')", [formatted]);
-  if (!row || !fs.existsSync(row.file_path)) return null;
+  if (!row || !isPathInsideDir(row.file_path, getPacksDir()) || !fs.existsSync(row.file_path)) return null;
   return row;
 }
 
 function readPackPayload(row) {
+  if (!row || !isPathInsideDir(row.file_path, getPacksDir())) {
+    throw Object.assign(new Error('快照文件路径无效'), { status: 400 });
+  }
+  const stat = fs.statSync(row.file_path);
+  if (stat.size > MAX_SYNC_PARSE_BYTES) {
+    throw Object.assign(new Error('快照体积过大，暂不支持一次性内存解析（请控制在 64MB 内或拆分导入）'), { status: 413 });
+  }
   const txt = fs.readFileSync(row.file_path, 'utf8');
   return JSON.parse(txt);
 }
@@ -297,19 +321,43 @@ function importTransferPack(db, user, packObj, opts = {}) {
 
 function cleanupExpiredTransferPacks(db) {
   if (!db) return 0;
+  let cleaned = 0;
+  const packsDir = getPacksDir();
+  const chunksRoot = path.join(packsDir, 'chunks');
   try {
     ensureTransferTable(db);
     const expired = queryAll(db, "SELECT id, file_path FROM ai_transfer_packs WHERE expires_at <= datetime('now')");
-    if (!expired || !expired.length) return 0;
-    expired.forEach(row => {
-      try { if (row.file_path && fs.existsSync(row.file_path)) fs.unlinkSync(row.file_path); } catch (e) { /* ignore */ }
-      db.run('DELETE FROM ai_transfer_packs WHERE id = ?', [row.id]);
-    });
-    saveDatabase();
-    return expired.length;
-  } catch (e) {
-    return 0;
+    if (expired && expired.length) {
+      expired.forEach(row => {
+        try {
+          if (isPathInsideDir(row.file_path, packsDir) && fs.existsSync(row.file_path)) {
+            fs.unlinkSync(row.file_path);
+          }
+        } catch (e) { /* ignore */ }
+        db.run('DELETE FROM ai_transfer_packs WHERE id = ?', [row.id]);
+      });
+      cleaned += expired.length;
+    }
+  } catch (e) { /* ignore */ }
+  try {
+    ensureChunkTable(db);
+    const expiredChunks = queryAll(db, "SELECT upload_id, temp_dir FROM ai_transfer_chunks WHERE expires_at <= datetime('now')");
+    if (expiredChunks && expiredChunks.length) {
+      expiredChunks.forEach(row => {
+        try {
+          if (isPathInsideDir(row.temp_dir, chunksRoot) && fs.existsSync(row.temp_dir)) {
+            fs.rmSync(row.temp_dir, { recursive: true, force: true });
+          }
+        } catch (e) { /* ignore */ }
+        db.run('DELETE FROM ai_transfer_chunks WHERE upload_id = ?', [row.upload_id]);
+      });
+      cleaned += expiredChunks.length;
+    }
+  } catch (e) { /* ignore */ }
+  if (cleaned > 0) {
+    try { saveDatabase(); } catch (e) { /* ignore */ }
   }
+  return cleaned;
 }
 
 function ensureChunkTable(db) {
@@ -330,11 +378,26 @@ function ensureChunkTable(db) {
 
 function initChunkUpload(db, userId, { filename = 'pack.json', totalChunks = 1, totalBytes = 0 } = {}) {
   ensureChunkTable(db);
+  const chunksRoot = path.join(getPacksDir(), 'chunks');
+  // 先清理当前用户的过期分片会话，再校验并发配额
+  const stale = queryAll(db, "SELECT upload_id, temp_dir FROM ai_transfer_chunks WHERE user_id = ? AND expires_at <= datetime('now')", [userId]);
+  stale.forEach(row => {
+    try {
+      if (isPathInsideDir(row.temp_dir, chunksRoot) && fs.existsSync(row.temp_dir)) {
+        fs.rmSync(row.temp_dir, { recursive: true, force: true });
+      }
+    } catch (e) { /* ignore */ }
+    db.run('DELETE FROM ai_transfer_chunks WHERE upload_id = ?', [row.upload_id]);
+  });
+  const activeRow = queryOne(db, "SELECT COUNT(*) AS cnt FROM ai_transfer_chunks WHERE user_id = ? AND expires_at > datetime('now')", [userId]);
+  if (activeRow && Number(activeRow.cnt) >= MAX_ACTIVE_CHUNKS_PER_USER) {
+    throw Object.assign(new Error(`同时进行的分片上传会话已达上限（最多 ${MAX_ACTIVE_CHUNKS_PER_USER} 个）`), { status: 429 });
+  }
   const chunks = Math.max(1, Math.min(parseInt(totalChunks, 10) || 1, 250));
   const bytes = Math.max(0, parseInt(totalBytes, 10) || 0);
   if (bytes > MAX_PACK_BYTES) throw Object.assign(new Error('迁移包超过 1GB 上限'), { status: 413 });
   const uploadId = crypto.randomBytes(12).toString('hex');
-  const tempDir = path.join(getPacksDir(), 'chunks', uploadId);
+  const tempDir = path.join(chunksRoot, uploadId);
   fs.mkdirSync(tempDir, { recursive: true });
   const expires = computeExpiresUtc(1);
   db.run(`INSERT INTO ai_transfer_chunks (upload_id, user_id, filename, total_chunks, received_json, total_bytes, temp_dir, expires_at)
@@ -388,9 +451,12 @@ function completeChunkUpload(db, userId, uploadId, expectedSha256) {
       hash.update(data);
       fs.writeSync(fd, data);
     }
-  } finally {
-    fs.closeSync(fd);
+  } catch (err) {
+    try { fs.closeSync(fd); } catch (e) { /* ignore */ }
+    try { fs.unlinkSync(mergedPath); } catch (e) { /* ignore */ }
+    throw err;
   }
+  fs.closeSync(fd);
   const actualSha = hash.digest('hex');
   if (expectedSha256 && actualSha.toLowerCase() !== String(expectedSha256).toLowerCase()) {
     try { fs.unlinkSync(mergedPath); } catch (e) { /* ignore */ }
@@ -405,6 +471,9 @@ function completeChunkUpload(db, userId, uploadId, expectedSha256) {
 module.exports = {
   MAX_PACK_BYTES,
   MAX_CHUNK_BYTES,
+  MAX_SYNC_PARSE_BYTES,
+  getPacksDir,
+  isPathInsideDir,
   createTransferPack,
   findPackByCode,
   readPackPayload,

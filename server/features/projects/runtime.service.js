@@ -2,23 +2,31 @@
  * 托管运行引擎：支持从 GitHub 拉取部署后的项目直接启动运行、端口自动分配（4100-4999）、
  * 静态站点零端口直出、Node.js 自动识别启动、超管受控启动命令、双通道反向代理预览、
  * SSE 实时运行日志流与优雅停机清理。
+ * 底层安全隔离（环境变量白名单、共享端口池、realpath 静态校验、安全反代）统一复用 managed-runtime.core.js。
  */
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
-const net = require('net');
 const { spawn } = require('child_process');
 const { queryOne, saveDatabase } = require('../../core/db/database');
-const appRoot = require('../../core/infra/app-root');
+const {
+  DEPLOY_BASE_DIR,
+  PORT_MIN,
+  PORT_MAX,
+  buildSafeChildEnv,
+  resolveSpawnSpec,
+  validateControlledCommand,
+  allocateSharedPort,
+  releaseSharedPort,
+  isPathInside,
+  resolveSafeStaticFile,
+  serveManagedStaticFile,
+  sendSafeHtmlError,
+  proxyToManagedPort
+} = require('./managed-runtime.core');
 
-const DEPLOY_BASE_DIR = path.join(appRoot.projectRoot, 'deploy', 'projects');
-const PORT_MIN = 4100;
-const PORT_MAX = 4999;
 const MAX_LOG_LINES = 200;
 
 const runningProcs = new Map(); // projectId -> { child, port, startedAt, logs: [], subscribers: Set }
-
-const FORBIDDEN_CMD_RE = /[;&|`$<>\r\n]/;
 
 function getProjectDir(projectKeyOrId) {
   const safe = String(projectKeyOrId || '').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -66,54 +74,6 @@ function detectProjectRuntime(projectDir) {
     }
   }
   return { type: 'unknown', reason: '未识别到 Node 入口或静态 index.html' };
-}
-
-function validateControlledCommand(cmd) {
-  const raw = String(cmd || '').trim();
-  if (!raw || raw.length > 200) return { ok: false, error: '启动命令不能为空且不超过 200 字符' };
-  if (FORBIDDEN_CMD_RE.test(raw)) return { ok: false, error: '启动命令包含禁止的 Shell 元字符（;&|`$<>）' };
-  const parts = raw.split(/\s+/).filter(Boolean);
-  const bin = parts[0];
-  const allowedBins = new Set(['node', 'npm', 'npx']);
-  if (!allowedBins.has(bin)) {
-    return { ok: false, error: '受控启动命令仅允许 node / npm / npx 开头' };
-  }
-  return { ok: true, bin, args: parts.slice(1), raw };
-}
-
-function resolveSpawnSpec(bin, args) {
-  if (bin === 'node') {
-    return { cmd: process.execPath, args };
-  }
-  if (bin === 'npm') {
-    const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    if (fs.existsSync(npmCli)) return { cmd: process.execPath, args: [npmCli, ...args] };
-  }
-  return { cmd: bin, args };
-}
-
-function isPortFree(port) {
-  return new Promise(resolve => {
-    const srv = net.createServer();
-    srv.once('error', () => resolve(false));
-    srv.once('listening', () => srv.close(() => resolve(true)));
-    srv.listen(port, '127.0.0.1');
-  });
-}
-
-async function allocatePort(preferredPort = 0) {
-  if (preferredPort >= PORT_MIN && preferredPort <= PORT_MAX && await isPortFree(preferredPort)) {
-    return preferredPort;
-  }
-  const used = new Set();
-  for (const info of runningProcs.values()) {
-    if (info.port) used.add(info.port);
-  }
-  for (let p = PORT_MIN; p <= PORT_MAX; p++) {
-    if (used.has(p)) continue;
-    if (await isPortFree(p)) return p;
-  }
-  throw new Error('托管端口池（4100-4999）已满');
 }
 
 function redactSecrets(line, secretValues) {
@@ -173,7 +133,9 @@ async function stopProjectApp(db, projectId) {
     } catch (e) { /* ignore */ }
   }
   if (entry) {
+    if (entry.port) releaseSharedPort(entry.port);
     entry.child = null;
+    entry.port = 0;
     pushRuntimeLog(pidKey, '进程已停止');
   }
   if (db) {
@@ -194,8 +156,9 @@ async function startProjectApp(db, project, envMap = {}) {
   const effectiveType = cfg.runtime_type === 'auto' ? detected.type : cfg.runtime_type;
   if (effectiveType === 'static') {
     const staticRel = cfg.static_dir || detected.staticDir || '.';
-    const staticAbs = path.resolve(projectDir, staticRel);
-    if (!staticAbs.startsWith(path.resolve(projectDir))) {
+    const rootResolved = path.resolve(projectDir);
+    const staticAbs = path.resolve(rootResolved, staticRel);
+    if (!isPathInside(rootResolved, staticAbs)) {
       throw new Error('静态目录越界');
     }
     db.run(
@@ -226,9 +189,9 @@ async function startProjectApp(db, project, envMap = {}) {
     return { ok: false, status: 'error', error: reason };
   }
 
-  const port = await allocatePort(Number(cfg.port) || 0);
+  const port = await allocateSharedPort(Number(cfg.port) || 0);
   const secretValues = Object.values(envMap).filter(Boolean);
-  const childEnv = { ...process.env, ...envMap, PORT: String(port), HOST: '127.0.0.1' };
+  const childEnv = buildSafeChildEnv(envMap, { PORT: String(port), HOST: '127.0.0.1' });
   const child = spawn(spec.cmd, spec.args, { cwd: projectDir, env: childEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
 
   const prevSubs = runningProcs.has(projectId) ? runningProcs.get(projectId).subscribers : new Set();
@@ -240,7 +203,11 @@ async function startProjectApp(db, project, envMap = {}) {
   child.on('exit', code => {
     pushRuntimeLog(projectId, `进程退出，退出码：${code}`);
     const cur = runningProcs.get(projectId);
-    if (cur && cur.child === child) cur.child = null;
+    if (cur && cur.child === child) {
+      releaseSharedPort(cur.port);
+      cur.child = null;
+      cur.port = 0;
+    }
     try {
       db.run("UPDATE pm_runtime_configs SET status = 'stopped', pid = 0, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?", [projectId]);
       saveDatabase();
@@ -248,6 +215,7 @@ async function startProjectApp(db, project, envMap = {}) {
   });
   child.on('error', err => {
     pushRuntimeLog(projectId, `启动异常：${err.message}`);
+    releaseSharedPort(port);
     try {
       db.run("UPDATE pm_runtime_configs SET status = 'error', last_error = ?, pid = 0, updated_at = CURRENT_TIMESTAMP WHERE project_id = ?", [err.message, projectId]);
       saveDatabase();
@@ -293,20 +261,6 @@ function getRuntimeStatus(db, project) {
   };
 }
 
-const MIME_MAP = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2'
-};
-
 function handleAppPreviewRequest(req, res, project, cfg) {
   const projectDir = getProjectDir(project.project_key);
   const detected = detectProjectRuntime(projectDir);
@@ -314,67 +268,33 @@ function handleAppPreviewRequest(req, res, project, cfg) {
   const effectiveType = cfg.runtime_type === 'auto' ? detected.type : cfg.runtime_type;
 
   if (effectiveType === 'static') {
-    const baseDir = path.resolve(projectDir, cfg.static_dir || detected.staticDir || '.');
-    const rel = subPath || 'index.html';
-    const target = path.resolve(baseDir, rel);
-    if (!target.startsWith(baseDir + path.sep) && target !== baseDir) {
-      return res.status(403).send('Forbidden');
-    }
-    let fileToServe = target;
-    if (!fs.existsSync(fileToServe) || fs.statSync(fileToServe).isDirectory()) {
-      fileToServe = path.join(baseDir, 'index.html');
-    }
-    if (!fs.existsSync(fileToServe)) {
-      return res.status(404).send('托管站点尚未找到 index.html');
-    }
-    const ext = path.extname(fileToServe).toLowerCase();
-    res.setHeader('Content-Type', MIME_MAP[ext] || 'application/octet-stream');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return fs.createReadStream(fileToServe).pipe(res);
+    return serveManagedStaticFile(
+      res,
+      projectDir,
+      cfg.static_dir || detected.staticDir || '.',
+      subPath,
+      '托管站点尚未找到 index.html',
+      '请确认项目静态资源已构建或拉取完成。'
+    );
   }
 
   const port = Number(cfg.port || 0);
   if (!port || cfg.status !== 'running') {
-    return res.status(503).type('text/html; charset=utf-8')
-      .send(`<h2>项目「${project.name}」当前未运行</h2><p>请前往项目工作台 DevOps 面板启动服务。</p>`);
+    return sendSafeHtmlError(
+      res,
+      503,
+      `项目「${project.name}」当前未运行`,
+      '请前往项目工作台 DevOps 面板启动服务。'
+    );
   }
 
-  const query = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-  const proxyReq = http.request({
-    hostname: '127.0.0.1',
-    port,
-    path: '/' + subPath + query,
-    method: req.method,
-    headers: {
-      ...req.headers,
-      host: `127.0.0.1:${port}`,
-      'x-forwarded-prefix': `/projects/app/${project.project_key}`
-    },
-    timeout: 15000
-  }, proxyRes => {
-    res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-    proxyRes.pipe(res);
-  });
-  proxyReq.on('error', () => {
-    if (!res.headersSent) res.status(502).send('托管项目反代连接失败（进程可能已退出或未监听端口）');
-  });
-  proxyReq.on('timeout', () => {
-    proxyReq.destroy();
-    if (!res.headersSent) res.status(504).send('托管项目响应超时');
-  });
-  if (req.method !== 'GET' && req.method !== 'HEAD' && req.body && Object.keys(req.body).length) {
-    const payload = JSON.stringify(req.body);
-    proxyReq.setHeader('content-length', Buffer.byteLength(payload));
-    proxyReq.write(payload);
-    proxyReq.end();
-  } else {
-    req.pipe(proxyReq);
-  }
+  return proxyToManagedPort(req, res, port, `/projects/app/${project.project_key}`, subPath);
 }
 
 async function stopAllRuntimes() {
   const keys = Array.from(runningProcs.keys());
   for (const id of keys) {
+    // eslint-disable-next-line no-await-in-loop
     await stopProjectApp(null, id);
   }
 }
@@ -387,7 +307,9 @@ module.exports = {
   getOrCreateRuntimeConfig,
   detectProjectRuntime,
   validateControlledCommand,
-  allocatePort,
+  allocatePort: allocateSharedPort,
+  buildSafeChildEnv,
+  resolveSafeStaticFile,
   startProjectApp,
   stopProjectApp,
   getRuntimeStatus,

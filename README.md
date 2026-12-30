@@ -2,7 +2,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，采用 **底层依赖层（Core）— 功能代码层（Features）— 外围接入层（Peripheral）** 三层解耦框架构建，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同）、细粒度 RBAC 权限审批、全站手机端适配以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2026.12.26-2** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
+> 当前版本：**v2026.12.30-1** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md)
 
 ---
 
@@ -61,7 +61,7 @@
 
 ## 技术栈
 
-- **运行时 / 框架**：Node.js（推荐 >= 18 / 兼容 Node 24+ 与 26）+ Express 4
+- **运行时 / 框架**：Node.js（最低 >= 22，适配 `better-sqlite3@13`）+ Express 4
 - **视图 / 前端**：EJS + `express-ejs-layouts`、原生 JavaScript、CSS 变量双层主题引擎、Univer、ECharts、Quill、PWA
 - **数据库与会话**：`better-sqlite3`（自动回退 `sql.js`）+ `SqliteSessionStore`
 - **安全与校验**：`bcryptjs`、AES-256-GCM 密钥存储、SVG 多模态验证码、TOTP 2FA、双提交 CSRF、SSRF 安全抓取、ESLint + `node --test`

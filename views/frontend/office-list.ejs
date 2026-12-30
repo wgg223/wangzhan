@@ -357,7 +357,7 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   // 导入文件对话框（Office 全格式：按扩展名分派为表格 / 文档 / 演示文稿）
-  var IMPORT_ACCEPT = <%- JSON.stringify((typeof importLimits !== 'undefined' && importLimits && importLimits.accept) ? importLimits.accept : ['.docx', '.doc', '.xlsx', '.xls', '.csv', '.pptx', '.ppt']) %>;
+  var IMPORT_ACCEPT = <%- jsJson((typeof importLimits !== 'undefined' && importLimits && importLimits.accept) ? importLimits.accept : ['.docx', '.doc', '.xlsx', '.xls', '.csv', '.pptx', '.ppt']) %>;
   var IMPORT_MAX_MB = <%= (typeof importLimits !== 'undefined' && importLimits ? importLimits.maxMb : 50) %>;
 
   var btnImport = document.getElementById('btnImportDoc');

@@ -14,7 +14,8 @@ const { queryOne, queryAll, saveDatabase, generateUid } = require('../../core/db
 const { logActivity } = require('../../core/infra/activity');
 const { grantDefaultPermissions } = require('../../core/db/db-helpers');
 const { getMaintenanceStatus } = require('../../core/http/maintenance');
-const { sanitizeAvatarUrl } = require('../../utils/sanitize-avatar');
+const { sanitizeAvatarUrl } = require('../../core/utils/sanitize-avatar');
+const { doubleSubmitCookie } = require('../../core/security/security');
 const bcrypt = require('bcryptjs');
 const { asyncHandler } = require('../../core/utils/async-handler');
 
@@ -730,7 +731,8 @@ function establishSession(req, res, user, redirectBase, source) {
       email: user.email,
       nickname: user.nickname || user.username,
       role: user.role,
-      avatar: user.avatar || '/assets/images/default-avatar.png'
+      avatar: user.avatar || '/assets/images/default-avatar.png',
+      token_version: Number(user.token_version || 0)
     };
     // 未绑定邮箱：本次登录后的首个页面导航提示绑定（由 app.js 消费一次）
     req.session.promptBindEmail = !user.email;
@@ -762,7 +764,7 @@ function generateOAuthUsername(db, nickname) {
 }
 
 // 第三方登录未绑定账号时的「直接登录」：自动创建账号并绑定（使用第三方邮箱作为账号邮箱）
-router.post('/direct-login', (req, res) => {
+router.post('/direct-login', doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const oauthPending = req.session.oauthPending || null;
   if (!oauthPending || !oauthPending.userInfo || !oauthPending.userInfo.open_id) {

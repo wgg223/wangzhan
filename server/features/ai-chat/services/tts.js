@@ -6,6 +6,9 @@ const axios = require('axios');
 const { queryOne, saveDatabase } = require('../../../core/db/database');
 const { encrypt, decrypt } = require('../../../core/infra/crypto-secure');
 const { validateProviderEndpoint } = require('./provider');
+const { getSafeAxiosOptions } = require('../../../core/utils/safe-fetch');
+
+const safeAxiosOpts = () => getSafeAxiosOptions({ allowPrivate: process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1' });
 
 const SUPPORTED_DRIVERS = ['browser', 'edge', 'gpt_sovits', 'elevenlabs'];
 
@@ -104,7 +107,8 @@ async function synthesizeSpeech(db, userId, text, opts = {}) {
     }, {
       headers: { 'xi-api-key': cfg.api_key, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
       responseType: 'arraybuffer',
-      timeout: 30000
+      timeout: 30000,
+      ...safeAxiosOpts()
     });
     return { buffer: Buffer.from(resp.data), mime: 'audio/mpeg', driver: 'elevenlabs' };
   }
@@ -120,7 +124,7 @@ async function synthesizeSpeech(db, userId, text, opts = {}) {
       input: cleanText,
       voice: voiceId || 'zh-CN-XiaoxiaoNeural',
       speed
-    }, { headers, responseType: 'arraybuffer', timeout: 30000 });
+    }, { headers, responseType: 'arraybuffer', timeout: 30000, ...safeAxiosOpts() });
     return { buffer: Buffer.from(resp.data), mime: 'audio/mpeg', driver: 'edge' };
   }
 
@@ -133,7 +137,7 @@ async function synthesizeSpeech(db, userId, text, opts = {}) {
       text_lang: opts.lang || 'zh',
       ref_audio_path: voiceId || '',
       speed_factor: speed
-    }, { responseType: 'arraybuffer', timeout: 45000 });
+    }, { responseType: 'arraybuffer', timeout: 45000, ...safeAxiosOpts() });
     return { buffer: Buffer.from(resp.data), mime: 'audio/wav', driver: 'gpt_sovits' };
   }
 

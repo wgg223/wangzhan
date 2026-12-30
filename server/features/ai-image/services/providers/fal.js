@@ -3,8 +3,7 @@
  * ① POST {base}/{app_id}（api_path 如 fal-ai/flux/dev；queue.fal.run 异步）Header: Authorization: Key <key>
  * ② GET {base}/{app_id}/requests/{request_id}/status → COMPLETED → GET {base}/{app_id}/requests/{request_id} → images[].url
  */
-const axios = require('axios');
-const { apiUrl, downloadImageSafely, readImageDataUrl, sleep } = require('../utils');
+const { apiUrl, downloadImageSafely, readImageDataUrl, sleep, safeAxios: axios } = require('../utils');
 
 const MAX_POLLS = 200; // 200 * 3s = 600s
 

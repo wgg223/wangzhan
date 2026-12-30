@@ -237,7 +237,7 @@ function testSmtpConfig(config) {
       });
 
       // 验证SMTP连接
-      transporter.verify((err, success) => {
+      transporter.verify((err, _success) => {
         if (err) {
           let message = 'SMTP连接验证失败: ' + err.message;
           if (TLS_CERT_ERROR_CODES.has(err.code) || /certificate|self[- ]signed|altnames/i.test(err.message || '')) {

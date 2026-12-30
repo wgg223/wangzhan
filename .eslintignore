@@ -39,6 +39,11 @@ public/lib/
 public/rp-hub/
 RP-Hub/
 public/vendor/
+deploy/
+data/
+backups/
+deploy_logs/
+logs/
 
 # EJS模板文件（ESLint不直接处理模板）
 views/

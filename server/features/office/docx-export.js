@@ -15,8 +15,6 @@
  */
 'use strict';
 const AdmZip = require('adm-zip');
-const fs = require('fs');
-const path = require('path');
 const { renderDocToHtml, readLocalFile } = require('./doc-html-renderer');
 const { escXml: esc, num } = require('../../core/utils/common');
 
@@ -146,7 +144,7 @@ function rPrXml(st) {
   return rPrParts.length ? `<w:rPr>${rPrParts.join('')}</w:rPr>` : '';
 }
 
-function runXml(run, mediaStore) {
+function runXml(run, _mediaStore) {
   const st = run.style || {};
   const rPr = rPrXml(st);
 
@@ -249,7 +247,7 @@ function tableXml(tableData) {
   }
 
   // 行
-  rows.forEach((row, ri) => {
+  rows.forEach((row, _ri) => {
     xml += '<w:tr>';
     (row.cells || []).forEach(cell => {
       const cellText = cell.text || cell.content || '';
@@ -350,7 +348,7 @@ function tocFieldXml() {
     + '</w:sdt>';
 }
 
-function documentXml(blocks, documentStyle, images, tables, hyperlinks, mediaStore, doc) {
+function documentXml(blocks, documentStyle, images, tables, hyperlinks, _mediaStore, _doc) {
   const ds = documentStyle || {};
   const twips = px => Math.round(num(px, 0) * 20);
   let sectPr = '<w:sectPr>';
@@ -696,29 +694,6 @@ function toReadingHtml(doc, options) {
     warnings: result.warnings || [],
     stats: { sections: 1 }
   };
-}
-
-function inlineHtml(run) {
-  const st = run.style || {};
-  let s = esc(run.text).replace(/\n/g, '<br>');
-  if (st.cl) s = `<span style="color:#${colorHex(st.cl, '000000')}">${s}</span>`;
-  if (num(st.fs, 0) > 0) s = `<span style="font-size:${st.fs}pt">${s}</span>`;
-  if (st.ul) s = `<span style="text-decoration:underline">${s}</span>`;
-  if (st.st) s = `<span style="text-decoration:line-through">${s}</span>`;
-  if (st.bl) s = `<strong>${s}</strong>`;
-  if (st.it) s = `<em>${s}</em>`;
-  return s;
-}
-
-function blockHtml(block) {
-  const inner = block.runs.map(inlineHtml).join('');
-  const named = NAMED_STYLE_TO_PSTYLE[num((block.style || {}).namedStyleType, 0)];
-  if (named && named !== 'Subtitle') {
-    const level = named === 'Title' ? 1 : parseInt(named.slice(7), 10) + 1;
-    return `<h${Math.min(6, level)}>${inner}</h${Math.min(6, level)}>`;
-  }
-  if ((block.style || {}).listType) return `<ul><li>${inner}</li></ul>`;
-  return `<p>${inner || '<br>'}</p>`;
 }
 
 function inlineMarkdown(run) {

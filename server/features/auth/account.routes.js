@@ -20,8 +20,9 @@ const crypto = require('crypto');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { isAuthenticated, validatePassword } = require('../../core/security/auth');
+const { isAuthenticated, validatePassword, invalidateUserSessionCache } = require('../../core/security/auth');
 const { saveDatabase, queryOne, queryAll } = require('../../core/db/database');
+const { pageCache } = require('../../core/infra/cache');
 const { getSettings } = require('../../core/utils/settings');
 const { sendMail } = require('../../core/infra/mailer');
 const { logActivity } = require('../../core/infra/activity');
@@ -35,6 +36,14 @@ const emailCodeLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
   max: 3,
   message: '验证码发送过于频繁，请5分钟后再试'
+});
+
+const emailVerifyLimiter = createRateLimiter({
+  scope: 'email_verify',
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: (r) => 'email_verify:' + ((r.session && r.session.user && r.session.user.id) || r.ip),
+  message: '验证码尝试过于频繁，请稍后再试'
 });
 
 const ALLOWED_AVATAR_EXTS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
@@ -190,7 +199,7 @@ router.post('/account/password', isAuthenticated, doubleSubmitCookie, (req, res)
     return res.redirect('/account?error=两次输入的密码不一致');
   }
 
-  const user = queryOne(db, 'SELECT password FROM users WHERE id = ?', [userId]);
+  const user = queryOne(db, 'SELECT password, token_version FROM users WHERE id = ?', [userId]);
   if (!user || !bcrypt.compareSync(current_password, user.password)) {
     return res.redirect('/account?error=当前密码错误');
   }
@@ -198,8 +207,12 @@ router.post('/account/password', isAuthenticated, doubleSubmitCookie, (req, res)
   const hashedPassword = bcrypt.hashSync(new_password, 10);
   db.run('UPDATE users SET password = ?, token_version = token_version + 1 WHERE id = ?', [hashedPassword, userId]);
   saveDatabase();
+  invalidateUserSessionCache(userId);
 
-  res.redirect('/account?success=密码修改成功');
+  req.session.user.token_version = Number(user.token_version || 0) + 1;
+  req.session.save(() => {
+    res.redirect('/account?success=密码修改成功');
+  });
 });
 
 // 修改用户名
@@ -310,7 +323,7 @@ router.post('/account/email/send-code', isAuthenticated, doubleSubmitCookie, ema
 }));
 
 // 验证邮箱验证码并更新邮箱
-router.post('/account/email/verify', isAuthenticated, doubleSubmitCookie, (req, res) => {
+router.post('/account/email/verify', isAuthenticated, doubleSubmitCookie, emailVerifyLimiter, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const { code } = req.body;
@@ -329,7 +342,15 @@ router.post('/account/email/verify', isAuthenticated, doubleSubmitCookie, (req, 
     return res.json({ success: false, error: '验证码已过期，请重新发送' });
   }
 
-  if (code.toUpperCase() !== emailChange.code) {
+  emailChange.attempts = (emailChange.attempts || 0) + 1;
+  if (emailChange.attempts > 5) {
+    delete req.session.emailChange;
+    return res.json({ success: false, error: '验证码错误次数过多，请重新获取' });
+  }
+
+  const inputBuf = Buffer.from(String(code).trim().toUpperCase(), 'utf8');
+  const expectedBuf = Buffer.from(String(emailChange.code || '').toUpperCase(), 'utf8');
+  if (inputBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(inputBuf, expectedBuf)) {
     return res.json({ success: false, error: '验证码错误' });
   }
 
@@ -426,8 +447,28 @@ router.post('/account/article/:id/delete', isAuthenticated, doubleSubmitCookie, 
     return res.redirect('/account?error=文章不存在或无权删除');
   }
 
+  // 清理关联附件文件与记录
+  try {
+    const uploadsRoot = path.resolve(path.join(__dirname, '../../../public/uploads'));
+    const attachments = queryAll(db, 'SELECT file_path FROM article_attachments WHERE article_id = ?', [articleId]);
+    attachments.forEach(att => {
+      if (!att || !att.file_path) return;
+      const rel = String(att.file_path).replace(/^[/\\]+/, '');
+      const full = path.resolve(path.join(__dirname, '../../../public', rel));
+      if (full.startsWith(uploadsRoot + path.sep) && fs.existsSync(full)) {
+        try {
+          if (fs.realpathSync(full).startsWith(fs.realpathSync(uploadsRoot) + path.sep)) {
+            fs.unlinkSync(full);
+          }
+        } catch (e) { /* ignore */ }
+      }
+    });
+    db.run('DELETE FROM article_attachments WHERE article_id = ?', [articleId]);
+  } catch (e) { /* ignore */ }
+
   db.run('DELETE FROM articles WHERE id = ?', [articleId]);
   saveDatabase();
+  pageCache.clear();
 
   res.redirect('/account?success=文章已删除');
 });

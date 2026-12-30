@@ -3,7 +3,7 @@
  * 作用：媒体管理模块的工具集，当前提供"确保文章配图默认分类存在"的能力，
  *       在文章编辑上传配图时调用，保证图片分类表里始终有兜底分类。
  */
-const { queryOne, queryAll, saveDatabase } = require('../../core/db/database');
+const { queryOne, saveDatabase } = require('../../core/db/database');
 
 /**
  * 确保媒体默认分类存在于 image_categories 表中

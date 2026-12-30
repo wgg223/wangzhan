@@ -3,10 +3,9 @@
  * OpenAI 兼容 JSON：POST {base}/images/generations（url 1 小时有效，立即下载）
  * 图生图：POST {base}/images/edits（multipart，image 文件）
  */
-const axios = require('axios');
 const FormData = require('form-data');
 const fs = require('fs');
-const { resolveImageItem, apiUrl } = require('../utils');
+const { resolveImageItem, apiUrl, safeAxios: axios } = require('../utils');
 
 module.exports = {
   key: 'siliconflow',

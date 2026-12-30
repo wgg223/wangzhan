@@ -739,7 +739,7 @@ router.get('/maintenance/scheduled-backup', isAuthenticated, isSuperAdmin, (req,
     const settings = {};
     const keys = ['scheduled_backup_enabled', 'scheduled_backup_cron', 'scheduled_backup_type', 'scheduled_backup_notify_email'];
     for (const key of keys) {
-      const row = queryOne(db, `SELECT setting_value FROM settings WHERE setting_key = '${key}'`);
+      const row = queryOne(db, 'SELECT setting_value FROM settings WHERE setting_key = ?', [key]);
       settings[key] = row?.setting_value || '';
     }
 
@@ -777,7 +777,7 @@ router.post('/maintenance/scheduled-backup', isAuthenticated, isSuperAdmin, (req
     ];
 
     for (const { key, value } of settingsToUpdate) {
-      const existing = queryOne(db, `SELECT id FROM settings WHERE setting_key = '${key}'`);
+      const existing = queryOne(db, 'SELECT id FROM settings WHERE setting_key = ?', [key]);
       if (existing) {
         db.run('UPDATE settings SET setting_value = ? WHERE setting_key = ?', [value, key]);
       } else {

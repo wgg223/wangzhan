@@ -92,11 +92,45 @@ function abortError() {
   return Object.assign(new Error('请求已取消'), { code: 'ABORT_ERR' });
 }
 
-async function safeFetchBuffer(url, opts = {}) {
+async function assertSafeUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch (e) {
+    throw new Error('URL 格式不正确');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('仅支持 http/https 协议');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URL 不允许包含账号密码');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('禁止访问内网或本地域名');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIP(host)) throw new Error('禁止访问私有、内网或保留地址');
+    return parsed.toString();
+  }
+  const addrs = await dns.promises.lookup(host, { all: true });
+  if (!addrs || !addrs.length) throw new Error('域名解析失败');
+  for (const addr of addrs) {
+    if (addr && addr.address && isPrivateIP(addr.address)) {
+      throw new Error('禁止访问解析到内网地址的域名');
+    }
+  }
+  return parsed.toString();
+}
+
+async function safeRequest(url, opts = {}) {
+  const method = String(opts.method || 'GET').toUpperCase();
   const maxBytes = opts.maxBytes || 2 * 1024 * 1024;
   const maxRedirects = opts.maxRedirects == null ? 3 : opts.maxRedirects;
   const timeoutMs = opts.timeoutMs || 15000;
   const signal = opts.signal;
+  const discardBody = Boolean(opts.discardBody);
+  const bodyBuf = opts.body ? (Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(String(opts.body))) : null;
   let current = String(url);
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -107,7 +141,6 @@ async function safeFetchBuffer(url, opts = {}) {
       throw new Error('仅支持 http/https 协议');
     }
     if (parsed.username || parsed.password) throw new Error('URL 不允许包含账号密码');
-    // 主机直接写 IP 时 Node 会跳过 lookup，自定义 safeLookup 不会执行，必须在请求前拦截。
     const literalHost = parsed.hostname.replace(/^\[|\]$/g, '');
     if (net.isIP(literalHost) && isPrivateIP(literalHost)) {
       throw new Error('禁止访问内网或保留地址');
@@ -121,14 +154,18 @@ async function safeFetchBuffer(url, opts = {}) {
 
     let result;
     try {
+      // eslint-disable-next-line no-await-in-loop
       result = await new Promise((resolve, reject) => {
-        request = client.get(parsed, {
-          headers: { 'User-Agent': 'Mozilla/5.0', ...(opts.headers || {}) },
+        const reqHeaders = { 'User-Agent': 'Mozilla/5.0', ...(opts.headers || {}) };
+        if (bodyBuf && hop === 0) reqHeaders['Content-Length'] = bodyBuf.length;
+        request = client.request(parsed, {
+          method: hop === 0 ? method : 'GET',
+          headers: reqHeaders,
           timeout: timeoutMs,
           lookup: safeLookup
         }, (resp) => {
           if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location) {
-            resp.resume(); // 丢弃重定向响应体
+            resp.resume();
             let next;
             try {
               next = new URL(resp.headers.location, parsed).toString();
@@ -137,6 +174,17 @@ async function safeFetchBuffer(url, opts = {}) {
               return;
             }
             resolve({ redirect: next });
+            return;
+          }
+          if (discardBody) {
+            resp.resume();
+            resp.on('end', () => resolve({
+              buffer: Buffer.alloc(0),
+              contentType: resp.headers['content-type'] || '',
+              status: resp.statusCode || 0,
+              headers: resp.headers
+            }));
+            resp.on('error', reject);
             return;
           }
           const chunks = [];
@@ -153,12 +201,15 @@ async function safeFetchBuffer(url, opts = {}) {
           resp.on('end', () => resolve({
             buffer: Buffer.concat(chunks),
             contentType: resp.headers['content-type'] || '',
-            status: resp.statusCode || 0
+            status: resp.statusCode || 0,
+            headers: resp.headers
           }));
           resp.on('error', reject);
         });
         request.on('error', reject);
         request.on('timeout', () => { request.destroy(); reject(new Error('请求超时')); });
+        if (bodyBuf && hop === 0) request.write(bodyBuf);
+        request.end();
       });
     } finally {
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -170,4 +221,26 @@ async function safeFetchBuffer(url, opts = {}) {
   throw new Error('重定向次数过多');
 }
 
-module.exports = { safeFetchBuffer, isPrivateIP };
+async function safeFetchBuffer(url, opts = {}) {
+  return safeRequest(url, { ...opts, method: 'GET' });
+}
+
+const safeHttpAgent = new http.Agent({ keepAlive: false, lookup: safeLookup });
+const safeHttpsAgent = new https.Agent({ keepAlive: false, lookup: safeLookup });
+
+/**
+ * 构造绑定 safeLookup 且禁止重定向的 axios 安全配置。
+ * allowPrivate=true 时仅禁用重定向，允许本地/测试 Mock 端点。
+ */
+function getSafeAxiosOptions({ allowPrivate = false } = {}) {
+  if (allowPrivate) {
+    return { maxRedirects: 0 };
+  }
+  return {
+    httpAgent: safeHttpAgent,
+    httpsAgent: safeHttpsAgent,
+    maxRedirects: 0
+  };
+}
+
+module.exports = { safeFetchBuffer, safeRequest, safeLookup, assertSafeUrl, isPrivateIP, getSafeAxiosOptions };

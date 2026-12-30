@@ -12,7 +12,7 @@
 const express = require('express');
 const router = express.Router();
 const { isAuthenticated, isSuperAdmin, isAdminRole } = require('../../../core/security/auth');
-const { saveDatabase, queryAll, queryOne } = require('../../../core/db/database');
+const { queryAll, queryOne } = require('../../../core/db/database');
 const activityModule = require('../../../core/infra/activity');
 const { getRecentActivities, getActivityStats, getActiveUsers } = activityModule;
 const actionLabels = activityModule.actionLabels;

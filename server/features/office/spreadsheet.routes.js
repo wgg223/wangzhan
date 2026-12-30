@@ -81,6 +81,7 @@ const { importOfficeFile, decodeUploadName, SUPPORTED_EXTENSIONS, MAX_IMPORT_BYT
 const docStore = require('./spreadsheet-doc-store');
 const { getClientIp } = require('../../core/utils/client-ip');
 const { uploadsDir } = require('../../core/infra/app-root');
+const { validateMagicBytes } = require('../../core/utils/file-validator');
 const {
   PRESENCE_TTL_MS, CHANGE_TTL_MS, KEEP_VERSIONS,
   loadDoc, persistDocEntry, schedulePersist, writeSnapshot, shouldAutoSnapshot, broadcast, evictDoc,
@@ -711,6 +712,9 @@ function imageDimensions(buffer, ext) {
 router.post('/api/spreadsheet/:id(\\d+)/media', isAuthenticated, hasFrontendPermission('spreadsheet.access'),
   requireDocPerm(3), mediaUpload.single('file'), (req, res) => {
     if (!req.file) return res.status(400).json({ success: false, error: '请选择图片文件（≤8MB）' });
+    if (!validateMagicBytes(req.file.buffer, req.file.mimetype)) {
+      return res.status(400).json({ success: false, error: '图片内容校验失败，请上传真实的图片文件' });
+    }
     const ext = MEDIA_EXT_BY_MIME[req.file.mimetype];
     const dir = path.join(uploadsDir, 'office', String(req.spreadsheet.id));
     try {

@@ -7,59 +7,20 @@
  *   4. read_webpage：严格 SSRF 防护的公网网页正文读取（仅 http/https 公网 IP，≤512KB）
  */
 const crypto = require('crypto');
-const dns = require('dns');
-const net = require('net');
 const axios = require('axios');
 const { queryAll } = require('../../../core/db/database');
+const { safeFetchBuffer, assertSafeUrl, isPrivateIP } = require('../../../core/utils/safe-fetch');
 const { resolveUserTavilyKey } = require('./provider');
 const { getHiddenMessageSet } = require('./rp');
 
 const MAX_TOOL_ROUNDS = 3;
 
 function isPrivateOrBlockedIp(ip) {
-  if (!ip || typeof ip !== 'string') return true;
-  const lower = ip.trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
-  if (lower === '::1' || lower === '::' || lower === 'localhost') return true;
-  if (/^(fe80|fc|fd)/.test(lower)) return true;
-  const mapped = lower.match(/^::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateOrBlockedIp(mapped[1]);
-  const parts = lower.split('.').map(Number);
-  if (parts.length !== 4 || parts.some(n => Number.isNaN(n) || n < 0 || n > 255)) return false;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
+  return isPrivateIP(ip);
 }
 
 async function assertPublicWebUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(String(rawUrl || '').trim());
-  } catch (e) {
-    throw new Error('网页 URL 格式无效');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('仅支持 http/https 网页链接');
-  }
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
-    throw new Error('禁止访问内网或本地域名');
-  }
-  if (net.isIP(host)) {
-    if (isPrivateOrBlockedIp(host)) throw new Error('禁止访问私有或保留 IP 地址');
-    return parsed.toString();
-  }
-  const addrs = await dns.promises.lookup(host, { all: true });
-  if (!addrs || !addrs.length) throw new Error('域名解析失败');
-  for (const addr of addrs) {
-    if (isPrivateOrBlockedIp(addr.address)) {
-      throw new Error('禁止访问解析到内网地址的域名');
-    }
-  }
-  return parsed.toString();
+  return assertSafeUrl(rawUrl);
 }
 
 const TOOL_DEFINITIONS = {
@@ -236,16 +197,14 @@ function stripHtmlToText(html) {
 }
 
 async function execReadWebpage(args) {
-  const safeUrl = await assertPublicWebUrl(args.url);
-  const resp = await axios.get(safeUrl, {
-    timeout: 10000,
-    maxContentLength: 512 * 1024,
-    maxBodyLength: 512 * 1024,
+  const safeUrl = await assertSafeUrl(args.url);
+  const resp = await safeFetchBuffer(safeUrl, {
+    timeoutMs: 10000,
+    maxBytes: 512 * 1024,
     maxRedirects: 2,
-    responseType: 'text',
     headers: { 'User-Agent': 'this-web-rp-reader/1.0' }
   });
-  const text = stripHtmlToText(resp.data).slice(0, 3500);
+  const text = stripHtmlToText(resp.buffer.toString('utf8')).slice(0, 3500);
   return { ok: true, url: safeUrl, text };
 }
 

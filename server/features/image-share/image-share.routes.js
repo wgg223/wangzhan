@@ -19,7 +19,6 @@ const {
   isAuthenticated,
   hasFrontendPermission,
   hasPermission,
-  getUserPermissions,
   resolveUserPermKeys,
   hasPermKey,
   validatePassword
@@ -28,7 +27,7 @@ const { notifyAdmins } = require('../../core/infra/notify');
 const { clearUploadDecisionCache } = require('../../core/security/upload-protect');
 const { doubleSubmitCookie } = require('../../core/security/security');
 const { validateMagicBytes } = require('../../core/utils/file-validator');
-const { getImageConfigs, saveImageShareConfigs } = require('../../core/utils/settings');
+const { getImageConfigs } = require('../../core/utils/settings');
 const { addImageLog } = require('./image-utils');
 const { isUnsafeUserText } = require('../../core/utils/html-sanitizer');
 
@@ -710,7 +709,6 @@ router.post('/user/upload-batch', hasFrontendPermission('image-share.upload'), (
       }
     }
 
-    const categories = queryAll(db, 'SELECT * FROM image_categories WHERE status = 1 ORDER BY sort ASC');
     res.render('image-share/message', {
       user, config,
       message: message + (errors.length > 0 ? '<br>失败：' + errors.join('<br>') : ''),
@@ -942,68 +940,7 @@ router.post('/comment/delete', hasFrontendPermission('images.detail.access'), do
   res.redirect('/image-share/image?id=' + (imageId || comment.image_id));
 });
 
-// ============ 管理后台 - 已整合到主后台 /admin/image-share ============
-
-// 所有管理路由重定向到主后台
-router.get('/admin', isAuthenticated, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.get('/admin/images', isAuthenticated, (req, res) => {
-  const status = req.query.status;
-  const query = status !== undefined ? `?status=${status}` : '';
-  res.redirect('/admin/image-share/images' + query);
-});
-
-router.post('/admin/review', isAuthenticated, doubleSubmitCookie, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.post('/admin/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.get('/admin/categories', isAuthenticated, (req, res) => {
-  res.redirect('/admin/image-share/categories');
-});
-
-router.post('/admin/categories/add', isAuthenticated, doubleSubmitCookie, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.post('/admin/categories/edit', isAuthenticated, doubleSubmitCookie, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.post('/admin/categories/delete', isAuthenticated, doubleSubmitCookie, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.get('/admin/users', isAuthenticated, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-router.post('/admin/users/toggle', isAuthenticated, doubleSubmitCookie, (req, res) => {
-  res.redirect('/admin/image-share');
-});
-
-// GET /admin/settings - 由主admin.js的 /admin/image-share/settings 渲染
-// 所以这里保持重定向，确保GET请求能正确获取设置页面
-// POST处理保留在此用于AJAX保存，不冲突
-router.get('/admin/settings', isAuthenticated, (req, res) => {
-  res.redirect('/admin/image-share/settings');
-});
-
-router.post('/admin/settings', isAuthenticated, hasPermission('image-share.manage'), doubleSubmitCookie, (req, res) => {
-  const db = req.db;
-
-  saveImageShareConfigs(db, req.body);
-  res.json({ success: true, message: '保存成功' });
-});
-
-router.get('/admin/logs', isAuthenticated, (req, res) => {
-  res.redirect('/admin/image-share/logs');
-});
+// ============ 管理后台已统一收口至 /admin/image-share（见 server/features/admin/routes/image-share.js） ============
 
 // ============ 用户资料 ============
 

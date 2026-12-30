@@ -3,8 +3,7 @@
  * OAuth token（client_credentials）+ txt2img REST 接口
  * apiKey 格式：AK:SK；token 内存缓存，过期前 5 分钟自动刷新
  */
-const axios = require('axios');
-const { parseSize, apiUrl } = require('../utils');
+const { parseSize, apiUrl, safeAxios: axios } = require('../utils');
 
 let cachedToken = null;
 let tokenExpireAt = 0;

@@ -21,6 +21,7 @@ const { isAuthenticated, hasFrontendPermission, hasPermKey } = require('../../co
 const { logActivity } = require('../../core/infra/activity');
 const { getSettings } = require('../../core/utils/settings');
 const { parseIntSafe } = require('../../core/http/request-primitives');
+const { doubleSubmitCookie: csrfCheck } = require('../../core/security/security');
 const { createRateLimiter } = require('../../core/security/rate-limiter');
 const aiChatService = require('./services');
 const characterCards = require('./services/characters');
@@ -49,14 +50,7 @@ const aiChatOpLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 30, keyGen
 const aiChatRoleLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 30, keyGenerator: r => `aichat:role:${r.session.user.id}`, message: '操作过于频繁，请稍后再试' });
 const aiChatModelLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 10, keyGenerator: r => `aichat:model:${r.session.user.id}`, message: '操作过于频繁，请稍后再试' });
 
-// CSRF 校验（本模块约定：POST 头 X-CSRF-Token === session.doubleSubmitToken）
-function csrfCheck(req, res, next) {
-  const token = req.headers['x-csrf-token'];
-  if (!token || token !== req.session.doubleSubmitToken) {
-    return res.status(403).json({ error: 'CSRF 校验失败，请刷新页面重试' });
-  }
-  next();
-}
+// CSRF 校验已统一复用 core/security/security.js:doubleSubmitCookie（时序安全比对）
 
 const WORLD_BOOK_POSITIONS = ['system_top', 'global_note', 'before_char', 'after_char', 'user_top', 'assistant_top', 'in_chat'];
 const contextProfileSvc = require('./services/context-profile');
@@ -3015,7 +3009,7 @@ router.post('/ai-chat/api/transfer/create', isAuthenticated, hasFrontendPermissi
   }
 });
 
-router.get('/ai-chat/api/transfer/preview', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+router.get('/ai-chat/api/transfer/preview', isAuthenticated, hasFrontendPermission('aichat.use'), aiChatOpLimiter, (req, res) => {
   const row = transferPackService.findPackByCode(req.db, req.query.code);
   if (!row) return res.status(404).json({ error: '提取码无效或已过期' });
   let manifest = {};
@@ -3052,12 +3046,15 @@ router.post('/ai-chat/api/transfer/import', isAuthenticated, hasFrontendPermissi
   }
 });
 
-router.get('/ai-chat/api/transfer/download', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+router.get('/ai-chat/api/transfer/download', isAuthenticated, hasFrontendPermission('aichat.use'), aiChatOpLimiter, (req, res) => {
   if (!canExportRoleCards(req, res)) {
     return res.status(403).json({ error: '下载离线快照文件需要「AI 聊天导出 (aichat.export)」权限，您可使用站内 16 位提取码跨端恢复' });
   }
   const row = transferPackService.findPackByCode(req.db, req.query.code);
   if (!row) return res.status(404).json({ error: '提取码无效或已过期' });
+  if (!transferPackService.isPathInsideDir(row.file_path, transferPackService.getPacksDir())) {
+    return res.status(400).json({ error: '快照文件路径无效' });
+  }
   res.download(row.file_path, `this-web-rp-pack-${row.pack_code}.rppack.json`);
 });
 
@@ -3623,7 +3620,14 @@ router.post('/ai-chat/api/transfer/chunk/upload', isAuthenticated, hasFrontendPe
 router.post('/ai-chat/api/transfer/chunk/complete', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   try {
     const out = transferPackService.completeChunkUpload(req.db, req.session.user.id, req.body.upload_id, req.body.sha256);
-    res.json({ success: true, data: out });
+    res.json({
+      success: true,
+      data: {
+        upload_id: String(req.body.upload_id || ''),
+        byte_size: out.byte_size,
+        sha256: out.sha256
+      }
+    });
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
   }

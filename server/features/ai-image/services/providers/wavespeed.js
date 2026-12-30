@@ -7,9 +7,8 @@
  * 注意：该适配器按 WaveSpeed 公开的 /api/v3 异步协议实现，尚未与官方账号联调。
  * 若官方调整了提交或轮询路径，后台把「API Path」改成对应模型路径即可，无需改代码。
  */
-const axios = require('axios');
 const fs = require('fs');
-const { apiUrl, downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE } = require('../utils');
+const { apiUrl, downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE, safeAxios: axios } = require('../utils');
 
 const DEFAULT_BASE = 'https://api.wavespeed.ai';
 const POLL_INTERVAL = 3000;

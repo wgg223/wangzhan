@@ -21,6 +21,7 @@ const crypto = require('crypto');
 const { importBufferToUniverDoc } = require('./spreadsheet-univer-io');
 const libreoffice = require('../../core/infra/libreoffice');
 const { uploadsDir } = require('../../core/infra/app-root');
+const { assertSafeZipArchive, assertSafeZipBuffer } = require('../../core/utils/zip-safe');
 
 const EMU_PER_INCH = 914400;
 const SLIDE_W = 960; // 与编辑器 createEmptyPresentation 保持同一逻辑画布
@@ -309,6 +310,7 @@ const DOCX_STYLE_MAP = [
  * @param {string} docName 文档名
  */
 async function convertDocx(buffer, docName) {
+  assertSafeZipBuffer(buffer, { maxEntries: 3000, maxEntryBytes: 32 * 1024 * 1024, maxTotalBytes: 200 * 1024 * 1024 });
   // 图片提取：使用 mammoth 的 convertImage 选项
   const mediaSink = createImportMediaSink();
   const mammothOptions = {
@@ -1064,6 +1066,7 @@ function convertPptx(buffer, docName) {
   } catch (e) {
     throw new Error('PPTX 解析失败：文件可能已损坏');
   }
+  assertSafeZipArchive(zip, { maxEntries: 3000, maxEntryBytes: 32 * 1024 * 1024, maxTotalBytes: 200 * 1024 * 1024 });
   const presXml = zip.readAsText('ppt/presentation.xml');
   if (!presXml) throw new Error('PPTX 结构异常：缺少 presentation.xml');
 
@@ -1204,6 +1207,9 @@ async function runImport(buffer, filename, ext, docType, docName, options) {
   } else if (effectiveExt === 'pptx') {
     result = convertPptx(effectiveBuf, docName);
   } else {
+    if (effectiveExt === 'xlsx') {
+      assertSafeZipBuffer(effectiveBuf, { maxEntries: 3000, maxEntryBytes: 64 * 1024 * 1024, maxTotalBytes: 250 * 1024 * 1024 });
+    }
     const imported = importBufferToUniverDoc(effectiveBuf, 'file.' + effectiveExt, docName);
     result = { doc: imported.workbook, stats: imported.stats, warnings: [] };
   }

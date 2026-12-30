@@ -5,6 +5,8 @@
  */
 
 const crypto = require('crypto');
+const { decrypt } = require('../../core/infra/crypto-secure');
+const { getDb, queryOne, saveDatabase } = require('../../core/db/database');
 
 /**
  * 生成 TOTP 密钥 (Base32 编码)
@@ -37,19 +39,62 @@ function generateTOTPUri(secret, username, issuer) {
  * @returns {boolean} 是否验证通过
  */
 // 已用时间步记录：key = 密钥指纹:counter，value = 过期时间戳
-// TTL 覆盖 ±1 窗口（最长 90 秒）并留余量，防止窗口内重放
+// TTL 覆盖 ±1 窗口（最长 90 秒）并留余量，防止窗口内重放；同时持久化到 SQLite 防重启/多进程重放
 const usedSteps = new Map();
 const USED_STEP_TTL = 120 * 1000;
+const ensuredReplayDbs = new WeakSet();
 
-function verifyTOTP(token, secret, window = 1) {
+function ensureTotpReplayTable(db) {
+  if (!db || ensuredReplayDbs.has(db)) return;
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS totp_used_steps (
+      step_key TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    )`);
+    ensuredReplayDbs.add(db);
+  } catch (e) { /* 精简/只读库回退内存防重放 */ }
+}
+
+function isStepUsedInDb(db, usedKey, nowMs) {
+  if (!db) return false;
+  try {
+    ensureTotpReplayTable(db);
+    const row = queryOne(db, 'SELECT expires_at FROM totp_used_steps WHERE step_key = ?', [usedKey]);
+    if (row && Number(row.expires_at) > nowMs) {
+      usedSteps.set(usedKey, Number(row.expires_at));
+      return true;
+    }
+  } catch (e) { /* 忽略 */ }
+  return false;
+}
+
+function markStepUsedInDb(db, usedKey, expiresAt, nowMs, shouldSave) {
+  if (!db) return;
+  try {
+    ensureTotpReplayTable(db);
+    db.run('INSERT OR REPLACE INTO totp_used_steps (step_key, expires_at) VALUES (?, ?)', [usedKey, expiresAt]);
+    db.run('DELETE FROM totp_used_steps WHERE expires_at <= ?', [nowMs]);
+    if (shouldSave) saveDatabase();
+  } catch (e) { /* 忽略 */ }
+}
+
+function _clearMemoryUsedSteps() {
+  usedSteps.clear();
+}
+
+function verifyTOTP(token, secret, window = 1, db = null) {
   if (!token || !secret) return false;
   if (!/^\d{6}$/.test(token)) return false;
 
-  const decodedSecret = base32Decode(secret);
+  const plainSecret = decrypt(String(secret));
+  if (!plainSecret) return false;
+  const decodedSecret = base32Decode(plainSecret);
   const now = Math.floor(Date.now() / 1000);
   const period = 30;
   const nowMs = Date.now();
-  const keyFingerprint = crypto.createHash('sha256').update(String(secret)).digest('hex').slice(0, 16);
+  const keyFingerprint = crypto.createHash('sha256').update(plainSecret).digest('hex').slice(0, 16);
+  const useGlobalDb = !db;
+  const activeDb = db || (typeof getDb === 'function' ? getDb() : null);
 
   // 惰性清理过期条目，防止 Map 无界增长
   if (usedSteps.size > 1000) {
@@ -59,14 +104,19 @@ function verifyTOTP(token, secret, window = 1) {
   }
 
   // 检查当前时间窗口及前后 window 个窗口
+  const tokenBuf = Buffer.from(token, 'utf8');
   for (let i = -window; i <= window; i++) {
     const counter = Math.floor(now / period) + i;
     const expectedToken = generateTOTP(decodedSecret, counter);
-    if (expectedToken === token) {
+    const expectedBuf = Buffer.from(expectedToken, 'utf8');
+    if (expectedBuf.length === tokenBuf.length && crypto.timingSafeEqual(expectedBuf, tokenBuf)) {
       const usedKey = keyFingerprint + ':' + counter;
       const exp = usedSteps.get(usedKey);
       if (exp && exp > nowMs) return false; // 该时间步验证码已使用过，拒绝重放
-      usedSteps.set(usedKey, nowMs + USED_STEP_TTL);
+      if (isStepUsedInDb(activeDb, usedKey, nowMs)) return false;
+      const expiresAt = nowMs + USED_STEP_TTL;
+      usedSteps.set(usedKey, expiresAt);
+      markStepUsedInDb(activeDb, usedKey, expiresAt, nowMs, useGlobalDb);
       return true;
     }
   }
@@ -170,5 +220,6 @@ function base32Decode(str) {
 module.exports = {
   generateSecret,
   generateTOTPUri,
-  verifyTOTP
+  verifyTOTP,
+  _clearMemoryUsedSteps
 };

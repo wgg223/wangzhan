@@ -4,8 +4,7 @@
  * ② GET {base}/predictions/{id} 轮询 → succeeded → output（URL 数组）
  * 图生图：input.image 传 data URI
  */
-const axios = require('axios');
-const { apiUrl, downloadImageSafely, readImageDataUrl, sleep, parseSize } = require('../utils');
+const { apiUrl, downloadImageSafely, readImageDataUrl, sleep, parseSize, safeAxios: axios } = require('../utils');
 
 const MAX_POLLS = 300; // 300 * 2s = 600s
 

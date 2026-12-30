@@ -3,8 +3,7 @@
  * 异步任务：提交 image-synthesis（X-DashScope-Async: enable）→ 轮询 tasks/{task_id} → 取 url
  * 文生图与图生图使用不同端点；图生图参考图必须为 Data URL。
  */
-const axios = require('axios');
-const { apiUrl, downloadImageSafely, readImageDataUrl, sleep } = require('../utils');
+const { apiUrl, downloadImageSafely, readImageDataUrl, sleep, safeAxios: axios } = require('../utils');
 
 const MAX_POLLS = 200; // 200 * 3s = 600s
 const IMAGE_EDIT_MODEL = 'wanx2.1-imageedit';

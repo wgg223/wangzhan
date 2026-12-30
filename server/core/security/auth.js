@@ -7,12 +7,32 @@ const permKeyCache = new Map();
 let allPermKeysCache = null;
 let permCacheBoundDb = null;
 
+const SESSION_USER_CACHE_TTL_MS = 10000;
+const SESSION_USER_CACHE_MAX = 2000;
+const sessionUserCache = new Map();
+let sessionCacheBoundDb = null;
+
 function ensurePermCacheDb(db) {
   if (db && permCacheBoundDb !== db) {
     permKeyCache.clear();
     allPermKeysCache = null;
     permCacheBoundDb = db;
   }
+}
+
+function ensureSessionCacheDb(db) {
+  if (db && sessionCacheBoundDb !== db) {
+    sessionUserCache.clear();
+    sessionCacheBoundDb = db;
+  }
+}
+
+function invalidateUserSessionCache(userId) {
+  if (userId === undefined || userId === null) {
+    sessionUserCache.clear();
+    return;
+  }
+  sessionUserCache.delete(String(userId));
 }
 
 function parseSqlUtcMs(raw) {
@@ -41,12 +61,76 @@ function getCachedAllPermKeys(db) {
  * 不传 userId 时清空全量缓存。
  */
 function invalidateUserPermCache(userId) {
+  invalidateUserSessionCache(userId);
   if (userId === undefined || userId === null) {
     permKeyCache.clear();
     allPermKeysCache = null;
     return;
   }
   permKeyCache.delete(String(userId));
+}
+
+function getCachedSessionUser(db, userId) {
+  if (!db || userId === undefined || userId === null) return null;
+  ensureSessionCacheDb(db);
+  const key = String(userId);
+  const now = Date.now();
+  const cached = sessionUserCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.user;
+  }
+  const user = queryOne(db, 'SELECT id, role, status, token_version FROM users WHERE id = ?', [userId]) || null;
+  boundedSet(sessionUserCache, key, { user, expiresAt: now + SESSION_USER_CACHE_TTL_MS }, SESSION_USER_CACHE_MAX, v => v.expiresAt <= now);
+  return user;
+}
+
+/**
+ * 实时核验 Web 会话对应的账号状态、角色与 token_version：
+ *   - 账号不存在 / 被禁用 / 被注销 / token_version 不匹配 → 立即销毁会话；
+ *   - 角色变更 → 同步 req.session.user.role 并失效权限缓存。
+ */
+function verifySessionUser(req, res, next) {
+  if (!req || !req.session || !req.session.user || !req.session.user.id) {
+    return next();
+  }
+  const db = req.db || getDb();
+  if (!db) return next();
+
+  let dbUser;
+  try {
+    dbUser = getCachedSessionUser(db, req.session.user.id);
+  } catch (e) {
+    return next();
+  }
+
+  const sessUser = req.session.user;
+  const sessVer = sessUser.token_version;
+  const dbVer = dbUser ? Number(dbUser.token_version || 0) : 0;
+  const versionMismatch = sessVer !== undefined && sessVer !== null && Number(sessVer) !== dbVer;
+
+  if (!dbUser || dbUser.status !== 'active' || versionMismatch) {
+    invalidateUserPermCache(sessUser.id);
+    if (res && res.locals) {
+      res.locals.user = null;
+      res.locals.userPermKeys = [];
+    }
+    req.session.user = null;
+    if (typeof req.session.destroy === 'function') {
+      req.session.destroy(() => next());
+      return;
+    }
+    return next();
+  }
+
+  if (dbUser.role && dbUser.role !== sessUser.role) {
+    sessUser.role = dbUser.role;
+    invalidateUserPermCache(sessUser.id);
+    if (req._userPermCacheUserId === sessUser.id) {
+      req._userPermKeys = null;
+      req._userPermCacheUserId = null;
+    }
+  }
+  return next();
 }
 
 // 权限等级定义（数值越大权限越高）
@@ -186,7 +270,10 @@ function hasPermKey(userPermKeys, permKey) {
         return true;
       }
     }
-    if (up.endsWith('.all') && permKey.startsWith(up.slice(0, -4))) return true; // .all 层级
+    if (up.endsWith('.all')) {
+      const prefix = up.slice(0, -4);
+      if (permKey === prefix || permKey.startsWith(prefix + '.')) return true; // .all 层级
+    }
   }
   return false;
 }
@@ -553,7 +640,7 @@ function validatePassword(password) {
 module.exports = {
   isAuthenticated, isSuperAdmin, isAdmin, hasPermission, hasAnyPermission, canAccessAdmin,
   getUserPermissions, getUserPermKeys, resolveUserPermKeys, userCanAccess, GUEST_PUBLIC_PERMS,
-  invalidateUserPermCache,
+  invalidateUserPermCache, invalidateUserSessionCache, verifySessionUser,
   canEditArticle, ROLE_HIERARCHY, ROLE_WHITELIST,
   canOperateUser, ensureAtLeastOneActiveSuperAdmin,
   isAdminRole, canManageArticle, canManageMedia, hasFrontendPermission,

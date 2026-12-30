@@ -29,6 +29,7 @@ const https = require('https');
 const AdmZip = require('adm-zip');
 const { removeDir, copyDirCrossPlatform, getDirSizeAsync } = require('../../../core/utils/fs-helpers');
 const { formatBytes } = require('../../../core/utils/format');
+const { assertSafeZipArchive } = require('../../../core/utils/zip-safe');
 
 const isWindows = process.platform === 'win32';
 
@@ -825,14 +826,20 @@ async function runUpdateTask(projectRoot, db, actor, options = {}) {
     let zipRejected = false;
     try {
       const zip = new AdmZip(zipPath);
-      const entries = zip.getEntries();
-      const badEntry = entries.find(e => e.entryName.includes('..'));
-      if (badEntry) {
+      let entryCount = 0;
+      try {
+        const checked = assertSafeZipArchive(zip, {
+          maxEntries: 15000,
+          maxEntryBytes: 100 * 1024 * 1024,
+          maxTotalBytes: 600 * 1024 * 1024
+        });
+        entryCount = checked.entryCount;
+      } catch (checkErr) {
         zipRejected = true;
-        throw new Error('更新包包含非法路径: ' + badEntry.entryName);
+        throw checkErr;
       }
       zip.extractAllTo(tempDir, true);
-      console.log('[system-update] adm-zip解压完成，共', entries.length, '个条目');
+      console.log('[system-update] adm-zip解压完成，共', entryCount, '个条目');
     } catch (zipError) {
       if (zipRejected) throw zipError;
       console.error('[system-update] adm-zip解压失败:', zipError.message);

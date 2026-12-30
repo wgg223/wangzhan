@@ -4,11 +4,10 @@
  * 支持内置文生图工作流、后台粘贴的 Export (API) 工作流、图生图与队列取消。
  * 服务地址仅由管理员在 ai_image_providers.api_base 配置，普通用户不能指定。
  */
-const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { parseSize, sleep, sniffImageType, normalizeApiBase } = require('../utils');
+const { parseSize, sleep, sniffImageType, normalizeApiBase, localSafeAxios: axios } = require('../utils');
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8188';
 const DEFAULT_CHECKPOINT = 'v1-5-pruned-emaonly.safetensors';

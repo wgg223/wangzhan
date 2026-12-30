@@ -2,8 +2,7 @@
  * OpenAI DALL·E 3 适配器
  * JSON 同步接口：POST {base}/images/generations
  */
-const axios = require('axios');
-const { resolveImageItem, apiUrl } = require('../utils');
+const { resolveImageItem, apiUrl, safeAxios: axios } = require('../utils');
 
 // DALL·E 3 仅支持固定尺寸与 n=1
 const DALL_E_SIZES = ['1024x1024', '1024x1792', '1792x1024'];

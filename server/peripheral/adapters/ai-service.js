@@ -44,6 +44,17 @@ const { getSettings } = require('../../core/utils/settings');
 const { resolveBeianInfo } = require('../../core/utils/beian');
 const securityChallengeRoutes = require('../../features/auth/security-challenge.routes');
 const { protectUploads } = require('../../core/security/upload-protect');
+const { verifySessionUser } = require('../../core/security/auth');
+const {
+  isPublicStaticPath,
+  createStaticServeOptions,
+  createSiteBaseUrlMiddleware,
+  createSecurityHeadersMiddleware,
+  createBodyParsers,
+  jsJson,
+  avatarOf,
+  DEFAULT_AVATAR_URL
+} = require('../../core/http/app-shell');
 const { activityLogger } = require('../../core/http/activity-logger');
 const { compressionMiddleware } = require('../../core/http/compression');
 const cdnConfig = require('../../../cdn-config');
@@ -62,15 +73,7 @@ if (IS_PRODUCTION && !process.env.SESSION_SECRET) {
 app.set('trust proxy', process.env.TRUST_PROXY ? parseInt(process.env.TRUST_PROXY, 10) : 0);
 
 // ============ 站点 BaseURL ============
-// AI 站优先使用 AI_SERVICE_URL；未配置时回退当前请求 Host（直连/调试场景）
-app.use((req, res, next) => {
-  let baseUrl = process.env.AI_SERVICE_URL || '';
-  if (!baseUrl) baseUrl = `${req.protocol}://${req.get('host')}`;
-  baseUrl = baseUrl.replace(/\/+$/, '');
-  req.siteBaseUrl = baseUrl;
-  res.locals.siteBaseUrl = baseUrl;
-  next();
-});
+app.use(createSiteBaseUrlMiddleware({ envKey: 'AI_SERVICE_URL' }));
 
 // ============ AI 独立域名自动跳转 ============
 // 主站域名下的 AI 页面（Nginx 把 /ai-chat 等路径反代到本服务）统一 302 到配置的 AI 站点，
@@ -120,33 +123,7 @@ app.use((req, res, next) => {
 // ============ 响应压缩 & 公开静态快路径 ============
 app.use(compressionMiddleware);
 
-const PUBLIC_STATIC_PREFIXES = ['/css/', '/js/', '/fonts/', '/vendor/', '/pwa/', '/assets/'];
-const PUBLIC_STATIC_FILES = new Set(['/favicon.ico', '/favicon.png', '/robots.txt', '/manifest.json', '/sw.js']);
-const isPublicStaticPath = (p) => PUBLIC_STATIC_PREFIXES.some(prefix => p.startsWith(prefix)) || PUBLIC_STATIC_FILES.has(p);
-
-const publicStaticMiddleware = express.static(path.join(__dirname, '../../../public'), {
-  maxAge: '30d',
-  etag: true,
-  lastModified: true,
-  setHeaders: (res, filePath) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (filePath.includes('/uploads/') || filePath.includes('\\uploads\\')) {
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-      return;
-    }
-    if (filePath.endsWith('.css')) {
-      res.setHeader('Content-Type', 'text/css; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.endsWith('.js')) {
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.match(/\.(jpg|jpeg|png|gif|ico|svg|webp)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
-    } else if (filePath.match(/\.(woff|woff2|ttf|eot)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    }
-  }
-});
+const publicStaticMiddleware = express.static(path.join(__dirname, '../../../public'), createStaticServeOptions());
 
 app.use((req, res, next) => {
   if ((req.method !== 'GET' && req.method !== 'HEAD') || !isPublicStaticPath(req.path)) {
@@ -155,11 +132,11 @@ app.use((req, res, next) => {
   return publicStaticMiddleware(req, res, next);
 });
 
+app.use(globalLimiter);
 app.use(require('cookie-parser')());
 
-// 与主站保持一致的解析上限：AI 角色卡上传走 multipart，这里的 JSON 主要是会话/消息与画布状态
-app.use(express.json({ limit: '50mb', strict: true }));
-app.use(express.urlencoded({ extended: true, limit: '50mb', parameterLimit: 1000 }));
+// 与主站保持一致的分级 Body 解析上限
+app.use(...createBodyParsers());
 
 // ============ 会话（与主站共享 SQLite 会话表） ============
 const { SqliteSessionStore } = require('../../core/db/session-store');
@@ -211,51 +188,9 @@ app.use((req, res, next) => {
   next();
 });
 
-// ============ CSP nonce ============
-app.use((req, res, next) => {
-  res.locals.nonce = crypto.randomBytes(16).toString('base64');
-  next();
-});
-
-// ============ 安全响应头（与主站 server/app.js 保持一致） ============
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-  res.setHeader('X-Download-Options', 'noopen');
-
-  let cdnCspSrc = '';
-  if (cdnConfig.enabled) {
-    const cdnOrigin = cdnConfig.getOrigin();
-    if (cdnOrigin) cdnCspSrc = ' ' + cdnOrigin;
-  }
-  const isHttpsRequest = Boolean(
-    req.secure ||
-    req.protocol === 'https' ||
-    String(process.env.SITE_URL || '').startsWith('https://')
-  );
-  res.setHeader('Content-Security-Policy', [
-    isHttpsRequest ? 'upgrade-insecure-requests' : '',
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com static.cloudflareinsights.com blob: data:" + cdnCspSrc,
-    "style-src 'self' 'unsafe-inline' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com" + cdnCspSrc,
-    "img-src 'self' data: blob: https:",
-    "font-src 'self' data: cdnjs.cloudflare.com cdn.jsdelivr.net unpkg.com at.alicdn.com" + cdnCspSrc,
-    "connect-src 'self' https: ws: wss:",
-    "worker-src 'self' blob: data:" + cdnCspSrc,
-    "frame-src 'self' https:",
-    "frame-ancestors 'self'",
-    "form-action 'self'",
-    "base-uri 'self'"
-  ].filter(Boolean).join('; '));
-
-  if (IS_PRODUCTION) {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-  }
-  next();
-});
+// ============ 安全响应头（共享 app-shell，补齐 media-src 与 Permissions-Policy） ============
+app.use(createSecurityHeadersMiddleware({ cdnConfig }));
+app.use(verifySessionUser);
 
 // ============ 模板引擎 ============
 app.use(expressLayouts);
@@ -263,13 +198,9 @@ app.set('view engine', 'ejs');
 app.set('view cache', process.env.DISABLE_VIEW_CACHE !== '1');
 app.set('views', path.join(__dirname, '../../../views'));
 app.set('layout', 'frontend/layout');
-app.locals.jsJson = function (value) {
-  return JSON.stringify(value === undefined ? null : value)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-};
+app.locals.jsJson = jsJson;
+app.locals.avatarOf = avatarOf;
+app.locals.defaultAvatarUrl = DEFAULT_AVATAR_URL;
 
 function getCachedNavPages(db) {
   const cacheKey = 'nav_pages';
@@ -450,7 +381,7 @@ app.use((req, res) => {
 });
 
 // ============ 错误处理 ============
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   console.error('[AI服务] 服务器错误:', err);
   monitor.recordError();
   if (req.path.includes('/api/')) {

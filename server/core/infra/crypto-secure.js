@@ -101,8 +101,41 @@ function decrypt(text) {
   }
 }
 
+function decryptStrict(text) {
+  if (!text) return '';
+  if (typeof text !== 'string' || !text.startsWith(PREFIX)) return text;
+
+  const parts = text.slice(PREFIX.length).split(':');
+  if (parts.length !== 3) {
+    console.error('[crypto-secure] 加密数据格式无效');
+    return null;
+  }
+
+  try {
+    const key = getKey();
+    const iv = Buffer.from(parts[0], 'hex');
+    const authTag = Buffer.from(parts[1], 'hex');
+    const encrypted = parts[2];
+
+    if (iv.length !== IV_LENGTH || authTag.length !== AUTH_TAG_LENGTH) {
+      console.error('[crypto-secure] IV 或 Auth Tag 长度无效');
+      return null;
+    }
+
+    const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+    decipher.setAuthTag(authTag);
+
+    let decrypted = decipher.update(encrypted, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
+  } catch (err) {
+    console.error('[crypto-secure] 严格解密失败:', err.message);
+    return null;
+  }
+}
+
 function generateSecureToken(length = 32) {
   return crypto.randomBytes(length).toString('hex');
 }
 
-module.exports = { encrypt, decrypt, generateSecureToken };
+module.exports = { encrypt, decrypt, decryptStrict, generateSecureToken };

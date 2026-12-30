@@ -9,7 +9,53 @@ const { queryAll } = require('../../../core/db/database');
 const { getRoleMediaExt } = require('./role-media');
 
 const MAX_INPUT = 500000; // 单脚本单次替换输入字符上限（支持大型 HTML 互动卡片正则）
+const MAX_PATTERN_LENGTH = 500;
 const ALLOWED_FLAGS = ['g', 'i', 'm', 's', 'u', 'y'];
+
+/**
+ * 静态安全检测：拒绝明显易引发灾难性回溯（ReDoS）的嵌套量词 / 重复分支模式
+ */
+function isSafeRegexPattern(pattern) {
+  const src = String(pattern || '');
+  if (!src || src.length > MAX_PATTERN_LENGTH) return false;
+  // 连续重复量词或危险嵌套
+  if (/[+*]\s*[+*]/.test(src)) return false;
+  // 使用栈跟踪嵌套分组：任意被量词包裹的分组若内部包含量词或交替分支，则判定为高 ReDoS 风险
+  const stack = [];
+  let inClass = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '[') { inClass = true; continue; }
+    if (ch === ']') { inClass = false; continue; }
+    if (inClass) continue;
+    if (ch === '(') {
+      stack.push({ hasQuantifier: false, hasAlt: false });
+      continue;
+    }
+    if (ch === '|' && stack.length) {
+      stack[stack.length - 1].hasAlt = true;
+      continue;
+    }
+    if (ch === '+' || ch === '*' || (ch === '{' && /^\{\d+,\d*\}/.test(src.slice(i)))) {
+      if (stack.length) stack[stack.length - 1].hasQuantifier = true;
+      continue;
+    }
+    if (ch === ')' && stack.length) {
+      const grp = stack.pop();
+      const next = src.slice(i + 1);
+      const isQuantified = /^(?:[+*]|\{\d+(?:,\d*)?\})/.test(next);
+      if (isQuantified && (grp.hasQuantifier || grp.hasAlt)) {
+        return false;
+      }
+      if (stack.length) {
+        if (grp.hasQuantifier || isQuantified) stack[stack.length - 1].hasQuantifier = true;
+        if (grp.hasAlt) stack[stack.length - 1].hasAlt = true;
+      }
+    }
+  }
+  return true;
+}
 
 function sanitizeFlags(flags) {
   const set = new Set(String(flags || 'g').split(''));
@@ -20,7 +66,7 @@ function sanitizeFlags(flags) {
 
 function compile(script) {
   const pattern = String(script.find_regex || '');
-  if (!pattern) return null;
+  if (!pattern || !isSafeRegexPattern(pattern)) return null;
   try {
     return new RegExp(pattern, sanitizeFlags(script.flags));
   } catch (e) {
@@ -106,5 +152,5 @@ function applyDisplayRegex(text, scripts) {
 }
 
 module.exports = {
-  getRegexScripts, getEffectiveRegexScripts, applyPromptRegex, applyDisplayRegex, applyOne, sanitizeFlags, compile, MAX_INPUT
+  getRegexScripts, getEffectiveRegexScripts, applyPromptRegex, applyDisplayRegex, applyOne, sanitizeFlags, compile, isSafeRegexPattern, MAX_INPUT
 };

@@ -26,13 +26,20 @@ const MAGIC_BYTES = {
   'image/avif': [[0x00, 0x00, 0x00]], // ftyp box (varies) —— 占位，未启用严格校验
   'image/heic': [[0x00, 0x00, 0x00]], // ftyp box (varies) —— 占位，未启用严格校验
   'image/tiff': [[0x49, 0x49, 0x2A, 0x00], [0x4D, 0x4D, 0x00, 0x2A]], // II or MM
+  'application/pdf': [[0x25, 0x50, 0x44, 0x46]], // %PDF
+  'audio/mpeg': [[0x49, 0x44, 0x33], [0xFF, 0xFB], [0xFF, 0xF3], [0xFF, 0xF2]], // ID3 or MP3 frame sync
+  'audio/wav': [[0x52, 0x49, 0x46, 0x46]], // RIFF
+  'audio/x-wav': [[0x52, 0x49, 0x46, 0x46]], // RIFF
+  'audio/ogg': [[0x4F, 0x67, 0x67, 0x53]], // OggS
+  'audio/flac': [[0x66, 0x4C, 0x61, 0x43]], // fLaC
+  'audio/aac': [[0xFF, 0xF1], [0xFF, 0xF9]], // ADTS AAC
 };
-
-// 可通过魔数可靠校验的格式（实际参与校验的白名单）
-const VALIDATABLE_FORMATS = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff'];
 
 // 接受但跳过魔数校验的格式（仅限容器头不固定的位图格式；SVG 含脚本风险，禁止跳过校验）
 const ACCEPTED_UNVALIDATED = ['image/avif', 'image/heic', 'image/heif', 'image/x-ms-bmp'];
+
+// MP4/M4A 等 ISO BMFF 容器：字节 4..7 为 'ftyp'
+const FTYP_MIMES = new Set(['audio/mp4', 'audio/x-m4a', 'audio/m4a']);
 
 /**
  * 校验缓冲区内容是否与声明的 MIME 类型相符
@@ -46,16 +53,23 @@ const ACCEPTED_UNVALIDATED = ['image/avif', 'image/heic', 'image/heif', 'image/x
  *   4. 遍历该类型所有可能签名，任一匹配即通过。
  */
 function validateMagicBytes(buffer, mimeType) {
+  const mime = String(mimeType || '').toLowerCase();
   // 如果格式不在可校验列表（属于免校验格式），跳过校验
-  if (ACCEPTED_UNVALIDATED.includes(mimeType)) return true;
+  if (ACCEPTED_UNVALIDATED.includes(mime)) return true;
 
-  const signatures = MAGIC_BYTES[mimeType];
+  if (!buffer || buffer.length < 2) return false;
+
+  if (FTYP_MIMES.has(mime)) {
+    return buffer.length >= 8 &&
+      buffer[4] === 0x66 && buffer[5] === 0x74 && buffer[6] === 0x79 && buffer[7] === 0x70;
+  }
+
+  const signatures = MAGIC_BYTES[mime];
   if (!signatures) return false;        // 未知 MIME，直接拒绝
-
-  if (buffer.length < 4) return false;  // 文件太短，无法确认是合法图片
 
   // 逐个签名比对：完全匹配任一签名即认为文件类型正确
   for (const sig of signatures) {
+    if (buffer.length < sig.length) continue;
     let match = true;
     for (let i = 0; i < sig.length; i++) {
       if (buffer[i] !== sig[i]) {

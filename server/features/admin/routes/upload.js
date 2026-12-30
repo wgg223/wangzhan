@@ -7,6 +7,8 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const { publicDir, backupDir } = require('../../../core/infra/app-root');
+const { validateMagicBytesFile } = require('../../../core/utils/file-validator');
+const fsSafe = require('../../../core/utils/fs-safe');
 
 const ALLOWED_IMAGE_MIME_TYPES = [
   'image/jpeg',
@@ -242,4 +244,68 @@ const audioUpload = multer({
   }
 });
 
-module.exports = { upload, imageUpload, novelUpload, dbUpload, audioUpload, ALLOWED_AUDIO_EXTENSIONS };
+const SHORT_TYPE_TO_MIMES = {
+  jpeg: ['image/jpeg', 'image/jpg'],
+  jpg: ['image/jpeg', 'image/jpg'],
+  png: ['image/png'],
+  gif: ['image/gif'],
+  webp: ['image/webp'],
+  bmp: ['image/bmp'],
+  tiff: ['image/tiff'],
+  pdf: ['application/pdf'],
+  mp3: ['audio/mpeg'],
+  wav: ['audio/wav', 'audio/x-wav'],
+  ogg: ['audio/ogg'],
+  flac: ['audio/flac'],
+  aac: ['audio/aac'],
+  m4a: ['audio/mp4', 'audio/x-m4a', 'audio/m4a'],
+  mp4: ['audio/mp4', 'audio/x-m4a', 'audio/m4a']
+};
+
+function expandAllowedMimes(allowedTypes) {
+  if (!Array.isArray(allowedTypes) || !allowedTypes.length) return null;
+  const set = new Set();
+  for (const t of allowedTypes) {
+    const key = String(t || '').toLowerCase().trim();
+    if (!key) continue;
+    if (key.includes('/')) {
+      set.add(key);
+    } else if (SHORT_TYPE_TO_MIMES[key]) {
+      SHORT_TYPE_TO_MIMES[key].forEach(m => set.add(m));
+    }
+  }
+  return set.size ? set : null;
+}
+
+/**
+ * 落盘后魔数校验中间件：防止伪造扩展名/MIME 上传。校验失败自动清理文件并返回 400。
+ * 传 null/不传时按每个文件自身声明的 mimetype 校验真实文件头；传入数组时额外限制允许类型。
+ */
+function verifyUploadedMagicBytes(allowedTypes = null) {
+  const allowedMimes = expandAllowedMimes(allowedTypes);
+  return (req, res, next) => {
+    const files = [];
+    if (req.file) files.push(req.file);
+    if (Array.isArray(req.files)) files.push(...req.files);
+    else if (req.files && typeof req.files === 'object') {
+      Object.values(req.files).forEach(arr => { if (Array.isArray(arr)) files.push(...arr); });
+    }
+    for (const f of files) {
+      if (!f || !f.path) continue;
+      const ext = getFileExtension(f.originalname);
+      if (ext === '.txt' || ext === '.json' || ext === '.sqlite' || ext === '.db') continue;
+      const mime = String(f.mimetype || '').toLowerCase();
+      if (allowedMimes && !allowedMimes.has(mime)) {
+        files.forEach(item => { if (item && item.path) fsSafe.safeUnlinkSync(item.path); });
+        return res.status(400).json({ error: '文件内容校验失败：不支持的文件类型' });
+      }
+      if (!validateMagicBytesFile(f.path, mime)) {
+        files.forEach(item => { if (item && item.path) fsSafe.safeUnlinkSync(item.path); });
+        return res.status(400).json({ error: '文件内容校验失败：与允许的文件格式不匹配' });
+      }
+    }
+    next();
+  };
+}
+
+module.exports = { upload, imageUpload, novelUpload, dbUpload, audioUpload, ALLOWED_AUDIO_EXTENSIONS, verifyUploadedMagicBytes };

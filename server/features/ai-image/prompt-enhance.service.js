@@ -10,6 +10,7 @@
 const axios = require('axios');
 const { getSettings } = require('../../core/utils/settings');
 const { decrypt } = require('../../core/infra/crypto-secure');
+const { assertSafeUrl, getSafeAxiosOptions } = require('../../core/utils/safe-fetch');
 
 // 中文系统提示词：要求输出优化后的英文生图提示词
 const ENHANCE_SYSTEM_PROMPT =
@@ -54,9 +55,14 @@ async function callLlm(base, model, apiKey, prompt) {
   } else {
     headers.referer = 'http://localhost:3000';
   }
+  const allowPrivate = process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1';
+  if (!allowPrivate) {
+    await assertSafeUrl(base);
+  }
   const resp = await axios.post(base, { model, messages, temperature: 0.8, max_tokens: 500 }, {
     headers,
-    timeout: 60000
+    timeout: 60000,
+    ...getSafeAxiosOptions({ allowPrivate })
   });
   const content = resp.data && resp.data.choices && resp.data.choices[0] &&
     resp.data.choices[0].message && resp.data.choices[0].message.content;

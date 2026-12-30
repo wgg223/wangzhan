@@ -313,7 +313,7 @@ function insertDefaultDataIfNeeded(db) {
 
     // 迁移待审核的权限申请
     const pendingApps = queryAll(db, "SELECT id, user_id, perm_key FROM permission_applications WHERE status = 'pending'");
-    pendingApps.forEach(({ id, user_id, perm_key }) => {
+    pendingApps.forEach(({ id, perm_key }) => {
       const newKey = oldToNewMap[perm_key];
       if (newKey && newKey !== perm_key) {
         db.run('UPDATE permission_applications SET perm_key = ? WHERE id = ?', [newKey, id]);

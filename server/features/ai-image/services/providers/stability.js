@@ -3,10 +3,9 @@
  * multipart 接口：POST {base}/stable-image/generate/{model}，200 直接返回图片字节
  * 图生图：POST {base}/stable-image/edit/{model}，mode=image-to-image
  */
-const axios = require('axios');
 const FormData = require('form-data');
 const fs = require('fs');
-const { parseSize, apiUrl } = require('../utils');
+const { parseSize, apiUrl, safeAxios: axios } = require('../utils');
 
 // sd3.5 用 aspect_ratio，sd3/sdxl 用 width/height
 function isAspectRatioModel(model) {

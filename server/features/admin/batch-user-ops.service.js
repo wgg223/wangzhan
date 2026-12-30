@@ -19,7 +19,7 @@
  * @param {Object} opts 附加参数：{ role?, superiorId? }
  * @returns {Promise<{success:number, failed:number, errors:Array}>}
  */
-const { queryOne, queryAll, grantAdminDefaultPermissions } = require('../../core/db/db-helpers');
+const { queryOne, grantAdminDefaultPermissions } = require('../../core/db/db-helpers');
 const { ROLE_HIERARCHY, ROLE_WHITELIST, canOperateUser, ensureAtLeastOneActiveSuperAdmin } = require('../../core/security/auth');
 const { createNotification } = require('../../core/infra/notify');
 const { cleanupUserDependencies } = require('../../core/utils/user-deps');

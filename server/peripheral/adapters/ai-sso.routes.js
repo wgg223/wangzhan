@@ -73,7 +73,8 @@ function buildSessionUser(user) {
     email: user.email,
     nickname: user.nickname || user.username,
     role: user.role,
-    avatar: user.avatar || '/assets/images/default-avatar.png'
+    avatar: user.avatar || '/assets/images/default-avatar.png',
+    token_version: Number(user.token_version || 0)
   };
 }
 
@@ -136,8 +137,9 @@ function handleAiLogin(req, res) {
   try {
     row = queryOne(db, 'SELECT id, user_id, expires_at, used_at FROM ai_sso_tokens WHERE token_hash = ?', [hashToken(token)]);
     if (!row || row.used_at || Number(row.expires_at) < now) return fail();
-    // 先核销（单次使用），再建会话，避免并发重放
-    db.run('UPDATE ai_sso_tokens SET used_at = datetime(\'now\') WHERE id = ? AND used_at IS NULL', [row.id]);
+    // 先核销（单次使用），再建会话，检查受影响行数防并发重放
+    const upd = db.run('UPDATE ai_sso_tokens SET used_at = datetime(\'now\') WHERE id = ? AND used_at IS NULL', [row.id]);
+    if (upd && typeof upd.changes === 'number' && upd.changes !== 1) return fail();
     saveDatabase();
     user = queryOne(db, 'SELECT * FROM users WHERE id = ?', [row.user_id]);
   } catch (err) {

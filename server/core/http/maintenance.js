@@ -22,9 +22,9 @@ function ensureMaintenanceSettings(db) {
 
   let changed = false;
   for (const [key, value] of defaults) {
-    const existing = queryOne(db, `SELECT id FROM settings WHERE setting_key = '${key}'`);
+    const existing = queryOne(db, 'SELECT id FROM settings WHERE setting_key = ?', [key]);
     if (!existing) {
-      db.run(`INSERT INTO settings (setting_key, setting_value) VALUES ('${key}', '${value}')`);
+      db.run('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)', [key, value]);
       changed = true;
     }
   }

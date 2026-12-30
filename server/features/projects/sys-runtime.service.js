@@ -8,17 +8,23 @@
  */
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
 const { spawn } = require('child_process');
 const { queryAll, queryOne, saveDatabase } = require('../../core/db/database');
 const { parseBool } = require('../../core/http/request-primitives');
 const logger = require('../../core/utils/logger');
+const { detectProjectRuntime } = require('./runtime.service');
 const {
   DEPLOY_BASE_DIR,
-  detectProjectRuntime,
+  buildSafeChildEnv,
+  resolveSpawnSpec,
   validateControlledCommand,
-  allocatePort
-} = require('./runtime.service');
+  allocateSharedPort,
+  releaseSharedPort,
+  isPathInside,
+  serveManagedStaticFile,
+  sendSafeHtmlError,
+  proxyToManagedPort
+} = require('./managed-runtime.core');
 
 const MAX_LOG_LINES = 200;
 const sysRunningProcs = new Map(); // projectId -> { child, port, startedAt, logs: [] }
@@ -40,23 +46,6 @@ const SYS_BUILD_PRESETS = {
 
 const RUNTIME_TYPES = new Set(['auto', 'static', 'node', 'custom']);
 const ACCESS_LEVELS = new Set(['public', 'login', 'admin']);
-
-const MIME_MAP = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.txt': 'text/plain; charset=utf-8'
-};
 
 function sanitizeProjectId(id) {
   return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -81,21 +70,15 @@ function validateEntryUrl(raw) {
   return null;
 }
 
-function resolveSpawnSpec(bin, args) {
-  if (bin === 'node') {
-    return { cmd: process.execPath, args };
-  }
-  if (bin === 'npm') {
-    const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    if (fs.existsSync(npmCli)) return { cmd: process.execPath, args: [npmCli, ...args] };
-  }
-  return { cmd: bin, args };
-}
-
 function runCommandAsync(bin, args, cwd, onLine, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
     const spec = resolveSpawnSpec(bin, args);
-    const child = spawn(spec.cmd, spec.args, { cwd, env: process.env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(spec.cmd, spec.args, {
+      cwd,
+      env: buildSafeChildEnv(),
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
     let combined = '';
     const timer = setTimeout(() => {
       try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
@@ -231,7 +214,9 @@ async function stopSysProject(db, projectId) {
     } catch (e) { /* ignore */ }
   }
   if (entry) {
+    if (entry.port) releaseSharedPort(entry.port);
     entry.child = null;
+    entry.port = 0;
     pushSysLog(key, '进程已停止');
   }
   if (db && key) {
@@ -254,8 +239,9 @@ async function startSysProject(db, project) {
 
   if (effectiveType === 'static') {
     const staticRel = cfg.static_dir || detected.staticDir || '.';
-    const staticAbs = path.resolve(projectDir, staticRel);
-    if (!staticAbs.startsWith(path.resolve(projectDir))) {
+    const rootResolved = path.resolve(projectDir);
+    const staticAbs = path.resolve(rootResolved, staticRel);
+    if (!isPathInside(rootResolved, staticAbs)) {
       throw new Error('静态目录越界');
     }
     db.run(
@@ -289,8 +275,8 @@ async function startSysProject(db, project) {
     return { ok: false, status: 'error', error: reason };
   }
 
-  const port = await allocatePort(Number(cfg.port) || 0);
-  const childEnv = { ...process.env, PORT: String(port), HOST: '127.0.0.1' };
+  const port = await allocateSharedPort(Number(cfg.port) || 0);
+  const childEnv = buildSafeChildEnv({}, { PORT: String(port), HOST: '127.0.0.1' });
   const child = spawn(spec.cmd, spec.args, { cwd: projectDir, env: childEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
 
   const prevLogs = sysRunningProcs.has(key) ? sysRunningProcs.get(key).logs : [];
@@ -302,7 +288,11 @@ async function startSysProject(db, project) {
   child.on('exit', code => {
     pushSysLog(key, `进程退出，退出码：${code}`);
     const cur = sysRunningProcs.get(key);
-    if (cur && cur.child === child) cur.child = null;
+    if (cur && cur.child === child) {
+      releaseSharedPort(cur.port);
+      cur.child = null;
+      cur.port = 0;
+    }
     try {
       db.run("UPDATE pm_sys_project_configs SET status = 'stopped', pid = 0, updated_at = CURRENT_TIMESTAMP WHERE system_project_id = ?", [key]);
       saveDatabase();
@@ -310,6 +300,7 @@ async function startSysProject(db, project) {
   });
   child.on('error', err => {
     pushSysLog(key, `启动异常：${err.message}`);
+    releaseSharedPort(port);
     try {
       db.run("UPDATE pm_sys_project_configs SET status = 'error', last_error = ?, pid = 0, updated_at = CURRENT_TIMESTAMP WHERE system_project_id = ?", [err.message, key]);
       saveDatabase();
@@ -452,8 +443,7 @@ function handleSysProjectRequest(req, res, project, cfg) {
     return res.redirect('/auth/frontend/login');
   }
   if (accessLevel === 'admin' && (!user || !['admin', 'super_admin'].includes(user.role))) {
-    return res.status(403).type('text/html; charset=utf-8')
-      .send(`<h2>无权访问项目「${project.name}」</h2><p>该项目当前设置为仅管理员可访问。</p>`);
+    return sendSafeHtmlError(res, 403, `无权访问项目「${project.name}」`, '该项目当前设置为仅管理员可访问。');
   }
 
   const projectDir = getSysProjectDir(project.id);
@@ -462,63 +452,27 @@ function handleSysProjectRequest(req, res, project, cfg) {
   const effectiveType = (!cfg || cfg.runtime_type === 'auto') ? detected.type : cfg.runtime_type;
 
   if (effectiveType === 'static') {
-    const baseDir = path.resolve(projectDir, (cfg && cfg.static_dir) || detected.staticDir || '.');
-    const rel = subPath || 'index.html';
-    const target = path.resolve(baseDir, rel);
-    if (!target.startsWith(baseDir + path.sep) && target !== baseDir) {
-      return res.status(403).send('Forbidden');
-    }
-    let fileToServe = target;
-    if (!fs.existsSync(fileToServe) || fs.statSync(fileToServe).isDirectory()) {
-      fileToServe = path.join(baseDir, 'index.html');
-    }
-    if (!fs.existsSync(fileToServe)) {
-      return res.status(404).type('text/html; charset=utf-8')
-        .send(`<h2>项目「${project.name}」尚未找到 index.html</h2><p>请确认仓库已拉取或构建完成。</p>`);
-    }
-    const ext = path.extname(fileToServe).toLowerCase();
-    res.setHeader('Content-Type', MIME_MAP[ext] || 'application/octet-stream');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return fs.createReadStream(fileToServe).pipe(res);
+    return serveManagedStaticFile(
+      res,
+      projectDir,
+      (cfg && cfg.static_dir) || detected.staticDir || '.',
+      subPath,
+      `项目「${project.name}」尚未找到 index.html`,
+      '请确认仓库已拉取或构建完成。'
+    );
   }
 
   const port = Number((cfg && cfg.port) || 0);
   if (!port || !cfg || cfg.status !== 'running') {
-    return res.status(503).type('text/html; charset=utf-8')
-      .send(`<h2>项目「${project.name}」当前未运行</h2><p>请前往后台「项目管理 → 系统模块数据与快照」点击启动或重新部署。</p>`);
+    return sendSafeHtmlError(
+      res,
+      503,
+      `项目「${project.name}」当前未运行`,
+      '请前往后台「项目管理 → 系统模块数据与快照」点击启动或重新部署。'
+    );
   }
 
-  const query = req.url && req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-  const proxyReq = http.request({
-    hostname: '127.0.0.1',
-    port,
-    path: '/' + subPath + query,
-    method: req.method,
-    headers: {
-      ...req.headers,
-      host: `127.0.0.1:${port}`,
-      'x-forwarded-prefix': `/projects/sys/${sanitizeProjectId(project.id)}`
-    },
-    timeout: 15000
-  }, proxyRes => {
-    res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-    proxyRes.pipe(res);
-  });
-  proxyReq.on('error', () => {
-    if (!res.headersSent) res.status(502).send('托管项目反代连接失败（进程可能已退出或未监听端口）');
-  });
-  proxyReq.on('timeout', () => {
-    proxyReq.destroy();
-    if (!res.headersSent) res.status(504).send('托管项目响应超时');
-  });
-  if (req.method !== 'GET' && req.method !== 'HEAD' && req.body && Object.keys(req.body).length) {
-    const payload = JSON.stringify(req.body);
-    proxyReq.setHeader('content-length', Buffer.byteLength(payload));
-    proxyReq.write(payload);
-    proxyReq.end();
-  } else {
-    req.pipe(proxyReq);
-  }
+  return proxyToManagedPort(req, res, port, `/projects/sys/${sanitizeProjectId(project.id)}`, subPath);
 }
 
 function listHomeSystemProjects(db) {

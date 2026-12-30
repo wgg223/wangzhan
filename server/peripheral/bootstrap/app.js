@@ -29,7 +29,17 @@ const { globalLimiter, apiLimiter } = require('../../core/security/rate-limiter'
 const { maintenanceMiddleware } = require('../../core/http/maintenance');
 const { generateToken } = require('../../core/security/security');
 const { protectUploads } = require('../../core/security/upload-protect');
-const { resolveUserPermKeys, userCanAccess, hasPermKey } = require('../../core/security/auth');
+const { resolveUserPermKeys, userCanAccess, hasPermKey, verifySessionUser } = require('../../core/security/auth');
+const {
+  isPublicStaticPath,
+  createStaticServeOptions,
+  createSiteBaseUrlMiddleware,
+  createSecurityHeadersMiddleware,
+  createBodyParsers,
+  jsJson,
+  avatarOf,
+  DEFAULT_AVATAR_URL
+} = require('../../core/http/app-shell');
 const { compressionMiddleware } = require('../../core/http/compression');
 const { activityLogger } = require('../../core/http/activity-logger');
 const { apiAccessLogger } = require('../../core/http/api-access-logger');
@@ -61,13 +71,7 @@ if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
 app.set('trust proxy', process.env.TRUST_PROXY ? parseInt(process.env.TRUST_PROXY, 10) : 0);
 
 // ============ 站点 BaseURL 与请求监控 ============
-app.use((req, res, next) => {
-  let baseUrl = process.env.SITE_URL || `${req.protocol}://${req.get('host')}`;
-  baseUrl = baseUrl.replace(/\/+$/, '');
-  req.siteBaseUrl = baseUrl;
-  res.locals.siteBaseUrl = baseUrl;
-  next();
-});
+app.use(createSiteBaseUrlMiddleware({ envKey: 'SITE_URL' }));
 
 app.use((req, res, next) => {
   monitor.recordRequest();
@@ -77,36 +81,9 @@ app.use((req, res, next) => {
 // ============ 响应压缩 & 纯公开静态快路径 ============
 app.use(compressionMiddleware);
 
-const PUBLIC_STATIC_PREFIXES = ['/css/', '/js/', '/fonts/', '/vendor/', '/pwa/', '/assets/'];
-const PUBLIC_STATIC_FILES = new Set(['/favicon.ico', '/favicon.png', '/robots.txt', '/manifest.json', '/sw.js']);
-const isPublicStaticPath = (p) => PUBLIC_STATIC_PREFIXES.some(prefix => p.startsWith(prefix)) || PUBLIC_STATIC_FILES.has(p);
-
-const staticServeOptions = {
-  maxAge: '30d',
-  etag: true,
-  lastModified: true,
-  setHeaders: (res, filePath) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (filePath.includes('/uploads/') || filePath.includes('\\uploads\\')) {
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-      return;
-    }
-    if (filePath.endsWith('.css')) {
-      res.setHeader('Content-Type', 'text/css; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.endsWith('.js')) {
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    } else if (filePath.match(/\.(jpg|jpeg|png|gif|ico|svg|webp)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
-    } else if (filePath.match(/\.(woff|woff2|ttf|eot)$/)) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    }
-  }
-};
-const publicStaticMiddleware = express.static(path.join(ROOT_DIR, 'public'), staticServeOptions);
+const publicStaticMiddleware = express.static(path.join(ROOT_DIR, 'public'), createStaticServeOptions());
 const pkgPublicStaticMiddleware = process.pkg
-  ? express.static(require('../../core/infra/app-root').publicDir, staticServeOptions)
+  ? express.static(require('../../core/infra/app-root').publicDir, createStaticServeOptions())
   : null;
 
 app.use((req, res, next) => {
@@ -119,18 +96,10 @@ app.use((req, res, next) => {
   });
 });
 
-// ============ Cookie / Body / Session ============
+// ============ Cookie / Body（全局限流前移 + 分级 Body 上限） / Session ============
+app.use(globalLimiter);
 app.use(cookieParser());
-app.use(express.json({
-  limit: '50mb',
-  strict: true,
-  verify: (req, _res, buf) => {
-    if (req.originalUrl && req.originalUrl.startsWith('/projects/webhook/')) {
-      req.rawBody = buf;
-    }
-  }
-}));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(...createBodyParsers());
 
 const { SqliteSessionStore } = require('../../core/db/session-store');
 let sessionStore;
@@ -174,45 +143,8 @@ app.use((req, res, next) => {
   next();
 });
 
-// ============ CSP Nonce 与安全响应头 ============
-app.use((req, res, next) => {
-  res.locals.nonce = crypto.randomBytes(16).toString('base64');
-  next();
-});
-
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-  res.setHeader('X-Download-Options', 'noopen');
-
-  const cdnCspSrc = cdnConfig.enabled && cdnConfig.getOrigin() ? ' ' + cdnConfig.getOrigin() : '';
-  const isHttpsRequest = Boolean(
-    req.secure || req.protocol === 'https' || String(process.env.SITE_URL || '').startsWith('https://')
-  );
-  res.setHeader('Content-Security-Policy', [
-    isHttpsRequest ? 'upgrade-insecure-requests' : '',
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com static.cloudflareinsights.com blob: data:" + cdnCspSrc,
-    "style-src 'self' 'unsafe-inline' cdnjs.cloudflare.com cdn.tailwindcss.com unpkg.com cdn.jsdelivr.net cdn.bootcdn.net registry.npmmirror.com" + cdnCspSrc,
-    "img-src 'self' data: blob: https:",
-    "media-src 'self' data: blob: https:",
-    "font-src 'self' data: cdnjs.cloudflare.com cdn.jsdelivr.net unpkg.com at.alicdn.com" + cdnCspSrc,
-    "connect-src 'self' https: ws: wss:",
-    "worker-src 'self' blob: data:" + cdnCspSrc,
-    "frame-src 'self' https:",
-    "frame-ancestors 'self'",
-    "form-action 'self'",
-    "base-uri 'self'"
-  ].filter(Boolean).join('; '));
-
-  if (process.env.NODE_ENV === 'production') {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-  }
-  next();
-});
+// ============ 安全响应头（共享 app-shell，含 media-src 与 Permissions-Policy） ============
+app.use(createSecurityHeadersMiddleware({ cdnConfig }));
 
 // ============ 上传保护、静态回退与模板引擎 ============
 app.use(protectUploads);
@@ -231,13 +163,9 @@ app.set('view cache', process.env.DISABLE_VIEW_CACHE !== '1');
 app.set('views', path.join(ROOT_DIR, 'views'));
 app.set('layout', 'frontend/layout');
 
-app.locals.jsJson = function (value) {
-  return JSON.stringify(value === undefined ? null : value)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
-};
+app.locals.jsJson = jsJson;
+app.locals.avatarOf = avatarOf;
+app.locals.defaultAvatarUrl = DEFAULT_AVATAR_URL;
 
 function getCachedNavPages(db) {
   const cacheKey = 'nav_pages';
@@ -256,6 +184,8 @@ function getCachedNavPages(db) {
 const STATIC_PREFIXES = ['/css/', '/js/', '/fonts/', '/uploads/', '/vendor/', '/pwa/', '/assets/'];
 const isStaticPath = (p) => STATIC_PREFIXES.some(prefix => p.startsWith(prefix)) ||
   p === '/favicon.ico' || p === '/favicon.png' || p === '/robots.txt' || p === '/sw.js' || p === '/manifest.json';
+
+app.use(verifySessionUser);
 
 // ============ 全局上下文注入 ============
 app.use((req, res, next) => {
@@ -448,17 +378,17 @@ app.use((req, res, next) => {
 });
 
 // ============ 路由装配（外围适配器 + 功能模块注册表） ============
-app.use('/auth', globalLimiter, aiSso.router);
-app.use('/auth', globalLimiter, aiSso.aiLoginRouter);
-app.use('/oauth', globalLimiter, oauthRoutes);
-app.use('/api/theme-prefs', globalLimiter, themePrefsRoutes);
-app.use('/api/v1', globalLimiter, apiLimiter, apiAccessLogger, apiRoutes);
+app.use('/auth', aiSso.router);
+app.use('/auth', aiSso.aiLoginRouter);
+app.use('/oauth', oauthRoutes);
+app.use('/api/theme-prefs', themePrefsRoutes);
+app.use('/api/v1', apiLimiter, apiAccessLogger, apiRoutes);
 
 featureRegistry.mountBeforeMaintenance(app, globalLimiter);
 app.use(maintenanceMiddleware);
 featureRegistry.mountAfterMaintenance(app, globalLimiter);
 
-// ============ 健康检查 ============
+// ============ 健康检查（公开精简存活探针，超管/本机返回完整详情） ============
 app.get('/health', (req, res) => {
   const db = getDb();
   let dbStatus = 'ok';
@@ -467,7 +397,13 @@ app.get('/health', (req, res) => {
   } catch (e) {
     dbStatus = 'error';
   }
-  res.json({
+  const ip = String(req.ip || '');
+  const isLocal = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  const isSuper = Boolean(req.session && req.session.user && req.session.user.role === 'super_admin');
+  if (!isLocal && !isSuper) {
+    return res.json({ status: 'running', timestamp: new Date().toISOString(), db: dbStatus });
+  }
+  return res.json({
     status: 'running',
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),

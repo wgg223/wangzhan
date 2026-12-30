@@ -75,7 +75,7 @@ function submitForm(e) {
   var docTypeEl = document.getElementById('docType');
   if (docTypeEl) data.docType = docTypeEl.value;
 
-  var url = <%- JSON.stringify(sheet ? '/admin/spreadsheets/' + sheet.id : '/admin/spreadsheets') %>;
+  var url = <%- jsJson(sheet ? '/admin/spreadsheets/' + sheet.id : '/admin/spreadsheets') %>;
   var method = 'POST';
 
   fetch(url, {

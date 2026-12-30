@@ -10,6 +10,7 @@ const express = require('express');
 const router = express.Router();
 const { getSettings, upsertSettings } = require('../../../core/utils/settings');
 const { safeLogActivity } = require('../../../core/utils/error-handler');
+const { sanitize } = require('../../../core/utils/html-sanitizer');
 const {
   PROVINCES,
   DEFAULT_ICP_LINK,
@@ -79,6 +80,7 @@ router.post('/', (req, res) => {
 
   // 显式规范复选框布尔值，解决取消勾选时无法保存为 '0' 的问题
   const asBoolFlag = (val) => (val === '1' || val === 'true' || val === true ? '1' : '0');
+  const safeDefaultRole = ['user', 'visitor'].includes(default_user_role) ? default_user_role : 'user';
 
   const basicPatch = {
     site_name,
@@ -93,11 +95,11 @@ router.post('/', (req, res) => {
     police_beian_link: policeLinkVal,
     police_beian_icon: asBoolFlag(body.police_beian_icon),
     footer_text,
-    footer_html,
+    footer_html: sanitize(footer_html),
     site_status,
     close_reason,
     allow_register: asBoolFlag(body.allow_register),
-    default_user_role,
+    default_user_role: safeDefaultRole,
     comment_audit: asBoolFlag(body.comment_audit),
     article_audit: asBoolFlag(body.article_audit),
     comment_captcha_enabled: asBoolFlag(body.comment_captcha_enabled),

@@ -28,7 +28,7 @@ const { cleanupUserDependencies } = require('../../../core/utils/user-deps');
 const fsSafe = require('../../../core/utils/fs-safe');
 const { validateSuperior, getVisibleUserIds } = require('../../permissions/permission-flow');
 const { parseImportFile } = require('../../office/spreadsheet-import');
-const { runBatchUserAction, MAX_ERRORS } = require('../batch-user-ops.service');
+const { runBatchUserAction } = require('../batch-user-ops.service');
 
 // ============ 用户管理 ============
 
@@ -220,7 +220,7 @@ router.post('/users/disable/:id', isAuthenticated, hasPermission('users.disable'
     return res.status(400).json({ error: '不能禁用当前登录的管理员账户' });
   }
 
-  const targetUser = queryOne(db, 'SELECT username, role, deactivated_at FROM users WHERE id = ?', [req.params.id]);
+  const targetUser = queryOne(db, 'SELECT id, username, role, deactivated_at FROM users WHERE id = ?', [req.params.id]);
   if (!targetUser) {
     return res.status(404).json({ error: '用户不存在' });
   }
@@ -242,8 +242,9 @@ router.post('/users/disable/:id', isAuthenticated, hasPermission('users.disable'
     return res.status(400).json({ error: '不能禁用最后一个超级管理员' });
   }
 
-  db.run("UPDATE users SET status = 'disabled' WHERE id = ?", [req.params.id]);
+  db.run("UPDATE users SET status = 'disabled', token_version = token_version + 1 WHERE id = ?", [req.params.id]);
   saveDatabase();
+  invalidateUserPermCache(req.params.id);
   if (targetUser) {
     logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'disable', target_type: 'user', target_id: parseInt(req.params.id), target_title: targetUser.username, detail: '禁用用户：' + targetUser.username, ip: req.ip });
 
@@ -299,7 +300,7 @@ router.post('/users/role/:id', isAuthenticated, hasPermission('users.role.manage
     return res.status(403).json({ error: '二次确认密码错误，操作已记录并中止' });
   }
 
-  db.run('UPDATE users SET role = ? WHERE id = ?', [role, req.params.id]);
+  db.run('UPDATE users SET role = ?, token_version = token_version + 1 WHERE id = ?', [role, req.params.id]);
   // 最小权限原则：晋升 admin 仅默认授予审批权限与公开基础访问，
   // 其余管理权限（含原 users.manage / site_stats.view）需本人走权限申请流程
   if (role === 'admin') {

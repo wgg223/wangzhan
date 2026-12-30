@@ -17,8 +17,10 @@ const fs = require('fs');
 const AdmZip = require('adm-zip');   // zip 压缩库（生成备份包）
 const { queryOne, queryAll, getDb, saveDatabase, getDbPath } = require('../../core/db/database');
 const { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit } = require('../../core/security/api-auth');
-const { canOperateUser } = require('../../core/security/auth');
+const { canOperateUser, getUserPermKeys, invalidateUserPermCache } = require('../../core/security/auth');
 const { toInt, formatSize, parsePagination } = require('../../core/utils/common');
+const { getDirSizeAsync } = require('../../core/utils/fs-helpers');
+const { asyncHandler } = require('../../core/utils/async-handler');
 
 const router = express.Router();
 router.use(apiAuth, apiRequireAdmin, apiAdminAudit);
@@ -56,8 +58,7 @@ router.get('/users/:id/permissions', apiRequirePermission('permissions.manage'),
   const db = getDb();
   const userId = toInt(req.params.id);
   const allPerms = queryAll(db, 'SELECT perm_key, perm_name, description FROM permissions ORDER BY id ASC');
-  const userPerms = queryAll(db, 'SELECT perm_key FROM user_permissions WHERE user_id = ?', [userId]);
-  const granted = new Set((userPerms || []).map((p) => p.perm_key));
+  const granted = new Set(getUserPermKeys(db, userId));
 
   const permissions = (allPerms || []).map((p) => ({
     perm_key: p.perm_key,
@@ -103,6 +104,7 @@ router.put('/users/:id/permissions', apiRequireSuperAdmin, (req, res) => {
     db.run('INSERT OR IGNORE INTO user_permissions (user_id, perm_key, granted_by) VALUES (?, ?, ?)', [userId, key, req.apiUser.id]);
   }
   saveDatabase();
+  invalidateUserPermCache(userId);
   res.json({ success: true });
 });
 
@@ -185,12 +187,10 @@ router.post('/backups', apiRequirePermission('data.manage'), (req, res) => {
     const zip = new AdmZip();
 
     if (type === 'full') {
-      // 完整备份：数据库 + 上传文件 + 配置
+      // 完整备份：数据库 + 上传文件（排除敏感 config.json / .env，避免备份外泄凭证）
       if (fs.existsSync(getDbPath())) zip.addLocalFile(getDbPath(), 'database/');
       const uploadsDir = path.join(projectRoot, 'public/uploads');
       if (fs.existsSync(uploadsDir)) zip.addLocalFolder(uploadsDir, 'uploads');
-      const configPath = path.join(projectRoot, 'config.json');
-      if (fs.existsSync(configPath)) zip.addLocalFile(configPath, '', 'config.json');
     } else {
       // 仅数据库
       if (fs.existsSync(getDbPath())) zip.addLocalFile(getDbPath(), '', 'database.sqlite');
@@ -215,20 +215,12 @@ router.delete('/backups/:name', apiRequirePermission('data.manage'), (req, res) 
 
 // ============ 系统信息 ============
 // 汇总：平台/Node 版本/运行时长/内存/CPU 核数/数据库大小与表数/上传目录大小/备份总大小
-router.get('/system/info', (req, res) => {
+router.get('/system/info', apiRequirePermission('data.manage'), asyncHandler(async (req, res) => {
   const db = getDb();
   const dbSize = fs.existsSync(getDbPath()) ? fs.statSync(getDbPath()).size : 0;
-  // 递归统计 uploads 目录总大小
+  // 异步统计 uploads 目录总大小，避免阻塞事件循环
   const uploadsDir = path.join(projectRoot, 'public/uploads');
-  const uploadSize = fs.existsSync(uploadsDir)
-    ? fs.readdirSync(uploadsDir, { recursive: true }).reduce((acc, f) => {
-        try {
-          const p = path.join(uploadsDir, f.toString());
-          if (fs.statSync(p).isFile()) return acc + fs.statSync(p).size;
-        } catch (e) { /* 忽略 */ }
-        return acc;
-      }, 0)
-    : 0;
+  const uploadSize = fs.existsSync(uploadsDir) ? await getDirSizeAsync(uploadsDir) : 0;
   const backupSize = getBackupList().reduce((acc, b) => acc + b.size, 0);
 
   // 统计业务表数量（排除 sqlite_ 内部表）
@@ -253,7 +245,7 @@ router.get('/system/info', (req, res) => {
     backup_size: formatSize(backupSize),
     cache_hit_rate: '-',   // 预留字段
   });
-});
+}));
 
 /**
  * 获取 CPU 核数

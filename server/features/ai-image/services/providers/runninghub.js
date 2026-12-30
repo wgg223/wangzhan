@@ -7,8 +7,7 @@
  * 等任意嵌套层级；元素为字符串或 {url|image_url|src|path|image|img|file|download_url} 对象。
  * 调试：提交/轮询/解析失败均打印日志，方便对照 RunningHub 平台实际返回结构。
  */
-const axios = require('axios');
-const { apiUrl, downloadImageSafely, sleep } = require('../utils');
+const { apiUrl, downloadImageSafely, sleep, safeAxios: axios } = require('../utils');
 const { resolveApiPath, pickPromptNode } = require('../runninghub-workflow');
 
 const MAX_POLLS = 200; // 200 * 3s = 600s

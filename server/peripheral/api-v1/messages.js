@@ -20,6 +20,20 @@ const { sanitize } = require('../../core/utils/html-sanitizer');
 
 const router = express.Router();
 
+// 私信接收策略校验（与 Web 端 private-message.routes.js 保持一致：支持 all / following / mutual）
+function canSendMessage(db, senderId, targetUserId) {
+  const settings = queryOne(db, 'SELECT allow_from FROM user_message_settings WHERE user_id = ?', [targetUserId]);
+  const allowFrom = settings ? settings.allow_from : 'all';
+  if (allowFrom === 'all') return true;
+  const iFollowTarget = queryOne(db, 'SELECT id FROM user_follows WHERE follower_id = ? AND following_id = ?', [senderId, targetUserId]);
+  if (allowFrom === 'following') return Boolean(iFollowTarget);
+  if (allowFrom === 'mutual') {
+    const targetFollowsMe = queryOne(db, 'SELECT id FROM user_follows WHERE follower_id = ? AND following_id = ?', [targetUserId, senderId]);
+    return Boolean(iFollowTarget) && Boolean(targetFollowsMe);
+  }
+  return false;
+}
+
 // ============ 会话列表 ============
 // 通过 CASE WHEN 动态取"对方"的用户信息；附带最后一条消息与未读数
 router.get('/conversations', apiAuth, (req, res) => {
@@ -64,10 +78,9 @@ router.post('/conversations', apiAuth, (req, res) => {
   const target = queryOne(db, 'SELECT id FROM users WHERE id = ? AND status = ?', [targetUserId, 'active']);
   if (!target) return res.status(404).json({ error: '用户不存在' });
 
-  // 消息设置校验（allow_from 非 all 则拒绝接收私信）
-  const settings = queryOne(db, 'SELECT allow_from FROM user_message_settings WHERE user_id = ?', [targetUserId]);
-  if (settings && settings.allow_from !== 'all') {
-    return res.status(403).json({ error: '对方不允许接收私信' });
+  // 消息设置校验（支持 all / following / mutual，与 Web 端对齐）
+  if (!canSendMessage(db, userId, targetUserId)) {
+    return res.status(403).json({ error: '对方设置了私信权限，你无法发送私信' });
   }
 
   // 双向查询避免重复创建会话（A-B 与 B-A 视为同一会话），并按 minId < maxId 规范化写入
@@ -132,11 +145,10 @@ router.post('/conversations/:id', apiAuth, (req, res) => {
     [conversationId, userId, userId]);
   if (!conv) return res.status(403).json({ error: '无权在该会话发送消息' });
 
-  // 对方消息设置校验
+  // 对方消息设置校验（支持 all / following / mutual，与 Web 端对齐）
   const otherId = conv.user1_id === userId ? conv.user2_id : conv.user1_id;
-  const settings = queryOne(db, 'SELECT allow_from FROM user_message_settings WHERE user_id = ?', [otherId]);
-  if (settings && settings.allow_from !== 'all') {
-    return res.status(403).json({ error: '对方不允许接收私信' });
+  if (!canSendMessage(db, userId, otherId)) {
+    return res.status(403).json({ error: '对方设置了私信权限，你无法发送私信' });
   }
 
   // 插入消息 + 更新会话最后消息时间

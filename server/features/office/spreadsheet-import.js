@@ -1,6 +1,6 @@
 /**
  * 在线表格导入共享工具
- * 供前台 server/routes/spreadsheet.js 与后台 server/routes/admin/spreadsheets.js 复用：
+ * 供前台 server/features/office/spreadsheet.routes.js 与后台 server/features/admin/routes/spreadsheets.js 复用：
  *   - CSV / XLSX 统一解析与表头自动检测
  *   - CSV 中文编码（UTF-8 / GBK）自动识别、分隔符（逗号 / 分号 / Tab）自动检测
  *   - 表头 → field_key 转换、Excel 日期序列号转换

@@ -113,7 +113,7 @@ router.post('/media-comments/delete/:id', isAuthenticated, hasPermission('commen
 });
 
 // 待审评论总数（供后台导航栏红点提示）
-router.get('/comments/pending-count', isAuthenticated, (req, res) => {
+router.get('/comments/pending-count', isAuthenticated, hasPermission('comments.manage'), (req, res) => {
   const db = req.db;
   const articlePending = queryOne(db, "SELECT COUNT(*) as count FROM comments WHERE status = 'pending'");
   const mediaPending = queryOne(db, "SELECT COUNT(*) as count FROM media_comments WHERE status = 'pending'");

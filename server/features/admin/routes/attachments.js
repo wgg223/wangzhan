@@ -102,6 +102,19 @@ function safeDownloadName(name) {
   return String(name || 'attachment').replace(/[\r\n\0]/g, '').slice(0, 255);
 }
 
+// 文章附件归属校验：仅文章作者、超管或持有 articles.edit.all / articles.manage 者可写入/清理该文章的附件
+function canModifyArticleAttachments(db, req, articleId) {
+  if (!articleId) return { ok: true };
+  const art = queryOne(db, 'SELECT id, author_id, status FROM articles WHERE id = ?', [articleId]);
+  if (!art) return { ok: false, status: 404, error: '目标文章不存在' };
+  const user = req.session && req.session.user;
+  const keys = (req.res && req.res.locals && req.res.locals.userPermissions) || getUserPermKeys(db, user && user.id);
+  if (user && (user.role === 'super_admin' || art.author_id === user.id || hasPermKey(keys, 'articles.edit.all') || hasPermKey(keys, 'articles.manage'))) {
+    return { ok: true, article: art };
+  }
+  return { ok: false, status: 403, error: '无权操作他人文章的附件' };
+}
+
 // POST /admin/attachments/upload/init - Initialize resumable upload
 router.post('/upload/init', isAuthenticated, requireArticleWritePerm, (req, res) => {
   const { fileName, fileSize, totalChunks } = req.body;
@@ -342,6 +355,13 @@ router.post('/save', isAuthenticated, requireArticleWritePerm, (req, res) => {
     return res.status(400).json({ error: '非法的文件路径' });
   }
 
+  if (article_id) {
+    const authCheck = canModifyArticleAttachments(db, req, article_id);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+  }
+
   try {
     db.run(
       'INSERT INTO article_attachments (article_id, original_name, file_name, file_path, file_size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',
@@ -378,6 +398,13 @@ router.post('/batch-save', isAuthenticated, requireArticleWritePerm, (req, res) 
     return res.status(400).json({ error: '参数格式错误' });
   }
 
+  if (article_id) {
+    const authCheck = canModifyArticleAttachments(db, req, article_id);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+  }
+
   const results = [];
   try {
     for (const att of attachments) {
@@ -401,6 +428,16 @@ router.post('/batch-save', isAuthenticated, requireArticleWritePerm, (req, res) 
 // GET /admin/attachments/list/:articleId - List attachments for an article
 router.get('/list/:articleId', isAuthenticated, hasAnyPermission(['articles.view', 'articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.manage'], 'articles.view'), (req, res) => {
   const db = req.db;
+  const art = queryOne(db, 'SELECT id, author_id, status FROM articles WHERE id = ?', [req.params.articleId]);
+  if (!art) {
+    return res.json([]);
+  }
+  const user = req.session.user;
+  const keys = res.locals.userPermissions || [];
+  if (art.status !== 'published' && user.role !== 'super_admin' && art.author_id !== user.id &&
+      !hasPermKey(keys, 'articles.view') && !hasPermKey(keys, 'articles.edit.all') && !hasPermKey(keys, 'articles.manage')) {
+    return res.status(403).json({ error: '无权查看此草稿的附件' });
+  }
   const attachments = queryAll(db,
     'SELECT * FROM article_attachments WHERE article_id = ? ORDER BY created_at ASC',
     [req.params.articleId]
@@ -496,6 +533,11 @@ router.post('/update-article', isAuthenticated, requireArticleWritePerm, (req, r
     return res.status(400).json({ error: '参数格式错误' });
   }
 
+  const authCheck = canModifyArticleAttachments(db, req, article_id);
+  if (!authCheck.ok) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+
   try {
     for (const attId of attachment_ids) {
       db.run('UPDATE article_attachments SET article_id = ? WHERE id = ? AND uploaded_by = ?',
@@ -516,6 +558,11 @@ router.post('/cleanup', isAuthenticated, requireArticleWritePerm, (req, res) => 
 
   if (!article_id || !Array.isArray(keep_ids)) {
     return res.status(400).json({ error: '参数格式错误' });
+  }
+
+  const authCheck = canModifyArticleAttachments(db, req, article_id);
+  if (!authCheck.ok) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
   }
 
   try {

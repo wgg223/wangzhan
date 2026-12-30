@@ -10,11 +10,10 @@
  *  - 模型：  GET  {base}/models
  *  - 余额：  GET  {base}/dashboard/billing/subscription + credit_grants（部分站点实现）
  */
-const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE, normalizeApiBase } = require('../utils');
+const { downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE, normalizeApiBase, safeAxios: axios } = require('../utils');
 
 const MAX_COUNT = 4;
 

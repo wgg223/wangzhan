@@ -13,9 +13,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { queryAll, queryOne, saveDatabase } = require('../../core/db/database');
-const { encrypt, decrypt } = require('../../core/infra/crypto-secure');
+const { encrypt, decryptStrict } = require('../../core/infra/crypto-secure');
 const appRoot = require('../../core/infra/app-root');
 const runtimeService = require('./runtime.service');
+const { buildSafeChildEnv, resolveSpawnSpec } = require('./managed-runtime.core');
 
 const SNAPSHOT_DIR = path.join(appRoot.projectRoot, 'data', 'project-snapshots');
 
@@ -34,14 +35,6 @@ function isValidGithubUrl(url) {
 
 function isValidGitRef(ref) {
   return /^[a-zA-Z0-9._/-]{1,120}$/.test(String(ref || '').trim()) && !String(ref).includes('..');
-}
-
-function resolveBin(bin) {
-  if (bin === 'npm') {
-    const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    if (fs.existsSync(npmCli)) return { cmd: process.execPath, prefixArgs: [npmCli] };
-  }
-  return { cmd: bin, prefixArgs: [] };
 }
 
 function scrubSecrets(text, secretValues = []) {
@@ -79,20 +72,32 @@ function emitDeployDone(deployId, status, commitSha) {
   deploySubscribers.delete(Number(deployId));
 }
 
-function subscribeDeployLogs(db, deployId, res) {
+function subscribeDeployLogs(db, projectId, deployId, res) {
+  if (res === undefined) {
+    // 兼容旧 3 参数签名（仅内部调用）
+    res = deployId;
+    deployId = projectId;
+    projectId = null;
+  }
   const id = Number(deployId);
-  const row = queryOne(db, 'SELECT * FROM pm_deployments WHERE id = ?', [id]);
+  const pid = projectId !== null && projectId !== undefined ? Number(projectId) : null;
+  const row = pid !== null
+    ? queryOne(db, 'SELECT * FROM pm_deployments WHERE id = ? AND project_id = ?', [id, pid])
+    : queryOne(db, 'SELECT * FROM pm_deployments WHERE id = ?', [id]);
+  if (!row) {
+    return res.status(404).json({ success: false, error: '部署记录不存在' });
+  }
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
-  if (row && row.log_text) {
+  if (row.log_text) {
     for (const line of String(row.log_text).split('\n').slice(-120)) {
       if (line) try { res.write(`event: log\ndata: ${JSON.stringify({ line })}\n\n`); } catch (e) { break; }
     }
   }
-  if (row && (row.status === 'success' || row.status === 'failed')) {
+  if (row.status === 'success' || row.status === 'failed') {
     try { res.write(`event: done\ndata: ${JSON.stringify({ status: row.status, commitSha: row.commit_sha || '' })}\n\n`); res.end(); } catch (e) { /* ignore */ }
     return;
   }
@@ -106,8 +111,8 @@ function subscribeDeployLogs(db, deployId, res) {
 
 function runCommandAsync(bin, args, cwd, env, onLine, timeoutMs = 120000) {
   return new Promise((resolve, reject) => {
-    const { cmd, prefixArgs } = resolveBin(bin);
-    const child = spawn(cmd, [...prefixArgs, ...args], { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+    const { cmd, args: resolvedArgs } = resolveSpawnSpec(bin, args);
+    const child = spawn(cmd, resolvedArgs, { cwd, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
     let combined = '';
     const timer = setTimeout(() => {
       try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
@@ -167,7 +172,7 @@ function getDecryptedEnvMap(db, projectId, scope = 'prod') {
   const map = {};
   for (const r of rows) {
     try {
-      const dec = decrypt(r.env_value_enc);
+      const dec = decryptStrict(r.env_value_enc);
       if (dec !== null && dec !== undefined) map[r.env_key] = String(dec);
     } catch (e) { /* skip corrupted */ }
   }
@@ -214,7 +219,7 @@ async function executeDeployment(db, deployId, project, opts = {}) {
     saveDatabase();
     fs.mkdirSync(deployBase, { recursive: true });
 
-    const childEnv = { ...process.env, ...envMap };
+    const childEnv = buildSafeChildEnv(envMap);
     if (opts.rollbackSha) {
       log(`准备回滚至 Commit: ${opts.rollbackSha}`);
       await runCommandAsync('git', ['fetch', '--all', '--tags'], projectDir, childEnv, log, 90000);
@@ -298,7 +303,7 @@ async function listRepoCommits(projectKey) {
   const dir = runtimeService.getProjectDir(projectKey);
   if (!fs.existsSync(dir)) return [];
   try {
-    const out = await runCommandAsync('git', ['log', '-n', '20', '--pretty=%h%x1f%s%x1f%an%x1f%ci'], dir, process.env, null, 10000);
+    const out = await runCommandAsync('git', ['log', '-n', '20', '--pretty=%h%x1f%s%x1f%an%x1f%ci'], dir, buildSafeChildEnv(), null, 10000);
     return out.split(/\r?\n/).filter(Boolean).map(line => {
       const [sha, message, author, date] = line.split('\x1f');
       return { sha, message, author, date };

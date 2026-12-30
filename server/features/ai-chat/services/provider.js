@@ -11,7 +11,10 @@ const { getSettings } = require('../../../core/utils/settings');
 const { encrypt, decrypt } = require('../../../core/infra/crypto-secure');
 const { normalizeError } = require('./utils');
 const { boundedSet, sleep } = require('../../../core/utils/common');
+const { isPrivateIP, getSafeAxiosOptions } = require('../../../core/utils/safe-fetch');
 const drivers = require('./drivers');
+
+const safeAxiosOpts = () => getSafeAxiosOptions({ allowPrivate: process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1' });
 
 const POLLINATIONS_ENDPOINT = 'https://text.pollinations.ai/openai';
 
@@ -124,11 +127,15 @@ function isBlockedMetadataIP(ip) {
 }
 
 /**
- * 校验模型 API 端点 URL（允许 localhost/内网 Ollama 等本地服务，拦截协议滥用、凭据与云元数据/链路本地地址）
+ * 校验模型 API 端点 URL（默认拦截云元数据/链路本地/私网/环回地址；
+ * 仅在全局模型或显式 ALLOW_PRIVATE_AI_ENDPOINTS=1 时放行内网 Ollama 等本地服务）
  * @param {string} endpoint
+ * @param {Object} [opts]
+ * @param {boolean} [opts.allowPrivate]
  * @returns {Promise<URL>}
  */
-async function validateProviderEndpoint(endpoint) {
+async function validateProviderEndpoint(endpoint, opts = {}) {
+  const allowPrivate = Boolean(opts.allowPrivate || process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1');
   const raw = String(endpoint || '').trim();
   if (!raw) throw Object.assign(new Error('请先填写 API 端点'), { status: 400 });
   let parsed;
@@ -147,12 +154,24 @@ async function validateProviderEndpoint(endpoint) {
   if (!host || BLOCKED_METADATA_HOSTS.has(host) || isBlockedMetadataIP(host)) {
     throw Object.assign(new Error('禁止访问云元数据或链路本地地址'), { status: 400 });
   }
+  if (!allowPrivate) {
+    if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+      throw Object.assign(new Error('默认禁止访问本机或内网模型地址（如需启用请设置 ALLOW_PRIVATE_AI_ENDPOINTS=1）'), { status: 400 });
+    }
+    if (net.isIP(host) && isPrivateIP(host)) {
+      throw Object.assign(new Error('默认禁止访问私有或环回 IP 地址'), { status: 400 });
+    }
+  }
   if (!net.isIP(host) && host !== 'localhost') {
     try {
       const addrs = await dns.promises.lookup(host, { all: true });
       for (const item of addrs) {
-        if (item && item.address && isBlockedMetadataIP(item.address)) {
+        if (!item || !item.address) continue;
+        if (isBlockedMetadataIP(item.address)) {
           throw Object.assign(new Error('禁止访问解析为云元数据或链路本地的域名'), { status: 400 });
+        }
+        if (!allowPrivate && isPrivateIP(item.address)) {
+          throw Object.assign(new Error('默认禁止访问解析为私有或环回地址的域名'), { status: 400 });
         }
       }
     } catch (e) {
@@ -251,13 +270,13 @@ async function fetchModelList(apiEndpoint, apiKey) {
   // （端点为用户自填 AI API，可能合法位于内网如本机 Ollama，故不做内网拦截）
   // Ollama 原生 /api/tags 模型列表探测
   if (/:11434(\/|$)/i.test(base) && !/\/v1$/i.test(base)) {
-    const tagsResp = await axios.get(base + '/api/tags', { headers, timeout: 15000, maxRedirects: 2 });
+    const tagsResp = await axios.get(base + '/api/tags', { headers, timeout: 15000, ...safeAxiosOpts() });
     const models = (tagsResp.data && Array.isArray(tagsResp.data.models)) ? tagsResp.data.models : [];
     const list = models.map(m => ({ id: String(m.name || m.model || ''), owned_by: 'ollama' })).filter(d => d.id);
     if (!list.length) throw Object.assign(new Error('Ollama 未返回任何已拉取模型'), { status: 400 });
     return list;
   }
-  const resp = await axios.get(url, { headers, timeout: 30000, maxContentLength: 2 * 1024 * 1024, maxBodyLength: 2 * 1024 * 1024, maxRedirects: 3 });
+  const resp = await axios.get(url, { headers, timeout: 30000, maxContentLength: 2 * 1024 * 1024, maxBodyLength: 2 * 1024 * 1024, ...safeAxiosOpts() });
   const data = resp.data && resp.data.data;
   if (!Array.isArray(data)) throw Object.assign(new Error('接口未返回模型列表（非 OpenAI 兼容）'), { status: 400 });
   const list = data
@@ -425,14 +444,14 @@ async function probeModelHealth(modelInfo) {
     if (modelInfo.provider === 'pollinations') {
       const url = modelInfo.api_endpoint || POLLINATIONS_ENDPOINT;
       await validateProviderEndpoint(url);
-      await axios.head(url, { timeout: 8000 }).catch(() => axios.get(url, { timeout: 8000 }));
+      await axios.head(url, { timeout: 8000, ...safeAxiosOpts() }).catch(() => axios.get(url, { timeout: 8000, ...safeAxiosOpts() }));
       return { ok: true, latencyMs: Date.now() - started };
     }
     const base = normalizeApiBaseUrl(modelInfo.api_endpoint || 'https://api.openai.com/v1');
     await validateProviderEndpoint(base);
     const headers = { 'Content-Type': 'application/json' };
     if (modelInfo.api_key) headers.Authorization = 'Bearer ' + modelInfo.api_key;
-    await axios.get(base + '/models', { headers, timeout: 10000, maxContentLength: 2 * 1024 * 1024 });
+    await axios.get(base + '/models', { headers, timeout: 10000, maxContentLength: 2 * 1024 * 1024, ...safeAxiosOpts() });
     return { ok: true, latencyMs: Date.now() - started };
   } catch (err) {
     return { ok: false, latencyMs: Date.now() - started, error: normalizeError(err) };
@@ -760,7 +779,7 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
 
     let resp;
     try {
-      resp = await axios.post(url, reqBody, { headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity });
+      resp = await axios.post(url, reqBody, { headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity, ...safeAxiosOpts() });
     } catch (err) {
       if (allowCompactRetry && isHttp413Error(err) && !(signal && signal.aborted)) {
         const compacted = compactMessagesFor413(reqBody.messages);
@@ -968,7 +987,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
     };
 
     touch();
-    axios.post(url, body, { headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity })
+    axios.post(url, body, { headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity, ...safeAxiosOpts() })
       .then(resp => {
         touch();
         resp.data.on('data', chunk => {
@@ -1016,7 +1035,7 @@ function streamCompletion(url, headers, body, signal, onDelta, onReasoning, idle
 async function executeNativeDriverRequest(driver, built, opts = {}) {
   const { stream, signal, onDelta, onReasoning, timeout = 300000, idleTimeout = 180000 } = opts;
   if (!stream) {
-    const resp = await axios.post(built.url, built.body, { headers: built.headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity });
+    const resp = await axios.post(built.url, built.body, { headers: built.headers, timeout, signal, maxBodyLength: Infinity, maxContentLength: Infinity, ...safeAxiosOpts() });
     return driver.parseNonStreamResponse(resp.data);
   }
   return new Promise((resolve, reject) => {
@@ -1078,7 +1097,7 @@ async function executeNativeDriverRequest(driver, built, opts = {}) {
     };
 
     touch();
-    axios.post(built.url, built.body, { headers: built.headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity })
+    axios.post(built.url, built.body, { headers: built.headers, responseType: 'stream', timeout: 0, signal: idleCtrl.signal, maxBodyLength: Infinity, maxContentLength: Infinity, ...safeAxiosOpts() })
       .then(resp => {
         touch();
         resp.data.on('data', chunk => {
@@ -1129,7 +1148,8 @@ async function callEmbeddings(embCfg, texts) {
   const headers = { 'Content-Type': 'application/json' };
   if (embCfg.api_key) headers.Authorization = 'Bearer ' + embCfg.api_key;
   try {
-    const resp = await axios.post(url, { model: embCfg.model_key, input: texts }, { headers, timeout: 60000, maxBodyLength: Infinity, maxContentLength: Infinity });
+    await validateProviderEndpoint(url);
+    const resp = await axios.post(url, { model: embCfg.model_key, input: texts }, { headers, timeout: 60000, maxBodyLength: Infinity, maxContentLength: Infinity, ...safeAxiosOpts() });
     const data = resp.data && resp.data.data;
     if (!Array.isArray(data)) return null;
     return data.sort((a, b) => a.index - b.index).map(d => d.embedding);

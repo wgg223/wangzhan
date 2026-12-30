@@ -3,8 +3,7 @@
  * GET {base}/prompt/{prompt}?width=&height=&model=&nologo=true&seed= 直接返回图片字节
  * 匿名限流 1 次/15s → 模块内节流 + 失败重试 1 次
  */
-const axios = require('axios');
-const { parseSize, sleep, apiUrl } = require('../utils');
+const { parseSize, sleep, apiUrl, safeAxios: axios } = require('../utils');
 
 let lastRequestAt = 0;
 const MIN_INTERVAL = 15000;

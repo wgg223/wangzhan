@@ -17,11 +17,10 @@
  */
 const express = require('express');
 const crypto = require('crypto');
-const path = require('path');
-const multer = require('multer');
 const router = express.Router();
 const { queryAll, queryOne, saveDatabase } = require('../../core/db/database');
 const { getUserPermKeys, hasPermKey } = require('../../core/security/auth');
+const { doubleSubmitCookie: csrfCheck } = require('../../core/security/security');
 const { createRateLimiter } = require('../../core/security/rate-limiter');
 const { getSettings } = require('../../core/utils/settings');
 const { parseBool } = require('../../core/http/request-primitives');
@@ -71,14 +70,7 @@ function permKeysFor(req) {
   return getUserPermKeys(db, user.id);
 }
 
-// CSRF 校验（与 AI 聊天模块一致：POST 头 X-CSRF-Token === session.doubleSubmitToken）
-function csrfCheck(req, res, next) {
-  const token = req.headers['x-csrf-token'];
-  if (!token || !req.session || token !== req.session.doubleSubmitToken) {
-    return res.status(403).json({ error: 'CSRF 校验失败，请刷新页面重试' });
-  }
-  next();
-}
+// CSRF 校验已统一复用 core/security/security.js:doubleSubmitCookie（时序安全比对）
 
 const hubOpLimiter = createRateLimiter({
   windowMs: 60 * 1000,

@@ -10,11 +10,10 @@
  */
 const path = require('path');
 const fs = require('fs');
-const { execSync } = require('child_process');   // 同步执行系统命令（git 操作）
-const { queryOne, queryAll, saveDatabase } = require('../../core/db/database');
-const { PROJECT_DEFINITIONS, DEPENDENT_TABLES } = require('../../core/infra/constants');
+const { execFileSync } = require('child_process');   // 无 Shell 同步执行 git log 查询
+const { queryOne, queryAll } = require('../../core/db/database');
+const { PROJECT_DEFINITIONS } = require('../../core/infra/constants');
 const fsSafe = require('../../core/utils/fs-safe');             // 安全文件删除工具
-const logger = require('../../core/utils/logger');              // 日志模块
 
 // 表名白名单：只允许对实际存在的业务表做拼接查询/删除，防止表名注入
 const TABLE_WHITELIST = new Set([
@@ -196,108 +195,15 @@ function parseGithubUrl(url) {
 }
 
 /**
- * 部署项目 - 从 GitHub 克隆/拉取代码到本地
- * @param {Object} db - 数据库实例
- * @param {string} projectId - 项目ID
- * @param {string} githubUrl - GitHub 仓库 URL
- * @returns {Promise<{success: boolean, message: string, output?: string}>}
- * 流程：
- *   1. 校验项目存在与 URL 合法（防命令注入，URL 经过正则白名单）；
- *   2. 目标目录 deploy/projects/{projectId}；
- *   3. 已存在 → git fetch + reset 到 origin/main（失败回退 master）；
- *      不存在 → git clone；
- *   4. 更新数据库中的部署状态为 success/failed；
- *   5. 返回给用户的 output 截断（2000 字符）。
- */
-async function deployFromGithub(db, projectId, githubUrl) {
-  const project = getProjectInfo(db, projectId);
-  if (!project) {
-    return { success: false, message: '项目不存在' };
-  }
-
-  if (!isValidGithubUrl(githubUrl)) {
-    return { success: false, message: '无效的 GitHub 仓库 URL' };
-  }
-
-  const parsed = parseGithubUrl(githubUrl);
-  if (!parsed) {
-    return { success: false, message: '无法解析 GitHub 仓库信息' };
-  }
-
-  // 部署目录: deploy/projects/{projectId}/
-  const deployBaseDir = path.join(__dirname, '../../../deploy/projects');
-  const projectDir = path.join(deployBaseDir, projectId);
-
-  try {
-    // 确保部署基础目录存在
-    if (!fs.existsSync(deployBaseDir)) {
-      fs.mkdirSync(deployBaseDir, { recursive: true });
-    }
-
-    let output = '';
-    let isUpdate = false;
-
-    if (fs.existsSync(projectDir)) {
-      // 目录已存在，执行 git pull 更新（强制重置到远端最新）
-      isUpdate = true;
-      output = execSync(
-        `cd "${projectDir}" && git fetch origin && git reset --hard origin/main 2>&1 || git reset --hard origin/master 2>&1`,
-        { timeout: 120000, encoding: 'utf-8' }   // 2 分钟超时
-      );
-    } else {
-      // 首次克隆（URL 已通过白名单正则校验，不会注入额外命令）
-      output = execSync(
-        `git clone "${githubUrl.trim()}" "${projectDir}" 2>&1`,
-        { timeout: 120000, encoding: 'utf-8' }
-      );
-    }
-
-    // 更新部署状态为成功
-    db.run(
-      "UPDATE projects SET github_url = ?, deploy_status = 'success' WHERE id = ?",
-      [githubUrl.trim(), projectId]
-    );
-    saveDatabase();
-
-    const action = isUpdate ? '更新' : '部署';
-    logger.info(`[项目部署] ${action}成功: ${projectId} (${githubUrl})`);
-
-    return {
-      success: true,
-      message: `项目「${project.name}」${action}成功！代码已保存到 deploy/projects/${projectId}`,
-      output: output.substring(0, 2000) // 限制输出长度，避免把海量 git 日志返回给页面
-    };
-  } catch (err) {
-    // 部署失败：更新状态为 failed
-    try {
-      db.run(
-        "UPDATE projects SET github_url = ?, deploy_status = 'failed' WHERE id = ?",
-        [githubUrl.trim(), projectId]
-      );
-      saveDatabase();
-    } catch (e) {
-      // 忽略
-    }
-
-    const errorMsg = err.stderr || err.message || String(err);
-    logger.error(`[项目部署] 失败: ${projectId} - ${errorMsg}`);
-
-    return {
-      success: false,
-      message: `项目「${project.name}」部署失败: ${errorMsg.substring(0, 500)}`,
-      output: errorMsg.substring(0, 2000)
-    };
-  }
-}
-
-/**
  * 检查项目部署状态
  * @param {string} projectId - 项目ID
  * @returns {{ deployed: boolean, path: string|null, lastCommit: string|null }}
  * 说明：目录存在即视为已部署；尝试读取最近一次 commit 信息，失败不报错。
  */
 function getDeployStatus(projectId) {
-  const projectDir = path.join(__dirname, `../../../deploy/projects/${projectId}`);
+  const safeId = String(projectId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) return { deployed: false, path: null, lastCommit: null };
+  const projectDir = path.join(__dirname, '../../../deploy/projects', safeId);
 
   if (!fs.existsSync(projectDir)) {
     return { deployed: false, path: null, lastCommit: null };
@@ -305,17 +211,18 @@ function getDeployStatus(projectId) {
 
   let lastCommit = null;
   try {
-    lastCommit = execSync(
-      `cd "${projectDir}" && git log --oneline -1 2>&1`,
-      { timeout: 10000, encoding: 'utf-8' }
-    ).trim();
+    lastCommit = execFileSync('git', ['log', '--oneline', '-1'], {
+      cwd: projectDir,
+      timeout: 10000,
+      encoding: 'utf-8'
+    }).trim();
   } catch (e) {
     // 忽略
   }
 
   return {
     deployed: true,
-    path: `deploy/projects/${projectId}`,
+    path: `deploy/projects/${safeId}`,
     lastCommit: lastCommit
   };
 }
@@ -327,7 +234,6 @@ module.exports = {
   cleanProjectFiles,
   isValidGithubUrl,
   parseGithubUrl,
-  deployFromGithub,
   getDeployStatus,
   TABLE_WHITELIST,
   isAllowedTable

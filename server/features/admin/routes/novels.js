@@ -18,14 +18,13 @@
 const express = require('express');
 const router = express.Router();
 const path = require('path');
-const fs = require('fs');
 const { isAuthenticated, hasPermission, hasAnyPermission, hasPermKey } = require('../../../core/security/auth');
 const { clearUploadDecisionCache } = require('../../../core/security/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../../core/db/database');
 const { logActivity } = require('../../../core/infra/activity');
 const { readTextFileContent } = require('../../../core/utils/file-utils');
 const fsSafe = require('../../../core/utils/fs-safe');
-const { novelUpload, imageUpload } = require('./upload');
+const { novelUpload, imageUpload, verifyUploadedMagicBytes } = require('./upload');
 const { doubleSubmitCookie } = require('../../../core/security/security');
 const { renderError } = require('../../../core/utils/response');
 
@@ -113,7 +112,7 @@ router.get('/novels/edit/:id', isAuthenticated, hasAnyPermission(['novels.edit.o
 });
 
 // 保存小说（有 id 则校验 novels.edit.own，否则校验 novels.create；封面可选上传）
-router.post('/novels/save', isAuthenticated, hasAnyPermission(['novels.create', 'novels.edit.own', 'novels.edit.all', 'novels.manage'], 'novels.create'), imageUpload.single('cover_image'), doubleSubmitCookie, (req, res) => {
+router.post('/novels/save', isAuthenticated, hasAnyPermission(['novels.create', 'novels.edit.own', 'novels.edit.all', 'novels.manage'], 'novels.create'), imageUpload.single('cover_image'), doubleSubmitCookie, verifyUploadedMagicBytes(['jpeg', 'png', 'gif', 'webp']), (req, res) => {
   try {
     const db = req.db;
     const { id, title, author, description, status } = req.body;
@@ -121,6 +120,7 @@ router.post('/novels/save', isAuthenticated, hasAnyPermission(['novels.create', 
     const isSuper = req.session.user.role === 'super_admin';
 
     if (!title) {
+      if (req.file && req.file.path) fsSafe.safeUnlinkSync(req.file.path);
       return res.status(400).json({ error: '小说标题不能为空' });
     }
 
@@ -131,16 +131,19 @@ router.post('/novels/save', isAuthenticated, hasAnyPermission(['novels.create', 
 
     if (id) {
       if (!isSuper && !hasPermKey(userPermKeys, 'novels.edit.own')) {
+        if (req.file && req.file.path) fsSafe.safeUnlinkSync(req.file.path);
         return res.status(403).json({ error: '您没有编辑小说的权限' });
       }
       const existing = queryOne(db, 'SELECT uploaded_by FROM novels WHERE id = ?', [id]);
       if (existing && !isSuper && !hasPermKey(userPermKeys, 'novels.edit.all') && existing.uploaded_by !== req.session.user.id) {
+        if (req.file && req.file.path) fsSafe.safeUnlinkSync(req.file.path);
         return res.status(403).json({ error: '无权编辑此小说' });
       }
       db.run('UPDATE novels SET title=?, author=?, description=?, cover_image=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
         [title, author || '', description || '', cover_image, status || 'published', id]);
     } else {
       if (!isSuper && !hasPermKey(userPermKeys, 'novels.create')) {
+        if (req.file && req.file.path) fsSafe.safeUnlinkSync(req.file.path);
         return res.status(403).json({ error: '您没有创建小说的权限' });
       }
       db.run('INSERT INTO novels (title, author, description, cover_image, status, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)',

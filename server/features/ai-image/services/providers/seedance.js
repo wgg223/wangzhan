@@ -6,12 +6,12 @@
  * ③ 图生图先将参考图上传至 /v1/files/upload，再把 HTTPS URL 放入 images
  * ④ 验证与余额读取 /api/usage/wallet/，不上传测试图、不发起计费生成
  */
-const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {
-  apiUrl, normalizeApiBase, downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE
+  apiUrl, normalizeApiBase, downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE,
+  safeAxios: axios
 } = require('../utils');
 
 const DEFAULT_BASE_URL = 'https://api.seedance.nz';

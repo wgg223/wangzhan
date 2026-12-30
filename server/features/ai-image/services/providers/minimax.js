@@ -3,8 +3,7 @@
  * OpenAI 兼容：POST {base}/images/generations（api_base 默认 https://api.minimax.chat/v1）
  * 尺寸用 aspect_ratio（1:1 / 16:9 / 9:16 / 3:4 / 4:3）
  */
-const axios = require('axios');
-const { resolveImageItem, apiUrl } = require('../utils');
+const { resolveImageItem, apiUrl, safeAxios: axios } = require('../utils');
 
 function toAspectRatio(size) {
   const m = String(size || '').match(/^(\d{1,4})[x*](\d{1,4})$/);

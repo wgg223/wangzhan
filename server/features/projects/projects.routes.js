@@ -236,17 +236,41 @@ router.delete('/projects/api/:id(\\d+)', isAuthenticated, requireProjectAccess, 
 }));
 
 // ==================== 成员与自定义列 ====================
+const PM_ROLE_RANK = { viewer: 1, member: 2, maintainer: 3, owner: 4 };
+
 router.post('/projects/api/:id(\\d+)/members', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), (req, res) => {
   const username = String(req.body.username || '').trim();
   const role = ['viewer', 'member', 'maintainer', 'owner'].includes(req.body.role) ? req.body.role : 'member';
+  const caller = req.session.user;
+  const isSiteSuper = caller.role === 'super_admin';
+  const isProjectOwner = Number(req.pmProject.owner_id) === Number(caller.id);
+  const callerRank = (isSiteSuper || isProjectOwner) ? PM_ROLE_RANK.owner : (PM_ROLE_RANK[req.pmRole] || 0);
+  const requestedRank = PM_ROLE_RANK[role] || 0;
+
+  if (requestedRank > callerRank) {
+    return res.status(403).json({ success: false, error: '不能授予高于自身权限的项目角色' });
+  }
+  if (role === 'owner' && !isSiteSuper && !isProjectOwner) {
+    return res.status(403).json({ success: false, error: '仅项目所有者或超级管理员可授予 Owner 角色' });
+  }
+
   const target = queryOne(req.db, 'SELECT id, username, nickname, avatar FROM users WHERE username = ?', [username]);
   if (!target) return res.status(404).json({ success: false, error: '用户不存在' });
+
+  if (Number(target.id) === Number(req.pmProject.owner_id) && !isSiteSuper) {
+    return res.status(403).json({ success: false, error: '无权修改项目创建者角色' });
+  }
+  const existingMember = queryOne(req.db, 'SELECT role FROM pm_members WHERE project_id = ? AND user_id = ?', [req.pmProject.id, target.id]);
+  if (existingMember && !isSiteSuper && !isProjectOwner && (PM_ROLE_RANK[existingMember.role] || 0) >= callerRank) {
+    return res.status(403).json({ success: false, error: '无权修改同级或更高权限成员的角色' });
+  }
+
   req.db.run(
     `INSERT INTO pm_members (project_id, user_id, role) VALUES (?, ?, ?)
      ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role`,
     [req.pmProject.id, target.id, role]
   );
-  recordActivity(req.db, req.pmProject.id, null, req.session.user.id, 'member_added', { username, role });
+  recordActivity(req.db, req.pmProject.id, null, caller.id, 'member_added', { username, role });
   saveDatabase();
   res.json({ success: true, data: { user_id: target.id, username: target.username, nickname: target.nickname || target.username, role } });
 });
@@ -254,7 +278,17 @@ router.post('/projects/api/:id(\\d+)/members', isAuthenticated, requireProjectAc
 router.delete('/projects/api/:id(\\d+)/members/:userId(\\d+)', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), (req, res) => {
   const uid = parseIntSafe(req.params.userId, 0, 1);
   if (uid === Number(req.pmProject.owner_id)) return res.status(400).json({ success: false, error: '不能移除项目创建者' });
+  const caller = req.session.user;
+  const isSiteSuper = caller.role === 'super_admin';
+  const isProjectOwner = Number(req.pmProject.owner_id) === Number(caller.id);
+  const callerRank = (isSiteSuper || isProjectOwner) ? PM_ROLE_RANK.owner : (PM_ROLE_RANK[req.pmRole] || 0);
+  const existingMember = queryOne(req.db, 'SELECT role FROM pm_members WHERE project_id = ? AND user_id = ?', [req.pmProject.id, uid]);
+  if (!existingMember) return res.status(404).json({ success: false, error: '成员不存在' });
+  if (!isSiteSuper && !isProjectOwner && (PM_ROLE_RANK[existingMember.role] || 0) >= callerRank) {
+    return res.status(403).json({ success: false, error: '无权移除同级或更高权限成员' });
+  }
   req.db.run('DELETE FROM pm_members WHERE project_id = ? AND user_id = ?', [req.pmProject.id, uid]);
+  recordActivity(req.db, req.pmProject.id, null, caller.id, 'member_removed', { user_id: uid, previous_role: existingMember.role });
   saveDatabase();
   res.json({ success: true });
 });
@@ -496,7 +530,7 @@ router.get('/projects/api/:id(\\d+)/deployments', isAuthenticated, requireProjec
 });
 
 router.get('/projects/api/:id(\\d+)/deployments/:deployId(\\d+)/stream', isAuthenticated, requireProjectAccess, requireRole('viewer'), (req, res) => {
-  devops.subscribeDeployLogs(req.db, parseIntSafe(req.params.deployId, 0, 1), res);
+  devops.subscribeDeployLogs(req.db, req.pmProject.id, parseIntSafe(req.params.deployId, 0, 1), res);
 });
 
 router.get('/projects/api/:id(\\d+)/commits', isAuthenticated, requireProjectAccess, requireRole('viewer'), asyncHandler(async (req, res) => {

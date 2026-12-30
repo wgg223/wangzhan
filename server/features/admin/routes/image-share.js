@@ -531,10 +531,9 @@ router.post('/image-share/batch-delete', isAuthenticated, hasPermission('image-s
   // Delete files
   const publicRoot = path.resolve(__dirname, '../../../../public');
   const uploadsRoot = path.resolve(publicRoot, 'uploads');
-  let deletedFiles = 0;
   for (const img of images) {
     try {
-      if (fsSafe.safeUnlinkUnder(uploadsRoot, publicRoot, img.url)) deletedFiles++;
+      fsSafe.safeUnlinkUnder(uploadsRoot, publicRoot, img.url);
     } catch (e) { /* 文件可能已不存在 */ }
   }
 
@@ -609,10 +608,9 @@ router.post('/image-share/batch-delete-categories', isAuthenticated, hasPermissi
 
   const publicRoot = path.resolve(__dirname, '../../../../public');
   const uploadsRoot = path.resolve(publicRoot, 'uploads');
-  let deletedFiles = 0;
   for (const img of images) {
     try {
-      if (fsSafe.safeUnlinkUnder(uploadsRoot, publicRoot, img.url)) deletedFiles++;
+      fsSafe.safeUnlinkUnder(uploadsRoot, publicRoot, img.url);
     } catch (e) { /* 文件可能已不存在 */ }
   }
 

@@ -5,8 +5,9 @@
  */
 const axios = require('axios');
 const { queryAll, queryOne, saveDatabase } = require('../../core/db/database');
-const { encrypt, decrypt } = require('../../core/infra/crypto-secure');
+const { encrypt, decryptStrict } = require('../../core/infra/crypto-secure');
 const { parseFloatSafe } = require('../../core/http/request-primitives');
+const { assertSafeUrl } = require('../../core/utils/safe-fetch');
 
 function parseAiConfig(project) {
   if (!project || !project.ai_config_json) return {};
@@ -66,19 +67,22 @@ function saveProjectAiConfig(db, projectId, payload = {}) {
 function resolveRuntimeAiEndpoint(db, project) {
   const cfg = parseAiConfig(project);
   if (cfg.mode === 'custom' && cfg.apiBase && cfg.model && cfg.apiKeyEnc) {
-    const key = decrypt(cfg.apiKeyEnc);
+    const key = decryptStrict(cfg.apiKeyEnc);
     if (key) {
-      return { apiBase: cfg.apiBase, model: cfg.model, apiKey: key, temperature: cfg.temperature ?? 0.4 };
+      return { apiBase: cfg.apiBase, model: cfg.model, apiKey: key, temperature: cfg.temperature ?? 0.4, isSiteModel: false };
     }
   }
-  // If user selected a site model from ai_models
+  // 仅允许选择全局站点模型（user_id IS NULL），禁止越权读取其他用户的私有模型 Key
   if (cfg.siteModelId) {
-    const row = queryOne(db, 'SELECT * FROM ai_models WHERE (id = ? OR model_key = ?) AND is_enabled = 1 LIMIT 1',
-      [cfg.siteModelId, cfg.siteModelId]);
-    if (row && row.api_base && row.api_key) {
-      const key = decrypt(row.api_key) || row.api_key;
-      if (key && !String(key).startsWith('ENC:')) {
-        return { apiBase: String(row.api_base).replace(/\/+$/, ''), model: row.model_key, apiKey: key, temperature: cfg.temperature ?? 0.4 };
+    const row = queryOne(
+      db,
+      'SELECT * FROM ai_models WHERE (id = ? OR model_key = ?) AND user_id IS NULL AND is_enabled = 1 LIMIT 1',
+      [cfg.siteModelId, cfg.siteModelId]
+    );
+    if (row && row.api_endpoint && row.api_key) {
+      const key = decryptStrict(row.api_key);
+      if (key) {
+        return { apiBase: String(row.api_endpoint).replace(/\/+$/, ''), model: row.model_key, apiKey: key, temperature: cfg.temperature ?? 0.4, isSiteModel: true };
       }
     }
   }
@@ -90,6 +94,9 @@ async function callProjectLlm(db, project, systemPrompt, userPrompt) {
   if (!ep) return { ok: false, reason: 'unconfigured' };
   try {
     const url = ep.apiBase.endsWith('/chat/completions') ? ep.apiBase : `${ep.apiBase}/chat/completions`;
+    if (!ep.isSiteModel && process.env.ALLOW_PRIVATE_AI_ENDPOINTS !== '1') {
+      await assertSafeUrl(url);
+    }
     const resp = await axios.post(
       url,
       {
@@ -102,6 +109,7 @@ async function callProjectLlm(db, project, systemPrompt, userPrompt) {
       },
       {
         timeout: 30000,
+        maxRedirects: 0,
         headers: { Authorization: `Bearer ${ep.apiKey}`, 'Content-Type': 'application/json' }
       }
     );

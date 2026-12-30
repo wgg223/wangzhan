@@ -4,10 +4,9 @@
  * 图生图：POST {base}/images/edits（multipart：model/prompt/image/size）
  * 模型：gpt-image 系列 / dall-e / qwen-image / glm-image / doubao-seedream / flux / wan / imagen 等
  */
-const axios = require('axios');
 const FormData = require('form-data');
 const fs = require('fs');
-const { resolveImageItem, apiUrl } = require('../utils');
+const { resolveImageItem, apiUrl, safeAxios: axios } = require('../utils');
 
 function parseItems(data) {
   return (data && data.data) || [];

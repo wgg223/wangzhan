@@ -9,6 +9,7 @@
  */
 const axios = require('axios');
 const { normalizeApiBase } = require('./utils');
+const { assertSafeUrl, getSafeAxiosOptions } = require('../../../core/utils/safe-fetch');
 
 const WORKFLOW_ID_RE = /^\d{6,}$/;
 const CACHE_TTL = 10 * 60 * 1000;
@@ -104,15 +105,21 @@ async function resolveWorkflowId(baseUrl, apiKey, appId) {
   const cached = cacheGet(idCache, cacheKey);
   if (cached) return cached;
 
+  const origin = siteOrigin(base);
+  const allowPrivate = process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1';
+  if (!allowPrivate) {
+    await assertSafeUrl(origin);
+  }
+  const axiosOpts = getSafeAxiosOptions({ allowPrivate });
   const fields = ['webappId', 'webAppId', 'appId'];
   for (let i = 0; i < fields.length; i++) {
-    const query = new URLSearchParams();
-    query.set('apiKey', apiKey);
-    query.set(fields[i], app);
+    const body = { apiKey };
+    body[fields[i]] = app;
     try {
-      const resp = await axios.get(`${siteOrigin(base)}/api/webapp/apiCallDemo?${query.toString()}`, {
+      const resp = await axios.post(`${origin}/api/webapp/apiCallDemo`, body, {
         headers: appDemoHeaders(apiKey),
-        timeout: 20000
+        timeout: 20000,
+        ...axiosOpts
       });
       const found = extractWorkflowId(resp.data && resp.data.data);
       if (found) {
@@ -124,12 +131,13 @@ async function resolveWorkflowId(baseUrl, apiKey, appId) {
     }
   }
   for (let i = 0; i < fields.length; i++) {
-    const body = { apiKey };
-    body[fields[i]] = app;
+    const query = new URLSearchParams();
+    query.set(fields[i], app);
     try {
-      const resp = await axios.post(`${siteOrigin(base)}/api/webapp/apiCallDemo`, body, {
+      const resp = await axios.get(`${origin}/api/webapp/apiCallDemo?${query.toString()}`, {
         headers: appDemoHeaders(apiKey),
-        timeout: 20000
+        timeout: 20000,
+        ...axiosOpts
       });
       const found = extractWorkflowId(resp.data && resp.data.data);
       if (found) {
@@ -154,14 +162,21 @@ async function fetchWorkflowGraph(baseUrl, apiKey, workflowId) {
   const cached = cacheGet(graphCache, cacheKey);
   if (cached) return cached;
 
+  const origin = siteOrigin(base);
+  const allowPrivate = process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1';
+  if (!allowPrivate) {
+    await assertSafeUrl(origin);
+  }
+  const axiosOpts = getSafeAxiosOptions({ allowPrivate });
   const paths = ['/api/openapi/getJsonApiFormat', '/openapi/getJsonApiFormat'];
   const bodies = [{ apiKey, workflowId: id }, { apiKey, workflowId: id, workflow_id: id }];
   for (let p = 0; p < paths.length; p++) {
     for (let b = 0; b < bodies.length; b++) {
       try {
-        const resp = await axios.post(`${siteOrigin(base)}${paths[p]}`, bodies[b], {
+        const resp = await axios.post(`${origin}${paths[p]}`, bodies[b], {
           headers: appDemoHeaders(apiKey),
-          timeout: 20000
+          timeout: 20000,
+          ...axiosOpts
         });
         const data = resp.data || {};
         const code = data.code === undefined ? (data.errorCode === undefined ? null : data.errorCode) : data.code;

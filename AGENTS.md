@@ -24,10 +24,11 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
 - **Entry point**: `server/app.js` (compat shim) → `server/peripheral/bootstrap/app.js` (Express app, middleware stack, `FeatureRegistry` auto-loading).
 - **Core layer (`server/core/`, zero business logic — `CORE -> UPPER` must stay 0)**:
   - `server/core/framework/feature-registry.js`: `defineFeature()` + `FeatureRegistry` auto-discovery, route mounting, layout resolution, `onStart`/`onStop` hooks.
+  - `server/core/http/app-shell.js`: shared security headers (`Permissions-Policy`, CSP with `media-src`), tiered body parsers (2MB default / 50MB large paths), `jsJson`, `avatarOf`, `createSiteBaseUrlMiddleware`.
   - `server/core/http/request-primitives.js`: `parsePagination`, `parseBool`, `parseIntSafe`, `parseFloatSafe`, `validateIdList`, `sanitizeStringArray`.
   - `server/core/db/database.js`: SQLite (`better-sqlite3` preferred, `sql.js` WASM fallback). Schema in `server/core/db/db-schema.js` (127 `CREATE TABLE IF NOT EXISTS` declarations including 16 `pm_*` companion tables): **CREATE TABLE only, zero `ALTER TABLE` migrations**. Unique indexes live in `server/core/db/db-indexes.js`. `db-seed.js` uses `registerSeedHook`.
   - `server/core/infra/`: `cache.js`, `monitor.js`, `constants.js` (`DEPENDENT_TABLES`, `PROJECT_DEFINITIONS`), `crypto-secure.js` (AES-256-GCM), `notify.js`, `mailer.js`, `libreoffice.js`, `app-root.js`.
-  - `server/core/security/`: `auth.js`, `security.js` (`doubleSubmitCookie`), `rate-limiter.js`, `upload-protect.js`, `captcha-challenge.js`.
+  - `server/core/security/`: `auth.js` (`verifySessionUser`), `security.js` (`doubleSubmitCookie`, `validateOrigin`, `generateToken`), `rate-limiter.js`, `upload-protect.js` (Fail-Closed + `/uploads/novels/`), `captcha-challenge.js`.
   - `server/core/utils/`: `async-handler.js`, `fs-safe.js` (`safeUnlinkUnder`), `html-sanitizer.js`, `safe-fetch.js`, `logger.js`.
 - **Feature layer (`server/features/`, 10 auto-discovered domains via `feature.js`)**:
   - `auth`, `permissions`, `admin`, `image-share`, `ai-image`, `ai-chat`, `projects`, `content`, `office`, `community`.

@@ -8,11 +8,22 @@
  *   POST /2fa/disable  — 校验 TOTP 令牌后关闭 2FA
  */
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const router = express.Router();
 const { generateSecret, generateTOTPUri, verifyTOTP } = require('./two-factor-auth.service');
 const { saveDatabase, queryOne } = require('../../core/db/database');
 const { logActivity } = require('../../core/infra/activity');
+const { encrypt } = require('../../core/infra/crypto-secure');
 const { doubleSubmitCookie } = require('../../core/security/security');
+const { createRateLimiter } = require('../../core/security/rate-limiter');
+
+const twoFactorVerifyLimiter = createRateLimiter({
+  scope: '2fa_verify',
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: (r) => '2fa:' + ((r.session && r.session.user && r.session.user.id) || r.ip),
+  message: '双因素验证尝试过于频繁，请15分钟后再试'
+});
 
 // 获取 2FA 状态
 router.get('/2fa/status', (req, res) => {
@@ -32,7 +43,6 @@ router.post('/2fa/setup', doubleSubmitCookie, (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: '未登录' });
   }
-  const db = req.db;
   const secret = generateSecret();
   const uri = generateTOTPUri(secret, req.session.user.username, res.locals.settings?.site_name || 'MyWebsite');
 
@@ -47,7 +57,7 @@ router.post('/2fa/setup', doubleSubmitCookie, (req, res) => {
 });
 
 // 验证并启用 2FA
-router.post('/2fa/verify', doubleSubmitCookie, (req, res) => {
+router.post('/2fa/verify', doubleSubmitCookie, twoFactorVerifyLimiter, (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: '未登录' });
   }
@@ -66,7 +76,7 @@ router.post('/2fa/verify', doubleSubmitCookie, (req, res) => {
   }
 
   const db = req.db;
-  db.run('UPDATE users SET totp_secret = ?, totp_enabled = 1 WHERE id = ?', [secret, req.session.user.id]);
+  db.run('UPDATE users SET totp_secret = ?, totp_enabled = 1 WHERE id = ?', [encrypt(secret), req.session.user.id]);
   saveDatabase();
 
   delete req.session.pendingTotpSecret;
@@ -84,16 +94,20 @@ router.post('/2fa/verify', doubleSubmitCookie, (req, res) => {
 });
 
 // 关闭 2FA
-router.post('/2fa/disable', doubleSubmitCookie, (req, res) => {
+router.post('/2fa/disable', doubleSubmitCookie, twoFactorVerifyLimiter, (req, res) => {
   if (!req.session.user) {
     return res.status(401).json({ error: '未登录' });
   }
-  const { token } = req.body;
+  const { token, password } = req.body;
   const db = req.db;
-  const user = queryOne(db, 'SELECT totp_secret FROM users WHERE id = ?', [req.session.user.id]);
+  const user = queryOne(db, 'SELECT totp_secret, password FROM users WHERE id = ?', [req.session.user.id]);
 
   if (!user || !user.totp_secret) {
     return res.status(400).json({ error: '双因素认证未启用' });
+  }
+
+  if (!password || !user.password || !bcrypt.compareSync(String(password), user.password)) {
+    return res.status(403).json({ error: '当前登录密码错误，无法关闭双因素认证' });
   }
 
   if (!token || !verifyTOTP(token, user.totp_secret)) {

@@ -2,8 +2,7 @@
  * 智谱 CogView 适配器
  * OpenAI 兼容：POST {base}/paas/v4/images/generations（url 30 天有效，立即下载）
  */
-const axios = require('axios');
-const { resolveImageItem, apiUrl } = require('../utils');
+const { resolveImageItem, apiUrl, safeAxios: axios } = require('../utils');
 
 module.exports = {
   key: 'zhipu',

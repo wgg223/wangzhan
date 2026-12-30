@@ -11,13 +11,13 @@
  * - 仅 generations 明确不支持异步时回退同步；任务失败/空结果不重复提交。
  * 模型只从认证 GET /v1/models 获取，公开价格目录不代表当前 Key 的生图能力。
  */
-const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {
   resolveImageItem, downloadImageSafely, sniffImageType, MAX_IMAGE_SIZE, normalizeApiBase,
-  readImageDataUrl
+  readImageDataUrl,
+  safeAxios: axios
 } = require('../utils');
 
 const DEFAULT_BASE_URL = 'https://api.momoapi.icu';

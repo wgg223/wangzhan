@@ -8,7 +8,7 @@
  *   - apiAdminAudit       ：API 管理操作审计日志
  * 与 Web 端 session 鉴权不同，API 使用数据库中的 token 记录（见 config/tokens.js）。
  */
-const { queryOne, queryAll, getDb } = require('../db/database');
+const { queryOne, getDb } = require('../db/database');
 const { findTokenRecord, touchToken } = require('../infra/tokens');
 const { logActivity } = require('../infra/activity');
 const { hasPermKey, getUserPermKeys, GUEST_PUBLIC_PERMS } = require('./auth');
@@ -59,12 +59,8 @@ function apiAuth(req, res, next) {
 
     touchToken(db, token);   // 刷新 token 最近使用时间/过期时间
 
-    // 注入用户信息：req.apiUser 供后续 API 中间件使用；
-    // 同时写 req.session.user 复用现有 isAdmin 等依赖 session 的逻辑
+    // 仅注入 req.apiUser，避免无状态 Bearer API 请求污染 Web session 表或下发 Set-Cookie
     req.apiUser = user;
-    req.session = req.session || {};
-    req.session.user = user;
-    req.session.userId = user.id;
     next();
   } catch (err) {
     console.error('[apiAuth] 鉴权异常:', err.message);
@@ -161,12 +157,8 @@ function apiRequirePermission(permKey) {
     if (!db) {
       return res.status(503).json({ error: '数据库暂时不可用' });
     }
-    // 查该用户被授予的所有有效权限键（自动过滤过期）
-    const userPerms = queryAll(db,
-      "SELECT perm_key FROM user_permissions WHERE user_id = ? AND (expires_at IS NULL OR expires_at > datetime('now'))",
-      [user.id]);
-    const keys = (userPerms || []).map((p) => p.perm_key);
-    // 统一匹配（精确 + 通配 + manage 全权 + .all 层级）
+    // 复用带缓存且自动过滤过期权限的 getUserPermKeys
+    const keys = getUserPermKeys(db, user.id);
     if (hasPermKey(keys, permKey)) {
       return next();
     }

@@ -479,6 +479,10 @@
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/setup/restore', true);
     xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    var csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    if (csrfMeta && csrfMeta.getAttribute('content')) {
+      xhr.setRequestHeader('X-CSRF-Token', csrfMeta.getAttribute('content'));
+    }
 
     xhr.onreadystatechange = function () {
       if (xhr.readyState === 4) {

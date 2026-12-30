@@ -198,7 +198,7 @@ function flowHeaderFooter(hf, type) {
 /**
  * 构建 CSS 样式
  */
-function buildCSS(o, ir) {
+function buildCSS(o, _ir) {
   const readingMode = o.readingMode;
   return `
 * { box-sizing: border-box; }
@@ -601,7 +601,7 @@ function renderRuns(runs, ranges, ir, o) {
 /**
  * 带 ranges 的 run 渲染（超链接、脚注等）
  */
-function renderRunsWithRanges(runs, ranges, ir, o) {
+function renderRunsWithRanges(runs, ranges, ir, _o) {
   // 先把 runs 拼成完整文本和位置映射
   const fullText = runs.map(r => r.text).join('');
   const runPositions = [];
@@ -728,7 +728,7 @@ function buildParagraphInlineStyle(ps) {
 /**
  * 渲染表格
  */
-function renderTable(tableData, ir) {
+function renderTable(tableData, _ir) {
   if (!tableData || !tableData.rows || !tableData.rows.length) return '';
 
   const colWidths = Array.isArray(tableData.colWidths) ? tableData.colWidths : [];
@@ -772,7 +772,7 @@ function buildCellStyle(style) {
 /**
  * 渲染图片
  */
-function renderImage(imageData, ir, media, warnings) {
+function renderImage(imageData, ir, media, _warnings) {
   if (!imageData) return '';
   let src = imageData.src || imageData.url || '';
   if (src && !/^data:/i.test(src) && !/^https?:\/\//i.test(src)) {
@@ -790,7 +790,7 @@ function renderImage(imageData, ir, media, warnings) {
 /**
  * 渲染自定义 block
  */
-function renderCustomBlock(data, ir) {
+function renderCustomBlock(data, _ir) {
   return `<div class="doc-custom-block" style="padding:8pt;border:1px dashed #ccc;margin:8pt 0;color:#999;">[不支持的内容块: ${esc(data.blockType || 'unknown')}]</div>`;
 }
 

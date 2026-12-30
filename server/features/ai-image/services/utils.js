@@ -2,12 +2,26 @@
  * AI 图片生成服务 - 公共工具
  * 下载/解码/魔数校验/存盘/错误归一化
  */
-const axios = require('axios');
+const rawAxios = require('axios');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { safeFetchBuffer } = require('../../../core/utils/safe-fetch');
+const { safeFetchBuffer, getSafeAxiosOptions } = require('../../../core/utils/safe-fetch');
 const { sleep } = require('../../../core/utils/common');
+
+function createSafeAxios({ allowPrivate = false } = {}) {
+  const client = rawAxios.create();
+  client.interceptors.request.use((config) => {
+    const dynamicAllow = allowPrivate || process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1';
+    const safeOpts = getSafeAxiosOptions({ allowPrivate: dynamicAllow });
+    return Object.assign({}, config, safeOpts);
+  });
+  client.isCancel = rawAxios.isCancel;
+  return client;
+}
+
+const safeAxios = createSafeAxios({ allowPrivate: false });
+const localSafeAxios = createSafeAxios({ allowPrivate: true });
 
 // 生成图存储根目录（web 可访问）
 const UPLOAD_ROOT = path.join(__dirname, '../../../../public/uploads/ai-images');
@@ -155,13 +169,7 @@ function saveReferenceImage(buffer) {
  * @returns {Promise<Buffer>}
  */
 async function downloadImage(url, headers = {}) {
-  const resp = await axios.get(url, {
-    responseType: 'arraybuffer',
-    timeout: 60000,
-    maxContentLength: MAX_IMAGE_SIZE,
-    headers: { Accept: 'image/*', ...headers }
-  });
-  return Buffer.from(resp.data);
+  return downloadImageSafely(url, { headers });
 }
 
 /**
@@ -332,5 +340,8 @@ module.exports = {
   resolveImageItem,
   parseSize,
   normalizeError,
-  sleep
+  sleep,
+  createSafeAxios,
+  safeAxios,
+  localSafeAxios
 };

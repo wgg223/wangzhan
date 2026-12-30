@@ -70,7 +70,7 @@ router.post('/', (req, res) => {
 });
 
 // POST - 测试SMTP连接（用当前表单填写的参数实际发一封测试邮件，不落库）
-router.post('/test', async (req, res) => {
+async function handleTestSmtp(req, res) {
   const { smtp_host, smtp_port, smtp_secure, smtp_user, smtp_pass, smtp_tls_insecure } = req.body;
   const host = normalizeSmtpHost(smtp_host);
 
@@ -82,7 +82,7 @@ router.post('/test', async (req, res) => {
   try {
     const result = await testSmtpConfig({
       host,
-      port: parseInt(smtp_port) || 465,
+      port: parseInt(smtp_port, 10) || 465,
       secure: smtp_secure === 'true' || smtp_port === '465',   // 465 端口默认按 SSL 处理
       user: smtp_user,
       pass: smtp_pass,
@@ -92,6 +92,9 @@ router.post('/test', async (req, res) => {
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }
-});
+}
 
+router.post('/test', handleTestSmtp);
+
+router.handleTestSmtp = handleTestSmtp;
 module.exports = router;

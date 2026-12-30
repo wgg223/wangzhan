@@ -5,6 +5,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
   <title>系统初始化安装</title>
   <link rel="stylesheet" href="<%= typeof cdn !== 'undefined' ? cdn.getUrl('/css/setup.css') : '/css/setup.css' %>">
   <%- include('../partials/theme-head') %>
@@ -58,7 +59,8 @@
       </div>
     <% } %>
 
-    <form id="setup-form" action="/setup" method="POST" novalidate id="new-install-panel">
+    <form id="setup-form" action="/setup" method="POST" novalidate>
+      <input type="hidden" name="_csrf" value="<%= typeof csrfToken !== 'undefined' ? csrfToken : '' %>">
       <!-- ===== 第一步：管理员账户 ===== -->
       <div class="step active" id="step-1">
         <div class="step-header">

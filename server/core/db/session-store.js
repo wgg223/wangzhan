@@ -15,7 +15,7 @@ const session = require('express-session'); // 基类 session.Store（EventEmitt
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 默认 24 小时，与会话 cookie maxAge 一致
 const DEFAULT_CLEANUP_MS = 15 * 60 * 1000; // 过期会话清理周期：15 分钟
-const SESSION_CACHE_TTL_MS = 5000;         // 进程内短读缓存 5 秒（set/destroy 精准失效）
+const SESSION_CACHE_TTL_MS = 1000;         // 进程内短读缓存 1 秒（降低双进程登出/降权滞后）
 const SESSION_CACHE_MAX = 500;
 const TOUCH_THROTTLE_MS = 5 * 60 * 1000;   // 活跃会话延长有效期写库节流：5 分钟内不重复 UPDATE
 const { boundedSet } = require('../utils/common');
@@ -233,6 +233,28 @@ class SqliteSessionStore extends session.Store {
       callback && callback(null);
     } catch (err) {
       callback && callback(err);
+    }
+  }
+
+  destroyByUserId(userId) {
+    try {
+      const db = this._db();
+      if (!db || userId === undefined || userId === null) return 0;
+      const targetId = Number(userId);
+      const rows = db.prepare ? db.prepare('SELECT sid, data FROM sessions').all() : [];
+      let removed = 0;
+      for (const r of rows) {
+        try {
+          const parsed = JSON.parse(r.data);
+          if (parsed && parsed.user && Number(parsed.user.id) === targetId) {
+            this.destroy(r.sid, () => {});
+            removed++;
+          }
+        } catch (e) { /* skip malformed */ }
+      }
+      return removed;
+    } catch (err) {
+      return 0;
     }
   }
 

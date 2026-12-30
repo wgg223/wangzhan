@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { sanitizeAvatarUrl } = require('../../../core/utils/sanitize-avatar');
 const {
   normalizeOpeningConfig,
   normalizeCardRegexScripts,
@@ -523,11 +524,14 @@ function generateShareToken() {
 function sanitizeAvatar(v) {
   const raw = String(v == null ? '' : v).trim();
   if (!raw) return '';
-  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(raw)) {
-    return raw.length <= 400000 ? raw : '';
+  if (/^data:image\//i.test(raw)) {
+    if (raw.length > 400000) return '';
+    return sanitizeAvatarUrl(raw, { allowDataImage: true });
   }
   const s = txt(raw, LIMITS.avatar);
-  if (s.indexOf('/uploads/') === 0 || s.indexOf('/assets/') === 0) return s;
+  if (s.indexOf('/uploads/') === 0 || s.indexOf('/assets/') === 0) {
+    return sanitizeAvatarUrl(s, { allowUploadsRoot: true });
+  }
   return '';
 }
 

@@ -21,9 +21,9 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const { isAuthenticated, isSuperAdmin, hasPermission } = require('../../../core/security/auth');
+const { isAuthenticated, hasPermission } = require('../../../core/security/auth');
 const { dbUpload } = require('./upload');
-const { closeDatabase, getDbPath, queryOne, getDb, saveDatabase } = require('../../../core/db/database');
+const { closeDatabase, initDatabase, getDbPath, queryOne, getDb, saveDatabase } = require('../../../core/db/database');
 const { formatSize } = require('../../../core/utils/common');
 const { getDirSizeAsync, copyDir, removeDir } = require('../../../core/utils/fs-helpers');
 const { asyncHandler } = require('../../../core/utils/async-handler');
@@ -38,6 +38,23 @@ function safeJoin(root, rel) {
   const resolved = path.resolve(root, rel);
   if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) return null;
   return resolved;
+}
+
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
+function isValidSqliteFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+    return bytesRead === 16 && buf.equals(SQLITE_HEADER);
+  } catch (e) {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch (e) { /* ignore */ }
+    }
+  }
 }
 
 // 刷新 WAL / 保存内存库，确保备份拿到一致的最新数据库文件
@@ -223,11 +240,17 @@ router.post('/backup/restore', isAuthenticated, hasPermission('data.manage'), as
       const srcPath = safeJoin(backupPath, item);
       const normItem = String(item || '').replace(/\\/g, '/').replace(/^\/+/, '');
       const isDbItem = normItem === 'database.sqlite';
-      const destPath = isDbItem ? dbPath : safeJoin(projectRoot, item);
+      const isUploadsItem = normItem === 'uploads' || normItem === 'uploads/';
+      const destPath = isDbItem
+        ? dbPath
+        : (isUploadsItem ? path.join(projectRoot, 'public', 'uploads') : safeJoin(projectRoot, item));
       if (!srcPath || !destPath) {
         return res.status(400).json({ success: false, error: '恢复列表包含非法路径: ' + item });
       }
       if (isDbItem && fs.existsSync(srcPath)) {
+        if (!isValidSqliteFile(srcPath)) {
+          return res.status(400).json({ success: false, error: '备份中的 database.sqlite 不是有效的 SQLite 文件' });
+        }
         includesDatabase = true;
       }
       resolvedOps.push({ srcPath, destPath });
@@ -268,7 +291,10 @@ router.post('/backup/restore', isAuthenticated, hasPermission('data.manage'), as
       }
     }
 
-    if (!includesDatabase) {
+    if (includesDatabase) {
+      // 恢复数据库后立即重新挂载连接，避免整站持续 503
+      await initDatabase({ skipSeed: true });
+    } else {
       // 未关闭数据库连接时正常在恢复后写日志
       try {
         logActivity(req.db, {
@@ -297,7 +323,7 @@ router.post('/backup/restore', isAuthenticated, hasPermission('data.manage'), as
 
 // POST - Upload and restore database from local file
 router.post('/backup/upload-restore', isAuthenticated, hasPermission('data.manage'), (req, res) => {
-  dbUpload.single('dbfile')(req, res, function (err) {
+  dbUpload.single('dbfile')(req, res, async function (err) {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
         return res.status(413).json({ success: false, error: '文件大小超出限制（最大200MB）' });
@@ -324,6 +350,11 @@ router.post('/backup/upload-restore', isAuthenticated, hasPermission('data.manag
     if (!uploadAdminRecord || !bcrypt.compareSync(uploadPassword, uploadAdminRecord.password)) {
       cleanupUploaded();
       return res.status(403).json({ success: false, error: '密码验证失败，无法执行还原' });
+    }
+
+    if (!isValidSqliteFile(req.file.path)) {
+      cleanupUploaded();
+      return res.status(400).json({ success: false, error: '上传的文件不是有效的 SQLite 数据库文件' });
     }
 
     try {
@@ -361,9 +392,12 @@ router.post('/backup/upload-restore', isAuthenticated, hasPermission('data.manag
       // 清理临时文件
       cleanupUploaded();
 
+      // 重新初始化数据库连接，避免恢复后整站持续 503
+      await initDatabase({ skipSeed: true });
+
       res.json({
         success: true,
-        message: '数据库已替换成功，请重启服务器以加载新数据。当前数据库已备份为 ' + path.basename(backupCurrentPath)
+        message: '数据库已恢复并重新加载成功。当前原数据库已备份为 ' + path.basename(backupCurrentPath)
       });
     } catch (err) {
       console.error('[backup] Upload restore error:', err);

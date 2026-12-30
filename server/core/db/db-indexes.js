@@ -80,6 +80,10 @@ function createIndexes(db) {
     db.run('CREATE INDEX IF NOT EXISTS idx_aiimg_records_path ON ai_image_records(image_path)');
     db.run('CREATE INDEX IF NOT EXISTS idx_aiimg_records_ref ON ai_image_records(reference_image)');
     db.run('CREATE INDEX IF NOT EXISTS idx_novels_cover ON novels(cover_image)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_articles_cover ON articles(cover_image)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_users_avatar ON users(avatar)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_novel_chapters_path ON novel_chapters(file_path)');
+    try { db.run('CREATE INDEX IF NOT EXISTS idx_article_attachments_path ON article_attachments(file_path)'); } catch (e) { /* 精简库可能无附件表 */ }
 
     // ===== 图片评论 =====
     db.run('CREATE INDEX IF NOT EXISTS idx_image_comments_image ON image_comments(image_id)');

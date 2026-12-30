@@ -10,7 +10,7 @@ const express = require('express');
 const router = express.Router();
 const { isAuthenticated, isSuperAdmin } = require('../../../core/security/auth');
 const { queryAll, queryOne } = require('../../../core/db/database');
-const { actionLabels, targetLabels, getActivityStats, getActiveUsers } = require('../../../core/infra/activity');
+const { actionLabels, targetLabels, getActivityStats } = require('../../../core/infra/activity');
 
 // ============ 操作日志管理 ============
 

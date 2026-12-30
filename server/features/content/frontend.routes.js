@@ -204,7 +204,7 @@ router.get('/ai-prompts/api/comments/:promptId', hasFrontendPermission('prompts.
 });
 
 // 发表评论（登录 + 查询权限；写入后待审核）
-router.post('/ai-prompts/api/comments/:promptId', isAuthenticated, hasFrontendPermission('prompts.view'), (req, res) => {
+router.post('/ai-prompts/api/comments/:promptId', isAuthenticated, hasFrontendPermission('prompts.view'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const promptId = parseInt(req.params.promptId, 10);
   const content = (req.body && typeof req.body.content === 'string') ? req.body.content.trim() : '';
@@ -264,7 +264,7 @@ router.post('/ai-prompts/api/comments/:promptId', isAuthenticated, hasFrontendPe
 });
 
 // 删除评论（仅作者或管理员）
-router.post('/ai-prompts/api/comments/:id/delete', isAuthenticated, hasFrontendPermission('prompts.view'), (req, res) => {
+router.post('/ai-prompts/api/comments/:id/delete', isAuthenticated, hasFrontendPermission('prompts.view'), doubleSubmitCookie, (req, res) => {
   const db = req.db;
   const commentId = parseInt(req.params.id, 10);
   if (!commentId) {

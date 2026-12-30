@@ -9,7 +9,7 @@
  */
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, canAccessAdmin, isAdmin, isSuperAdmin, hasPermission, hasPermKey } = require('../../../core/security/auth');
+const { isAuthenticated, canAccessAdmin, isSuperAdmin, hasPermission, hasPermKey } = require('../../../core/security/auth');
 const { doubleSubmitCookie } = require('../../../core/security/security');
 
 // 导入子路由模块

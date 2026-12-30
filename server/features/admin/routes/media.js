@@ -15,9 +15,10 @@ const router = express.Router();
 const path = require('path');
 const fs = require('fs');
 const { isAuthenticated, isAdminRole, hasPermission } = require('../../../core/security/auth');
-const { saveDatabase, queryAll, queryOne } = require('../../../core/db/database');
+const { saveDatabase, queryAll } = require('../../../core/db/database');
 const { ensureMediaDefaultCategory } = require('../../image-share/media-utils');
 const { imageUpload } = require('./upload');
+const { validateMagicBytesFile } = require('../../../core/utils/file-validator');
 
 // ============ 媒体文件管理 ============
 
@@ -79,6 +80,11 @@ router.post('/media/upload', isAuthenticated, hasPermission('media.manage'), (re
 
       if (!req.file) {
         return res.status(400).json({ success: false, message: '没有上传文件' });
+      }
+
+      if (!validateMagicBytesFile(req.file.path, req.file.mimetype)) {
+        try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
+        return res.status(400).json({ success: false, message: '文件内容校验失败，请上传真实的图片文件' });
       }
 
       const originalName = req.file.originalname || 'untitled';

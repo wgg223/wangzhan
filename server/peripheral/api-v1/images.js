@@ -23,6 +23,16 @@ const { apiAuth, apiOptionalAuth, apiRequireFrontendPermission, apiRequirePermis
 const { getUserPermKeys, hasPermKey } = require('../../core/security/auth');
 const { publicDir } = require('../../core/infra/app-root');
 const { notifyAdmins } = require('../../core/infra/notify');
+const { validateMagicBytesFile } = require('../../core/utils/file-validator');
+
+function cleanupUploadedFiles(files) {
+  if (!Array.isArray(files)) return;
+  for (const f of files) {
+    if (f && f.path) {
+      try { fs.unlinkSync(f.path); } catch (e) { /* ignore */ }
+    }
+  }
+}
 
 const router = express.Router();
 
@@ -380,14 +390,22 @@ router.post('/images', apiAuth, apiRequirePermission('image-share.upload'), imag
   const cateId = parseInt(req.body.cate_id);
 
   if (!title) {
+    cleanupUploadedFiles(req.files);
     return res.status(400).json({ error: '标题不能为空' });
   }
   const category = queryOne(db, 'SELECT id FROM image_categories WHERE id = ? AND status = 1', [cateId]);
   if (!category) {
+    cleanupUploadedFiles(req.files);
     return res.status(400).json({ error: '分类不存在' });
   }
   if (!req.files || req.files.length === 0) {
     return res.status(400).json({ error: '请选择图片' });
+  }
+  for (const f of req.files) {
+    if (!validateMagicBytesFile(f.path, f.mimetype)) {
+      cleanupUploadedFiles(req.files);
+      return res.status(400).json({ error: '图片文件内容校验失败，请上传真实的图片文件' });
+    }
   }
 
   const user = req.apiUser;

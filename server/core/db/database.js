@@ -24,13 +24,65 @@ const { createTables } = require('./db-schema');        // 建表
 const { insertDefaultDataIfNeeded } = require('./db-seed'); // 默认数据
 const { createIndexes } = require('./db-indexes');      // 索引与唯一约束
 
-// 尝试加载原生驱动，失败则回退 WASM
+// 尝试加载原生驱动，失败则回退 WASM（生产环境默认禁止不安全的双进程 sql.js 回退）
 try {
   Database = require('better-sqlite3');
   useNativeSql = true;
   setUseNativeSql(true);
 } catch (err) {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SQLJS_FALLBACK !== '1') {
+    console.error('[数据库错误] 生产环境未能加载原生 better-sqlite3（当前 Node ' + process.version + '，需 >=22）：', err.message);
+    console.error('双进程 PM2 模式下回退 sql.js 存在数据互相覆盖与会话丢失风险，已拒绝启动。如确认单进程运行请设置 ALLOW_SQLJS_FALLBACK=1');
+    throw err;
+  }
   initSqlJs = require('sql.js');   // WASM 回退
+}
+
+let busyRetryCount = 0;
+const ALLOWED_JOURNAL_MODES = new Set(['WAL', 'DELETE', 'TRUNCATE', 'PERSIST', 'MEMORY', 'OFF']);
+const ALLOWED_SYNCHRONOUS_MODES = new Set(['OFF', 'NORMAL', 'FULL', 'EXTRA']);
+
+function validatePragmaSettings(pragmaSettings = {}) {
+  const clean = {};
+  if (pragmaSettings.journal_mode !== undefined && pragmaSettings.journal_mode !== '') {
+    const jm = String(pragmaSettings.journal_mode).trim().toUpperCase();
+    if (!ALLOWED_JOURNAL_MODES.has(jm)) {
+      throw Object.assign(new Error('非法的 journal_mode 参数: ' + pragmaSettings.journal_mode), { status: 400 });
+    }
+    clean.journal_mode = jm;
+  }
+  if (pragmaSettings.synchronous !== undefined && pragmaSettings.synchronous !== '') {
+    const syn = String(pragmaSettings.synchronous).trim().toUpperCase();
+    if (!ALLOWED_SYNCHRONOUS_MODES.has(syn)) {
+      throw Object.assign(new Error('非法的 synchronous 参数: ' + pragmaSettings.synchronous), { status: 400 });
+    }
+    clean.synchronous = syn;
+  }
+  if (pragmaSettings.cache_size !== undefined && pragmaSettings.cache_size !== '') {
+    const raw = String(pragmaSettings.cache_size).trim();
+    if (!/^-?\d+$/.test(raw)) {
+      throw Object.assign(new Error('非法的 cache_size 参数: ' + pragmaSettings.cache_size), { status: 400 });
+    }
+    const parsed = parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) {
+      throw Object.assign(new Error('非法的 cache_size 参数'), { status: 400 });
+    }
+    clean.cache_size = Math.max(-65536, Math.min(65536, parsed));
+  }
+  return clean;
+}
+
+function isSqliteBusyError(err) {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '');
+  return code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED' || /SQLITE_BUSY|SQLITE_LOCKED|database is locked/i.test(msg);
+}
+
+function sleepSyncMs(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch (e) { /* fallback noop */ }
 }
 
 const dbPath = require('../infra/app-root').databasePath;   // 数据库文件绝对路径
@@ -146,21 +198,38 @@ async function initDatabase(options = {}) {
     db.pragma('busy_timeout = 5000');        // 忙等待 5 秒
     try { db.pragma('mmap_size = 134217728'); } catch (e) { /* 忽略不支持 mmap 的环境 */ }
 
-    // 包装 db.run：统一异常处理（记录 SQL 与错误信息后重新抛出）+ 权限表写入自动失效缓存
+    // 包装 db.run：SQLITE_BUSY 短退避重试（最多 3 次）+ 统一异常处理 + 权限表写入自动失效缓存
     db.run = function(sql, params) {
-      try {
-        const res = this.prepare(sql).run(params || []);
-        if (/\b(user_permissions|permissions)\b/i.test(sql) && /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) {
-          try { require('../security/auth').invalidateUserPermCache(); } catch (e) { /* 启动初期忽略 */ }
+      const boundParams = params || [];
+      let lastErr = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const res = this.prepare(sql).run(boundParams);
+          if (/\b(user_permissions|permissions)\b/i.test(sql) && /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)) {
+            try { require('../security/auth').invalidateUserPermCache(); } catch (e) { /* 启动初期忽略 */ }
+          }
+          return res;
+        } catch (err) {
+          lastErr = err;
+          if (isSqliteBusyError(err) && attempt < 3) {
+            busyRetryCount++;
+            sleepSyncMs(30 * Math.pow(2, attempt));
+            continue;
+          }
+          console.error('SQL执行错误:', err.message, 'SQL:', sql);
+          throw err;
         }
-        return res;
-      } catch (err) {
-        console.error('SQL执行错误:', err.message, 'SQL:', sql);
-        throw err;
       }
+      throw lastErr;
     };
   } else {
     // WASM 回退：加载 sql.js，读取现有数据库文件（损坏则备份后重建）
+    try {
+      const stat = fs.existsSync(dbPath) ? fs.statSync(dbPath) : null;
+      if (stat && stat.size > 10 * 1024 * 1024) {
+        console.warn(`[数据库警告] 当前运行于 sql.js WASM 回退模式，库文件已达 ${(stat.size / 1024 / 1024).toFixed(1)}MB，落盘性能将受影响`);
+      }
+    } catch (e) { /* ignore */ }
     const SQL = await initSqlJs();
 
     // 清理上次崩溃残留的临时文件
@@ -367,57 +436,58 @@ function markSetupCompleted() {
  */
 function applyPragmaSettings(pragmaSettings) {
   if (!db) return;
+  const safe = validatePragmaSettings(pragmaSettings);
 
-  // 按驱动分别执行 PRAGMA
+  // 按驱动分别执行 PRAGMA（已通过白名单校验）
   if (useNativeSql) {
-    if (pragmaSettings.journal_mode) {
-      db.pragma(`journal_mode = ${pragmaSettings.journal_mode}`);
+    if (safe.journal_mode) {
+      db.pragma(`journal_mode = ${safe.journal_mode}`);
     }
-    if (pragmaSettings.synchronous) {
-      db.pragma(`synchronous = ${pragmaSettings.synchronous}`);
+    if (safe.synchronous) {
+      db.pragma(`synchronous = ${safe.synchronous}`);
     }
-    if (pragmaSettings.cache_size) {
-      db.pragma(`cache_size = ${pragmaSettings.cache_size}`);
+    if (safe.cache_size !== undefined) {
+      db.pragma(`cache_size = ${safe.cache_size}`);
     }
   } else {
-    if (pragmaSettings.journal_mode) {
-      db.run(`PRAGMA journal_mode = ${pragmaSettings.journal_mode}`);
+    if (safe.journal_mode) {
+      db.run(`PRAGMA journal_mode = ${safe.journal_mode}`);
     }
-    if (pragmaSettings.synchronous) {
-      db.run(`PRAGMA synchronous = ${pragmaSettings.synchronous}`);
+    if (safe.synchronous) {
+      db.run(`PRAGMA synchronous = ${safe.synchronous}`);
     }
-    if (pragmaSettings.cache_size) {
-      db.run(`PRAGMA cache_size = ${pragmaSettings.cache_size}`);
+    if (safe.cache_size !== undefined) {
+      db.run(`PRAGMA cache_size = ${safe.cache_size}`);
     }
   }
 
   // 把生效的 journal_mode 写回 app_setup 持久化
-  if (pragmaSettings.journal_mode) {
+  if (safe.journal_mode) {
     const existing = queryOne(db, "SELECT id FROM app_setup WHERE setup_key = 'db_journal_mode'");
     if (existing) {
-      db.run("UPDATE app_setup SET setup_value = ? WHERE setup_key = 'db_journal_mode'", [pragmaSettings.journal_mode]);
+      db.run("UPDATE app_setup SET setup_value = ? WHERE setup_key = 'db_journal_mode'", [safe.journal_mode]);
     } else {
-      db.run('INSERT INTO app_setup (setup_key, setup_value) VALUES (?, ?)', ['db_journal_mode', pragmaSettings.journal_mode]);
+      db.run('INSERT INTO app_setup (setup_key, setup_value) VALUES (?, ?)', ['db_journal_mode', safe.journal_mode]);
     }
   }
 
   // 同步写回 synchronous
-  if (pragmaSettings.synchronous) {
+  if (safe.synchronous) {
     const existingSync = queryOne(db, "SELECT id FROM app_setup WHERE setup_key = 'db_synchronous'");
     if (existingSync) {
-      db.run("UPDATE app_setup SET setup_value = ? WHERE setup_key = 'db_synchronous'", [pragmaSettings.synchronous]);
+      db.run("UPDATE app_setup SET setup_value = ? WHERE setup_key = 'db_synchronous'", [safe.synchronous]);
     } else {
-      db.run('INSERT INTO app_setup (setup_key, setup_value) VALUES (?, ?)', ['db_synchronous', pragmaSettings.synchronous]);
+      db.run('INSERT INTO app_setup (setup_key, setup_value) VALUES (?, ?)', ['db_synchronous', safe.synchronous]);
     }
   }
 
   // 同步写回 cache_size
-  if (pragmaSettings.cache_size) {
+  if (safe.cache_size !== undefined) {
     const existingCache = queryOne(db, "SELECT id FROM app_setup WHERE setup_key = 'db_cache_size'");
     if (existingCache) {
-      db.run("UPDATE app_setup SET setup_value = ? WHERE setup_key = 'db_cache_size'", [String(pragmaSettings.cache_size)]);
+      db.run("UPDATE app_setup SET setup_value = ? WHERE setup_key = 'db_cache_size'", [String(safe.cache_size)]);
     } else {
-      db.run('INSERT INTO app_setup (setup_key, setup_value) VALUES (?, ?)', ['db_cache_size', String(pragmaSettings.cache_size)]);
+      db.run('INSERT INTO app_setup (setup_key, setup_value) VALUES (?, ?)', ['db_cache_size', String(safe.cache_size)]);
     }
   }
 
@@ -512,11 +582,16 @@ function isUsingNativeSql() {
   return useNativeSql;
 }
 
+function getBusyRetryCount() {
+  return busyRetryCount;
+}
+
 // 导出数据库模块的全部公共 API
 module.exports = {
   initDatabase,
   createTables: () => createTables(db),
   applyPragmaSettings,
+  validatePragmaSettings,
   ensureSetupStatus,
   isSetupCompleted,
   markSetupCompleted,
@@ -529,5 +604,6 @@ module.exports = {
   closeAndDeleteDatabase,
   getDbPath,
   isUsingNativeSql,
+  getBusyRetryCount,
   generateUid,
 };

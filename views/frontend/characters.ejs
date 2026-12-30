@@ -44,7 +44,7 @@
           <a class="ch-btn ch-btn-primary" href="/auth/frontend/login?returnTo=<%= encodeURIComponent('/characters') %>">登录 / 注册</a>
         <% } else { %>
           <div class="ch-user">
-            <img class="ch-user-avatar" src="<%= user.avatar || '/assets/default-avatar.png' %>" alt="">
+            <img class="ch-user-avatar" src="<%= user.avatar || '/assets/images/default-avatar.png' %>" alt="" onerror="this.src='/assets/images/default-avatar.png'">
             <span class="ch-user-name"><%= user.nickname || user.username %></span>
           </div>
         <% } %>
