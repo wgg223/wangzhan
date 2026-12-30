@@ -31,7 +31,8 @@ jobs:
         run: npm run lint -- --quiet
 
       - name: Strict server lint (no-unused-vars & no-undef)
-        run: npx eslint server/ --ext .js --rule "no-unused-vars: error" --rule "no-undef: error" --quiet
+        run: |
+          npx eslint server/ --ext .js --rule "no-unused-vars: error" --rule "no-undef: error" --quiet
 
       - name: Audit production dependencies
         run: npm audit --omit=dev
