@@ -24,20 +24,38 @@ const { saveDatabase, queryAll, queryOne } = require('../../../core/db/database'
 const { logActivity } = require('../../../core/infra/activity');
 const { readTextFileContent } = require('../../../core/utils/file-utils');
 const fsSafe = require('../../../core/utils/fs-safe');
-const { novelUpload, imageUpload, verifyUploadedMagicBytes } = require('./upload');
+const { novelUpload, imageUpload, verifyUploadedMagicBytes, MAX_NOVEL_BATCH_FILES, MAX_NOVEL_BATCH_TOTAL_BYTES } = require('./upload');
 const { doubleSubmitCookie } = require('../../../core/security/security');
 const { renderError } = require('../../../core/utils/response');
 
+function cleanupUploadedFiles(req) {
+  if (req && req.file && req.file.path) {
+    fsSafe.safeUnlinkSync(req.file.path);
+  }
+  if (req && Array.isArray(req.files)) {
+    req.files.forEach(f => {
+      if (f && f.path) fsSafe.safeUnlinkSync(f.path);
+    });
+  }
+}
+
 // multipart 表单的 _csrf 隐藏域只有 multer 解析后才进入 req.body。
 // admin 路由级 CSRF 已对这里的 4 个上传路径放行（见 admin/index.js），
-// 由本函数在上传解析完成后补做校验，避免「保存小说」等原生表单被误判 403。
+// 由本函数在上传解析完成后补做校验，失败时立即清理已落盘文件。
 function csrfAfterUpload(uploadMiddleware) {
   return function (req, res, next) {
     uploadMiddleware(req, res, function (err) {
       if (err) {
+        cleanupUploadedFiles(req);
         return res.status(400).json({ error: '文件上传失败: ' + err.message });
       }
-      doubleSubmitCookie(req, res, next);
+      let csrfPassed = false;
+      doubleSubmitCookie(req, res, () => { csrfPassed = true; });
+      if (!csrfPassed) {
+        cleanupUploadedFiles(req);
+        return;
+      }
+      next();
     });
   };
 }
@@ -170,7 +188,14 @@ router.post('/novels/upload-chapter', isAuthenticated, hasPermission('novels.cha
   }
 
   if (!novel_id) {
+    cleanupUploadedFiles(req);
     return res.status(400).json({ error: '小说ID不能为空' });
+  }
+
+  const novelInfo = queryOne(db, 'SELECT title FROM novels WHERE id = ?', [novel_id]);
+  if (!novelInfo) {
+    cleanupUploadedFiles(req);
+    return res.status(404).json({ error: '小说不存在' });
   }
 
   // 读取上传的文本文件内容（自动探测 UTF-8/GBK 编码）
@@ -179,6 +204,7 @@ router.post('/novels/upload-chapter', isAuthenticated, hasPermission('novels.cha
   try {
     content = readTextFileContent(filePath);
   } catch (err) {
+    cleanupUploadedFiles(req);
     return res.status(500).json({ error: '读取文件失败' });
   }
 
@@ -189,29 +215,22 @@ router.post('/novels/upload-chapter', isAuthenticated, hasPermission('novels.cha
   const chapterTitle = chapter_title || path.parse(req.file.originalname).name;
   const relativePath = '/uploads/novels/' + req.file.filename;
 
-  db.run('INSERT INTO novel_chapters (novel_id, title, file_path, content, chapter_number, file_size) VALUES (?, ?, ?, ?, ?, ?)',
-    [novel_id, chapterTitle, relativePath, content, chapterNumber, req.file.size]);
+  try {
+    db.run('INSERT INTO novel_chapters (novel_id, title, file_path, content, chapter_number, file_size) VALUES (?, ?, ?, ?, ?, ?)',
+      [novel_id, chapterTitle, relativePath, content, chapterNumber, req.file.size]);
+    saveDatabase();
+  } catch (err) {
+    cleanupUploadedFiles(req);
+    return res.status(500).json({ error: '保存章节失败' });
+  }
 
-  saveDatabase();
-  const novelInfo = queryOne(db, 'SELECT title FROM novels WHERE id = ?', [novel_id]);
-  logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'novel_chapter', target_id: null, target_title: (novelInfo ? novelInfo.title : '') + ' - ' + chapterTitle, detail: '上传小说章节：' + (novelInfo ? novelInfo.title : '') + ' -> ' + chapterTitle, ip: req.ip });
+  logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'novel_chapter', target_id: null, target_title: novelInfo.title + ' - ' + chapterTitle, detail: '上传小说章节：' + novelInfo.title + ' -> ' + chapterTitle, ip: req.ip });
   res.redirect('/admin/novels/edit/' + novel_id);
 });
 
-// 批量上传章节（≤100 个文件；自动从正文提取章节标题）
-router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('novels.chapters.manage'), function(req, res, next) {
-  novelUpload.array('chapter_files', 100)(req, res, function(err) {
-    if (err) {
-      console.error('❌ Multer batch upload error:', err);
-      if (err.code === 'LIMIT_UNEXPECTED_FILE') {
-        return res.status(400).json({ error: '文件数量超过限制（最多100个）' });
-      }
-      return res.status(400).json({ error: '文件上传失败: ' + err.message });
-    }
-    // multer 已解析 multipart body，此时才能读取 _csrf 隐藏域
-    doubleSubmitCookie(req, res, next);
-  });
-}, (req, res) => {
+// 批量上传章节（≤50 个文件、总体积 ≤50MB；自动从正文提取章节标题）
+router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('novels.chapters.manage'), csrfAfterUpload(novelUpload.array('chapter_files', MAX_NOVEL_BATCH_FILES)), (req, res) => {
+  const committedPaths = new Set();
   try {
     const db = req.db;
     const { novel_id } = req.body;
@@ -220,8 +239,21 @@ router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('nov
       return res.status(400).json({ error: '请选择要上传的TXT文件' });
     }
 
+    const totalBytes = req.files.reduce((sum, f) => sum + (Number(f && f.size) || 0), 0);
+    if (totalBytes > MAX_NOVEL_BATCH_TOTAL_BYTES) {
+      cleanupUploadedFiles(req);
+      return res.status(413).json({ error: '单次批量上传总大小超出 50MB 上限' });
+    }
+
     if (!novel_id) {
+      cleanupUploadedFiles(req);
       return res.status(400).json({ error: '小说ID不能为空' });
+    }
+
+    const novelInfo = queryOne(db, 'SELECT title FROM novels WHERE id = ?', [novel_id]);
+    if (!novelInfo) {
+      cleanupUploadedFiles(req);
+      return res.status(404).json({ error: '小说不存在' });
     }
 
     const maxChapter = queryOne(db, 'SELECT MAX(chapter_number) as max_num FROM novel_chapters WHERE novel_id = ?', [novel_id]);
@@ -259,17 +291,18 @@ router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('nov
         db.run('INSERT INTO novel_chapters (novel_id, title, file_path, content, chapter_number, file_size) VALUES (?, ?, ?, ?, ?, ?)',
           [novel_id, chapterTitle, relativePath, content, chapterNumber, file.size]);
 
+        committedPaths.add(file.path);
         results.success.push({ originalName: file.originalname, title: chapterTitle, chapterNumber: chapterNumber });
         chapterNumber++;
       } catch (err) {
+        if (file && file.path) fsSafe.safeUnlinkSync(file.path);
         results.errors.push({ originalName: file.originalname, error: err.message });
       }
     });
 
     saveDatabase();
 
-    const novelInfo = queryOne(db, 'SELECT title FROM novels WHERE id = ?', [novel_id]);
-    logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'novel_chapter', target_id: null, target_title: (novelInfo ? novelInfo.title : '') + ' 批量上传', detail: '批量上传 ' + results.success.length + ' 个章节到小说：' + (novelInfo ? novelInfo.title : ''), ip: req.ip });
+    logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'create', target_type: 'novel_chapter', target_id: null, target_title: novelInfo.title + ' 批量上传', detail: '批量上传 ' + results.success.length + ' 个章节到小说：' + novelInfo.title, ip: req.ip });
 
     if (results.errors.length === 0) {
       res.json({ success: true, message: '成功上传 ' + results.success.length + ' 个章节', results });
@@ -277,6 +310,11 @@ router.post('/novels/batch-upload-chapters', isAuthenticated, hasPermission('nov
       res.json({ success: true, message: '上传完成：' + results.success.length + ' 成功，' + results.errors.length + ' 失败', results });
     }
   } catch (err) {
+    if (Array.isArray(req.files)) {
+      req.files.forEach(f => {
+        if (f && f.path && !committedPaths.has(f.path)) fsSafe.safeUnlinkSync(f.path);
+      });
+    }
     console.error('❌ Batch upload error:', err);
     return res.status(500).json({ error: '服务器处理上传时发生错误: ' + err.message });
   }
@@ -352,6 +390,7 @@ router.post('/novels/reupload-chapter/:id', isAuthenticated, hasPermission('nove
   const chapter = queryOne(db, 'SELECT * FROM novel_chapters WHERE id = ?', [chapterId]);
 
   if (!chapter) {
+    cleanupUploadedFiles(req);
     return res.status(404).json({ error: '章节不存在' });
   }
 
@@ -359,23 +398,26 @@ router.post('/novels/reupload-chapter/:id', isAuthenticated, hasPermission('nove
     return res.status(400).json({ error: '请上传TXT文件' });
   }
 
-  // 删除旧文件后写入新内容
-  const oldFilePath = path.join(__dirname, '../../../../public', chapter.file_path);
-  fsSafe.safeUnlinkSync(oldFilePath);
-
   const newFilePath = path.join(__dirname, '../../../../public/uploads/novels', req.file.filename);
   let content = '';
   try {
     content = readTextFileContent(newFilePath);
   } catch (err) {
+    cleanupUploadedFiles(req);
     return res.status(500).json({ error: '读取文件失败' });
   }
 
+  const oldFilePath = path.join(__dirname, '../../../../public', chapter.file_path);
   const relativePath = '/uploads/novels/' + req.file.filename;
-  db.run('UPDATE novel_chapters SET file_path=?, content=?, file_size=? WHERE id=?',
-    [relativePath, content, req.file.size, chapterId]);
-
-  saveDatabase();
+  try {
+    db.run('UPDATE novel_chapters SET file_path=?, content=?, file_size=? WHERE id=?',
+      [relativePath, content, req.file.size, chapterId]);
+    saveDatabase();
+  } catch (err) {
+    cleanupUploadedFiles(req);
+    return res.status(500).json({ error: '更新章节失败' });
+  }
+  fsSafe.safeUnlinkSync(oldFilePath);
   logActivity(db, { user_id: req.session.user.id, username: req.session.user.username, action: 'update', target_type: 'novel_chapter', target_id: chapter.id, target_title: chapter.title, detail: '重新上传章节内容：' + chapter.title, ip: req.ip });
   res.redirect('/admin/novels/edit/' + chapter.novel_id);
 });

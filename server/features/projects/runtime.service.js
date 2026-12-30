@@ -12,7 +12,9 @@ const {
   DEPLOY_BASE_DIR,
   PORT_MIN,
   PORT_MAX,
+  MAX_CONCURRENT_RUNTIMES,
   buildSafeChildEnv,
+  buildIsolatedSpawnOptions,
   resolveSpawnSpec,
   validateControlledCommand,
   allocateSharedPort,
@@ -153,6 +155,16 @@ async function startProjectApp(db, project, envMap = {}) {
 
   await stopProjectApp(db, projectId);
 
+  let activeCount = 0;
+  for (const [pid, info] of runningProcs.entries()) {
+    if (pid !== projectId && info && info.child && !info.child.killed && info.child.exitCode === null) {
+      activeCount++;
+    }
+  }
+  if (activeCount >= MAX_CONCURRENT_RUNTIMES) {
+    throw Object.assign(new Error(`运行中的托管项目数量已达上限（最多 ${MAX_CONCURRENT_RUNTIMES} 个）`), { status: 429 });
+  }
+
   const effectiveType = cfg.runtime_type === 'auto' ? detected.type : cfg.runtime_type;
   if (effectiveType === 'static') {
     const staticRel = cfg.static_dir || detected.staticDir || '.';
@@ -192,7 +204,7 @@ async function startProjectApp(db, project, envMap = {}) {
   const port = await allocateSharedPort(Number(cfg.port) || 0);
   const secretValues = Object.values(envMap).filter(Boolean);
   const childEnv = buildSafeChildEnv(envMap, { PORT: String(port), HOST: '127.0.0.1' });
-  const child = spawn(spec.cmd, spec.args, { cwd: projectDir, env: childEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(spec.cmd, spec.args, buildIsolatedSpawnOptions(projectDir, childEnv));
 
   const prevSubs = runningProcs.has(projectId) ? runningProcs.get(projectId).subscribers : new Set();
   runningProcs.set(projectId, { child, port, startedAt: Date.now(), logs: [], subscribers: prevSubs });

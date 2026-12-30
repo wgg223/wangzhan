@@ -36,6 +36,7 @@ const {
   createSiteBaseUrlMiddleware,
   createSecurityHeadersMiddleware,
   createBodyParsers,
+  createSharedSessionStore,
   jsJson,
   avatarOf,
   DEFAULT_AVATAR_URL
@@ -101,17 +102,13 @@ app.use(globalLimiter);
 app.use(cookieParser());
 app.use(...createBodyParsers());
 
-const { SqliteSessionStore } = require('../../core/db/session-store');
-let sessionStore;
-try {
-  if (require('../../core/db/database').isUsingNativeSql()) {
-    sessionStore = new SqliteSessionStore(() => require('../../core/db/database').getDb());
-    console.log('[session] 使用 SQLite 会话存储');
-  }
-} catch (err) {
-  console.error('[session] SQLite 会话存储初始化失败，回退内存存储:', err.message);
-  sessionStore = undefined;
-}
+const dbModule = require('../../core/db/database');
+const sessionStore = createSharedSessionStore({
+  isProduction: process.env.NODE_ENV === 'production',
+  isNativeSqlFn: () => dbModule.isUsingNativeSql(),
+  getDbFn: () => dbModule.getDb(),
+  label: '[session]'
+});
 
 const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_DOMAIN ? 'connect.sid.v2' : 'connect.sid';
 app.use(session({

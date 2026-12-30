@@ -16,6 +16,7 @@ const { detectProjectRuntime } = require('./runtime.service');
 const {
   DEPLOY_BASE_DIR,
   buildSafeChildEnv,
+  buildIsolatedSpawnOptions,
   resolveSpawnSpec,
   validateControlledCommand,
   allocateSharedPort,
@@ -277,7 +278,7 @@ async function startSysProject(db, project) {
 
   const port = await allocateSharedPort(Number(cfg.port) || 0);
   const childEnv = buildSafeChildEnv({}, { PORT: String(port), HOST: '127.0.0.1' });
-  const child = spawn(spec.cmd, spec.args, { cwd: projectDir, env: childEnv, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(spec.cmd, spec.args, buildIsolatedSpawnOptions(projectDir, childEnv));
 
   const prevLogs = sysRunningProcs.has(key) ? sysRunningProcs.get(key).logs : [];
   sysRunningProcs.set(key, { child, port, startedAt: Date.now(), logs: prevLogs });

@@ -9,12 +9,48 @@ const crypto = require('crypto');
 const { safeFetchBuffer, getSafeAxiosOptions } = require('../../../core/utils/safe-fetch');
 const { sleep } = require('../../../core/utils/common');
 
+const DEFAULT_LOCAL_AI_HOSTS = ['127.0.0.1', 'localhost', '::1'];
+
+function assertAllowedLocalAiUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch (e) {
+    throw new Error('本地 AI 服务地址格式不正确');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('本地 AI 服务仅支持 http/https 协议');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('本地 AI 服务地址禁止包含账号密码');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === '169.254.169.254' || host.startsWith('169.254.') || /^fe[89ab]/.test(host)) {
+    throw new Error('禁止访问链路本地或云元数据地址');
+  }
+  const rawAllow = String(process.env.ALLOWED_LOCAL_AI_HOSTS || '').trim();
+  const allowList = rawAllow
+    ? rawAllow.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+    : DEFAULT_LOCAL_AI_HOSTS;
+  const hostWithPort = parsed.host.toLowerCase();
+  if (!allowList.includes(host) && !allowList.includes(hostWithPort)) {
+    throw new Error('本地 AI 服务地址不在白名单中（可通过 ALLOWED_LOCAL_AI_HOSTS 配置）');
+  }
+  return parsed.toString();
+}
+
 function createSafeAxios({ allowPrivate = false } = {}) {
   const client = rawAxios.create();
   client.interceptors.request.use((config) => {
-    const dynamicAllow = allowPrivate || process.env.ALLOW_PRIVATE_AI_ENDPOINTS === '1';
-    const safeOpts = getSafeAxiosOptions({ allowPrivate: dynamicAllow });
-    return Object.assign({}, config, safeOpts);
+    if (!allowPrivate) {
+      // 云端 Provider 永远强制绑定 safeLookup 与禁用重定向，不受 ALLOW_PRIVATE_AI_ENDPOINTS 影响
+      return Object.assign({}, config, getSafeAxiosOptions({ allowPrivate: false }));
+    }
+    const targetUrl = config.baseURL
+      ? new URL(String(config.url || ''), String(config.baseURL)).toString()
+      : String(config.url || '');
+    assertAllowedLocalAiUrl(targetUrl);
+    return Object.assign({}, config, getSafeAxiosOptions({ allowPrivate: true }));
   });
   client.isCancel = rawAxios.isCancel;
   return client;
@@ -342,6 +378,7 @@ module.exports = {
   normalizeError,
   sleep,
   createSafeAxios,
+  assertAllowedLocalAiUrl,
   safeAxios,
   localSafeAxios
 };

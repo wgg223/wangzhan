@@ -9,7 +9,7 @@ Node.js + Express + EJS website with admin panel. SQLite database (better-sqlite
 ```bash
 npm run dev                  # Development (Node with --expose-gc --max-old-space-size=768)
 npm start                    # Same as dev
-node --test tests/*.test.js  # Full automated test suite (alias: npm test, 105+ tests)
+node --test tests/*.test.js  # Full automated test suite (alias: npm test, 166+ tests)
 npm run new:feature <name>   # Scaffold a new feature module under server/features/<name>
 npm run lint                 # ESLint (server + scripts + frontend)
 npm run lint:fix             # Auto-fix lint issues
@@ -65,7 +65,7 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
 
 ## File Patterns
 
-- `.gitignore` uses whitelist mode (`tests/` and Python deploy scripts like `deploy.py` are ignored by default)
+- `.gitignore` uses whitelist mode (`tests/` and `.github/` are tracked; Python deploy scripts like `deploy.py` are ignored by default)
 - Sensitive files excluded: `*.key`, `*.pem`, `config.json`, `security-config.json`, `.env`, `.env.*`, `.session_secret`, `.dev_encryption_key`
 - Database file: `database.sqlite` (excluded from git)
 - Upload directory: `public/uploads/` (excluded except `dynamics/.gitkeep`)

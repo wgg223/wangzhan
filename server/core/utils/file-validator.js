@@ -64,6 +64,18 @@ function validateMagicBytes(buffer, mimeType) {
       buffer[4] === 0x66 && buffer[5] === 0x74 && buffer[6] === 0x79 && buffer[7] === 0x70;
   }
 
+  // RIFF 容器需同时校验 8..11 字节子格式标识，防止 WAV/AVI 伪装 WebP（反之亦然）
+  if (mime === 'image/webp') {
+    return buffer.length >= 12 &&
+      buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+      buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50;
+  }
+  if (mime === 'audio/wav' || mime === 'audio/x-wav') {
+    return buffer.length >= 12 &&
+      buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+      buffer[8] === 0x57 && buffer[9] === 0x41 && buffer[10] === 0x56 && buffer[11] === 0x45;
+  }
+
   const signatures = MAGIC_BYTES[mime];
   if (!signatures) return false;        // 未知 MIME，直接拒绝
 

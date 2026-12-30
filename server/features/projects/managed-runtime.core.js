@@ -325,14 +325,72 @@ function proxyToManagedPort(req, res, port, prefix, subPath) {
   }
 }
 
+const MAX_CONCURRENT_RUNTIMES = Math.max(1, Math.min(20, parseInt(process.env.PROJECT_RUNTIME_MAX_PROCS, 10) || 5));
+
+function parsePositiveIntEnv(key) {
+  const raw = String(process.env[key] || '').trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const val = parseInt(raw, 10);
+  return val > 0 ? val : null;
+}
+
+/**
+ * 是否已显式配置操作系统级隔离（容器隔离标记或 Linux 低权限独立 UID）
+ */
+function isOsIsolationConfigured() {
+  if (process.env.PROJECT_RUNTIME_ISOLATED === '1') return true;
+  if (process.platform !== 'win32' && parsePositiveIntEnv('PROJECT_RUNTIME_UID') !== null) return true;
+  return false;
+}
+
+/**
+ * 托管代码执行门控：未配置 OS 级隔离时默认仅允许超级管理员触发构建/部署/启动，
+ * 防止普通项目成员借共享宿主机进程权限读取主站配置或数据库。
+ */
+function canExecuteProjectCode(user) {
+  if (user && user.role === 'super_admin') return true;
+  if (isOsIsolationConfigured()) return true;
+  if (process.env.ALLOW_UNTRUSTED_PROJECT_RUNTIME === '1') return true;
+  return false;
+}
+
+/**
+ * 构造带内存上限（NODE_OPTIONS --max-old-space-size）与可选低权限 UID/GID 的 spawn 参数
+ */
+function buildIsolatedSpawnOptions(projectDir, childEnv = {}) {
+  const memMb = Math.max(64, Math.min(1024, parseInt(process.env.PROJECT_RUNTIME_MAX_MEMORY_MB, 10) || 256));
+  const env = Object.assign({}, childEnv);
+  const existingNodeOpts = String(env.NODE_OPTIONS || '').trim();
+  if (!existingNodeOpts.includes('--max-old-space-size')) {
+    env.NODE_OPTIONS = (existingNodeOpts ? existingNodeOpts + ' ' : '') + `--max-old-space-size=${memMb}`;
+  }
+  const opts = {
+    cwd: projectDir,
+    env,
+    shell: false,
+    stdio: ['ignore', 'pipe', 'pipe']
+  };
+  if (process.platform !== 'win32') {
+    const uid = parsePositiveIntEnv('PROJECT_RUNTIME_UID');
+    const gid = parsePositiveIntEnv('PROJECT_RUNTIME_GID');
+    if (uid !== null) opts.uid = uid;
+    if (gid !== null) opts.gid = gid;
+  }
+  return opts;
+}
+
 module.exports = {
   DEPLOY_BASE_DIR,
   PORT_MIN,
   PORT_MAX,
+  MAX_CONCURRENT_RUNTIMES,
   FORBIDDEN_CMD_RE,
   MIME_MAP,
   SANDBOX_CSP,
   buildSafeChildEnv,
+  buildIsolatedSpawnOptions,
+  isOsIsolationConfigured,
+  canExecuteProjectCode,
   resolveSpawnSpec,
   validateControlledCommand,
   isPortFree,

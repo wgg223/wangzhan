@@ -153,10 +153,15 @@ const novelStorage = multer.diskStorage({
   }
 });
 
+const MAX_NOVEL_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_NOVEL_BATCH_FILES = 50;
+const MAX_NOVEL_BATCH_TOTAL_BYTES = 50 * 1024 * 1024;
+
 const novelUpload = multer({
   storage: novelStorage,
   limits: {
-    fileSize: 50 * 1024 * 1024
+    fileSize: MAX_NOVEL_FILE_BYTES,
+    files: MAX_NOVEL_BATCH_FILES
   },
   fileFilter: function (req, file, cb) {
     const ext = getFileExtension(file.originalname);
@@ -308,4 +313,15 @@ function verifyUploadedMagicBytes(allowedTypes = null) {
   };
 }
 
-module.exports = { upload, imageUpload, novelUpload, dbUpload, audioUpload, ALLOWED_AUDIO_EXTENSIONS, verifyUploadedMagicBytes };
+module.exports = {
+  upload,
+  imageUpload,
+  novelUpload,
+  dbUpload,
+  audioUpload,
+  ALLOWED_AUDIO_EXTENSIONS,
+  MAX_NOVEL_FILE_BYTES,
+  MAX_NOVEL_BATCH_FILES,
+  MAX_NOVEL_BATCH_TOTAL_BYTES,
+  verifyUploadedMagicBytes
+};

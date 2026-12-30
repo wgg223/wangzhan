@@ -46,36 +46,39 @@ const ensuredReplayDbs = new WeakSet();
 
 function ensureTotpReplayTable(db) {
   if (!db || ensuredReplayDbs.has(db)) return;
-  try {
-    db.run(`CREATE TABLE IF NOT EXISTS totp_used_steps (
-      step_key TEXT PRIMARY KEY,
-      expires_at INTEGER NOT NULL
-    )`);
-    ensuredReplayDbs.add(db);
-  } catch (e) { /* 精简/只读库回退内存防重放 */ }
+  db.run(`CREATE TABLE IF NOT EXISTS totp_used_steps (
+    step_key TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+  )`);
+  ensuredReplayDbs.add(db);
 }
 
-function isStepUsedInDb(db, usedKey, nowMs) {
-  if (!db) return false;
+/**
+ * 原子抢占时间步（INSERT OR IGNORE + changes 检查）：
+ * 消除查询与写入间的竞态窗口，并在数据库异常时 fail-closed 返回 false。
+ */
+function claimStepAtomicallyInDb(db, usedKey, expiresAt, nowMs, shouldSave) {
   try {
     ensureTotpReplayTable(db);
-    const row = queryOne(db, 'SELECT expires_at FROM totp_used_steps WHERE step_key = ?', [usedKey]);
-    if (row && Number(row.expires_at) > nowMs) {
-      usedSteps.set(usedKey, Number(row.expires_at));
-      return true;
-    }
-  } catch (e) { /* 忽略 */ }
-  return false;
-}
-
-function markStepUsedInDb(db, usedKey, expiresAt, nowMs, shouldSave) {
-  if (!db) return;
-  try {
-    ensureTotpReplayTable(db);
-    db.run('INSERT OR REPLACE INTO totp_used_steps (step_key, expires_at) VALUES (?, ?)', [usedKey, expiresAt]);
     db.run('DELETE FROM totp_used_steps WHERE expires_at <= ?', [nowMs]);
+    const runRes = db.run('INSERT OR IGNORE INTO totp_used_steps (step_key, expires_at) VALUES (?, ?)', [usedKey, expiresAt]);
+    let changes = 0;
+    if (runRes && typeof runRes.changes === 'number') {
+      changes = runRes.changes;
+    } else {
+      const chRow = queryOne(db, 'SELECT changes() AS c');
+      changes = chRow ? Number(chRow.c || 0) : 0;
+    }
+    if (changes < 1) {
+      usedSteps.set(usedKey, expiresAt);
+      return false;
+    }
     if (shouldSave) saveDatabase();
-  } catch (e) { /* 忽略 */ }
+    return true;
+  } catch (e) {
+    console.error('[2FA] 防重放状态持久化失败，已拒绝验证:', e.message);
+    return false;
+  }
 }
 
 function _clearMemoryUsedSteps() {
@@ -113,10 +116,11 @@ function verifyTOTP(token, secret, window = 1, db = null) {
       const usedKey = keyFingerprint + ':' + counter;
       const exp = usedSteps.get(usedKey);
       if (exp && exp > nowMs) return false; // 该时间步验证码已使用过，拒绝重放
-      if (isStepUsedInDb(activeDb, usedKey, nowMs)) return false;
       const expiresAt = nowMs + USED_STEP_TTL;
+      if (activeDb) {
+        if (!claimStepAtomicallyInDb(activeDb, usedKey, expiresAt, nowMs, useGlobalDb)) return false;
+      }
       usedSteps.set(usedKey, expiresAt);
-      markStepUsedInDb(activeDb, usedKey, expiresAt, nowMs, useGlobalDb);
       return true;
     }
   }

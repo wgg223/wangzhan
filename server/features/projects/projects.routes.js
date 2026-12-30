@@ -15,6 +15,7 @@ const ai = require('./ai-assistant.service');
 const devops = require('./devops.service');
 const runtime = require('./runtime.service');
 const sysRuntime = require('./sys-runtime.service');
+const { canExecuteProjectCode, isOsIsolationConfigured } = require('./managed-runtime.core');
 const { getProjectInfo } = require('../content/project-utils');
 const { recordActivity } = require('./automation.service');
 
@@ -111,6 +112,12 @@ router.post('/projects/webhook/:projectId(\\d+)', (req, res) => {
   const expectedRef = `refs/heads/${proj.default_branch || 'main'}`;
   if (ref && ref !== expectedRef) {
     return res.json({ ok: true, skipped: true, reason: `分支 ${ref} 不匹配默认分支 ${expectedRef}` });
+  }
+  if (!isOsIsolationConfigured() && process.env.ALLOW_UNTRUSTED_PROJECT_RUNTIME !== '1') {
+    const owner = queryOne(req.db, 'SELECT role FROM users WHERE id = ?', [proj.owner_id]);
+    if (!owner || owner.role !== 'super_admin') {
+      return res.status(403).json({ ok: false, error: '未配置进程隔离时仅允许超级管理员名下项目通过 Webhook 自动构建' });
+    }
   }
   try {
     const dep = devops.startDeployment(req.db, proj, null, { triggerSource: 'webhook' });
@@ -510,7 +517,17 @@ function requireDeployPerm(req, res, next) {
   next();
 }
 
-router.post('/projects/api/:id(\\d+)/deploy', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, (req, res) => {
+function requireCodeExecutionPerm(req, res, next) {
+  if (!canExecuteProjectCode(req.session && req.session.user)) {
+    return res.status(403).json({
+      success: false,
+      error: '当前宿主机未配置操作系统级进程隔离，仅超级管理员可执行项目构建/部署/启动（请配置独立容器或低权限运行用户后启用）'
+    });
+  }
+  next();
+}
+
+router.post('/projects/api/:id(\\d+)/deploy', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, requireCodeExecutionPerm, (req, res) => {
   try {
     const dep = devops.startDeployment(req.db, req.pmProject, req.session.user, {
       targetRef: req.body.target_ref,
@@ -538,7 +555,7 @@ router.get('/projects/api/:id(\\d+)/commits', isAuthenticated, requireProjectAcc
   res.json({ success: true, data: commits });
 }));
 
-router.post('/projects/api/:id(\\d+)/rollback', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, (req, res) => {
+router.post('/projects/api/:id(\\d+)/rollback', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, requireCodeExecutionPerm, (req, res) => {
   try {
     const dep = devops.startDeployment(req.db, req.pmProject, req.session.user, {
       rollbackSha: String(req.body.commit_sha || '').trim(),
@@ -613,7 +630,7 @@ router.put('/projects/api/:id(\\d+)/runtime', isAuthenticated, requireProjectAcc
   res.json({ success: true, data: runtime.getRuntimeStatus(req.db, req.pmProject) });
 });
 
-router.post('/projects/api/:id(\\d+)/runtime/start', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, asyncHandler(async (req, res) => {
+router.post('/projects/api/:id(\\d+)/runtime/start', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, requireCodeExecutionPerm, asyncHandler(async (req, res) => {
   const cfg = runtime.getOrCreateRuntimeConfig(req.db, req.pmProject.id);
   const envMap = devops.getDecryptedEnvMap(req.db, req.pmProject.id, cfg.env_scope || 'prod');
   const result = await runtime.startProjectApp(req.db, req.pmProject, envMap);
@@ -625,7 +642,7 @@ router.post('/projects/api/:id(\\d+)/runtime/stop', isAuthenticated, requireProj
   res.json({ success: true, data: result });
 }));
 
-router.post('/projects/api/:id(\\d+)/runtime/restart', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, asyncHandler(async (req, res) => {
+router.post('/projects/api/:id(\\d+)/runtime/restart', isAuthenticated, requireProjectAccess, doubleSubmitCookie, requireRole('maintainer'), requireDeployPerm, requireCodeExecutionPerm, asyncHandler(async (req, res) => {
   const cfg = runtime.getOrCreateRuntimeConfig(req.db, req.pmProject.id);
   const envMap = devops.getDecryptedEnvMap(req.db, req.pmProject.id, cfg.env_scope || 'prod');
   const result = await runtime.startProjectApp(req.db, req.pmProject, envMap);

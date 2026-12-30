@@ -2,7 +2,7 @@
 
 > **审查对象**：`this-web`（`d:\桌面\wangzhan`）  
 > **报告日期**：2026-12-30  
-> **覆盖范围**：第一轮全局审查修复（Phase 1–3）+ 第二轮深度复审与安全封堵 + 第三轮上传补盲、热路径性能优化与服务端零 `no-unused-vars` 清理 + 第四轮 Zip-Bomb 防护、2FA 持久化防重放、索引补齐与去重 + 第五轮 20 个 AI 生图 Provider 全量 SSRF 防护与 `settings.js` 子路由拆分  
+> **覆盖范围**：第一轮全局审查修复（Phase 1–3）+ 第二轮深度复审与安全封堵 + 第三轮上传补盲、热路径性能优化与服务端零 `no-unused-vars` 清理 + 第四轮 Zip-Bomb 防护、2FA 持久化防重放、索引补齐与去重 + 第五轮 20 个 AI 生图 Provider 全量 SSRF 防护与 `settings.js` 子路由拆分 + 第六轮外部复核 P0–P2 全量闭环（运行时门控、SSRF 配置解耦、小说上传限额清理、生产 Session fail-closed、原子 2FA、WebP/WAV 魔数、CSP 与大请求体收紧、三大路由拆分、`tests/` 纳入 Git 与 GitHub Actions CI）  
 > **历史对照**：初版问题清单保留在 `docs/global-audit-report.md`（未覆盖）。
 
 ---
@@ -11,7 +11,7 @@
 
 | 校验维度 | 实测命令 | 当前结果 |
 | --- | --- | --- |
-| 单元测试与回归测试 | `npm test` | **164 / 164 全部通过**（`TEST_EXIT:0`，含 `tests/global-audit-fixes.test.js` 全部 11 项回归用例） |
+| 单元测试与回归测试 | `npm test` | **166 / 166 全部通过**（`TEST_EXIT:0`，`tests/` 已解除忽略并纳入 Git，CI 自动验证） |
 | 全仓 ESLint 错误检查 | `npm run lint -- --quiet` | **0 错误**（`LINT_EXIT:0`，覆盖 `server/`、`scripts/`、`public/js/`、`tests/`） |
 | 服务端未使用变量检查 | `npx eslint server/ --ext .js --rule "no-unused-vars: error" --quiet` | **0 未使用变量**（`UNUSED_EXIT:0`） |
 | 生产依赖审计与锁文件 | `npm audit --omit=dev` / `npm install --package-lock-only` | **0 漏洞**，`package-lock.json` 与 `package.json` 完全同步（已清除 `jsonwebtoken` 与 `reveal.js`） |
@@ -88,6 +88,15 @@
 - **第五轮加固与模块化项（已闭环）**：
   - **20 个 AI 生图 Provider（70 处外呼）全量接入 `safeAxios`**：在 `server/features/ai-image/services/utils.js` 新增 `createSafeAxios`、`safeAxios`、`localSafeAxios`（挂载请求拦截器强制 `maxRedirects: 0` 与 `safeLookup` Agent，保留 `isCancel`）；19 个云端 Provider 切换为 `safeAxios`，自建 `comfyui.js` 切换为 `localSafeAxios`（仍禁重定向）。
   - **`settings.js` 子路由拆分与备份路径脱敏**：将配置备份/恢复/VACUUM 与 OAuth 配置分别拆分至 `server/features/admin/routes/settings-backup.js` 与 `settings-oauth.js`，由 `settings.js` 统一挂载（URL/权限零变化）；同时移除 `GET /admin/settings/backup` 响应体中泄露的服务器物理路径 `filepath`。
+- **第六轮外部复核问题闭环（P0–P2 + 测试可信度）**：
+  - **P0 托管项目运行时隔离门控与资源配额**：`managed-runtime.core.js` 新增 `isOsIsolationConfigured`、`canExecuteProjectCode`、`buildIsolatedSpawnOptions`（注入 `--max-old-space-size`、POSIX 低权限 `uid`/`gid`）及并发进程上限 `MAX_CONCURRENT_RUNTIMES`；未配置 OS 级隔离（容器或 Linux 低权限 UID）时，`projects.routes.js` 默认仅允许 `super_admin` 触发 `deploy`/`rollback`/`runtime/start`/`runtime/restart` 及 Webhook 自动构建（*注：真正的多租户任意代码执行隔离仍需生产侧部署独立容器/低权限系统用户/防火墙限制*）。
+  - **P1 AI 生图 SSRF 全局开关解耦**：`ai-image/services/utils.js` 中云端 `safeAxios` 永久忽略 `ALLOW_PRIVATE_AI_ENDPOINTS` 并强制绑定 `safeLookup`；仅 `localSafeAxios` 允许 `ALLOWED_LOCAL_AI_HOSTS`（默认 `127.0.0.1,localhost,::1`）并始终拦截 `169.254.169.254` 等链路本地/元数据地址。
+  - **P1 小说批量上传总量限制与全路径清理**：`upload.js` 收紧为单文件 `10MB`、单批 `50` 个、总体积 `50MB`；`novels.js` 统一在 multer 错误、CSRF 失败、超总体积、缺失/不存在 `novel_id`、读取失败及数据库异常时删除已落盘文件，`reupload-chapter` 改为先读新文件成功并入库后再删旧文件。
+  - **P1 生产环境 Session Store fail-closed 统一化**：`core/http/app-shell.js` 抽取共享 `createSharedSessionStore`，主站 `app.js` 与 `ai-service.js` 复用；生产环境 SQLite 会话存储初始化失败直接抛错拒启，禁止静默回退内存存储。
+  - **P2 原子化 2FA 防重放**：`two-factor-auth.service.js` 改为 `INSERT OR IGNORE` + `changes()` 原子抢占，持久化失败直接 fail-closed 返回 `false`。
+  - **P2 WebP/WAV 子类型魔数校验**：`file-validator.js` 校验 RIFF 偏移 8–11 字节（`WEBP` vs `WAVE`），阻止互换伪装。
+  - **P2 请求体分级收紧与 Stage-1 CSP 收紧**：`app-shell.js` 将 `/api/v1` 收紧为 `/api/v1/articles` 并限定写方法（`POST`/`PUT`/`PATCH`）及严格路径边界；全站 `script-src`/`worker-src` 移除 `data:`，且仅在 `/office`/`/spreadsheet`/`/admin/spreadsheets`/`/share` 保留 `'unsafe-eval'`。
+  - **测试与 CI 透明度**：`.gitignore` 放行 `!/tests/` 与 `!/.github/`，新增 `.github/workflows/ci.yml` 自动执行 `npm ci`、`npm test`、`npm run lint`、严格服务端检查与 `npm audit --omit=dev`；同步修正 `README.md`、`AGENTS.md` 测试数量。
 
 ---
 
