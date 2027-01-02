@@ -259,7 +259,7 @@
 
     var ids = kind === 'fav' ? Array.from(favoriteIds) : readRecentIds();
     var hits = ids.map(function(id) { return promptById[id]; }).filter(Boolean);
-    var title = kind === 'fav' ? '⭐ 我的收藏' : '🕒 最近使用';
+    var title = kind === 'fav' ? ' 我的收藏' : ' 最近使用';
     els.breadcrumbSub.textContent = title;
 
     var html = '<p class="ap-search-summary">' + title + '（' + hits.length + ' 条）</p>';
@@ -286,7 +286,7 @@
       els.modalVarsBox.innerHTML = '';
       return;
     }
-    var html = '<div class="ap-vars-title">🧩 检测到 ' + vars.length + ' 个变量槽（实时填充，复制/发聊天/发生图自动生效）</div><div class="ap-var-grid">';
+    var html = '<div class="ap-vars-title">检测到 ' + vars.length + ' 个变量槽（实时填充，复制/发聊天/发生图自动生效）</div><div class="ap-var-grid">';
     vars.forEach(function(v, i) {
       html += '<label class="ap-var-row"><span>' + escapeHtml(v) + '</span>' +
         '<input type="text" data-var-idx="' + i + '" data-var-name="' + escapeHtml(v) + '" placeholder="填入 ' + escapeHtml(v) + '"></label>';
@@ -431,7 +431,7 @@
     var html = '';
     tree.forEach(function(s) {
       html += '<button class="ap-nav-section" data-section="' + s.id + '">' +
-        '<span class="ap-nav-icon">' + (s.icon || '📂') + '</span>' +
+        '<span class="ap-nav-icon">' + (s.icon || '') + '</span>' +
         '<span class="ap-nav-name">' + escapeHtml(s.name) + '</span>' +
         '<span class="ap-nav-count">' + sectionCount(s) + '</span></button>';
       s.categories.forEach(function(c) {
@@ -489,7 +489,7 @@
     tree.forEach(function(s) {
       html += '<div class="ap-mm-branch">' +
         '<button class="ap-mm-section" data-section="' + s.id + '">' +
-        '<span class="ap-nav-icon">' + (s.icon || '📂') + '</span>' +
+        '<span class="ap-nav-icon">' + (s.icon || '') + '</span>' +
         '<b>' + escapeHtml(s.name) + '</b><span>' + sectionCount(s) + '</span></button>' +
         '<div class="ap-mm-cats">';
       s.categories.forEach(function(c) {
@@ -522,7 +522,7 @@
     tree.forEach(function(s) {
       html += '<div class="ap-section-group" id="section-' + s.id + '">' +
         '<div class="ap-section-head">' +
-        '<span class="ap-nav-icon">' + (s.icon || '📂') + '</span>' +
+        '<span class="ap-nav-icon">' + (s.icon || '') + '</span>' +
         '<div class="ap-section-title">' +
         '<h3>' + escapeHtml(s.name) + '</h3>' +
         (s.description ? '<p class="ap-section-desc">' + escapeHtml(s.description) + '</p>' : '') +
@@ -580,14 +580,14 @@
       '<h3 class="ap-card-title">' + titleHtml + '</h3>' +
       '<div class="ap-card-actions">' +
       '<button type="button" class="ap-fav-btn' + (fav ? ' is-fav' : '') + '" title="收藏">' + (fav ? '★' : '☆') + '</button>' +
-      '<button type="button" class="ap-copy-btn" title="复制">📋</button>' +
+      '<button type="button" class="ap-copy-btn" title="复制"></button>' +
       '</div></div>' +
       '<p class="ap-prompt-context">' + escapeHtml(p.sectionName + ' / ' + p.categoryName) + '</p>' +
       '<p class="ap-prompt-text' + (clamp ? ' clamp' : '') + '">' + escapeHtml(text) + '</p>' +
       '<div class="ap-card-foot">' +
       (varCount ? '<span class="ap-var-badge">含 ' + varCount + ' 个变量</span>' : '') +
-      '<button type="button" class="ap-mini-link ap-send-chat">💬 聊天</button>' +
-      '<button type="button" class="ap-mini-link ap-send-img">🎨 生图</button>' +
+      '<button type="button" class="ap-mini-link ap-send-chat">聊天</button>' +
+      '<button type="button" class="ap-mini-link ap-send-img">生图</button>' +
       (clamp ? '<button type="button" class="ap-expand-btn">展开全文</button>' : '') +
       '</div>' +
       '</article>';

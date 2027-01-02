@@ -250,7 +250,7 @@ document.addEventListener('click', function(event) {
     if (quickThemeBtn) {
       var updateIcon = function() {
         var isDark = root.getAttribute('data-theme') === 'dark';
-        quickThemeBtn.textContent = isDark ? '☀️' : '🌙';
+        quickThemeBtn.textContent = isDark ? '' : '';
         quickThemeBtn.title = isDark ? '切换为浅色模式' : '切换为深色模式';
       };
       updateIcon();
@@ -313,11 +313,11 @@ document.addEventListener('click', function(event) {
         a.href = href;
         if (meta.active) a.className = 'active';
         a.title = meta.label;
-        a.innerHTML = '<span class="nav-ico">' + meta.icon + '</span><span class="nav-txt">' + escapeHtml(meta.label) + '</span>';
+        a.innerHTML = '<span class="nav-txt">' + escapeHtml(meta.label) + '</span>';
         var unpin = document.createElement('button');
         unpin.type = 'button';
         unpin.className = 'nav-pin-btn is-pinned';
-        unpin.textContent = '★';
+        unpin.textContent = '×';
         unpin.title = '取消收藏';
         unpin.addEventListener('click', function(e) {
           e.preventDefault();
@@ -336,7 +336,7 @@ document.addEventListener('click', function(event) {
         var h = starBtns[s].getAttribute('data-pin-href');
         var isPin = pinned.indexOf(h) !== -1;
         starBtns[s].classList.toggle('is-pinned', isPin);
-        starBtns[s].textContent = isPin ? '★' : '☆';
+        starBtns[s].textContent = isPin ? '已钉' : '钉';
         starBtns[s].title = isPin ? '取消收藏' : '置顶到常用收藏';
       }
     }
@@ -355,7 +355,7 @@ document.addEventListener('click', function(event) {
       (function(a) {
         var href = a.getAttribute('href');
         var label = a.getAttribute('data-nav-label') || a.textContent.trim();
-        var icon = a.getAttribute('data-nav-icon') || '•';
+        var icon = '';
         a.title = label;
         if (href && /^\/(admin|permissions)(\/[\w\-/]*)?$/.test(href)) {
           linkMetaMap[href] = { label: label, icon: icon, active: a.classList.contains('active') };
@@ -365,7 +365,7 @@ document.addEventListener('click', function(event) {
             pin.type = 'button';
             pin.className = 'nav-pin-btn';
             pin.setAttribute('data-pin-href', href);
-            pin.textContent = '☆';
+            pin.textContent = '钉';
             pin.title = '置顶到常用收藏';
             pin.addEventListener('click', function(e) {
               e.preventDefault();
@@ -420,7 +420,7 @@ document.addEventListener('click', function(event) {
       var grp = a.closest('.nav-group');
       var grpEl = grp ? grp.querySelector('.nav-group-title span') : null;
       items.push({
-        icon: a.getAttribute('data-nav-icon') || '📄',
+        icon: '',
         title: a.getAttribute('data-nav-label') || a.textContent.trim(),
         group: grpEl ? grpEl.textContent.trim() : '导航',
         href: a.getAttribute('href')
@@ -429,13 +429,13 @@ document.addEventListener('click', function(event) {
     // 补充系统设置各子 Tab 快捷跳转
     if (document.querySelector('a[href="/admin/settings/basic"]')) {
       var extraSettings = [
-        { icon: '⚙️', title: '基础与备案设置', group: '系统设置', href: '/admin/settings/basic' },
-        { icon: '🎨', title: '外观与主题工坊', group: '系统设置', href: '/admin/settings/appearance' },
-        { icon: '📧', title: '邮件 SMTP 配置', group: '系统设置', href: '/admin/settings/smtp' },
-        { icon: '🔗', title: '第三方登录 OAuth', group: '系统设置', href: '/admin/settings/oauth' },
-        { icon: '📄', title: '协议与隐私政策', group: '系统设置', href: '/admin/settings/agreement' },
-        { icon: '🪟', title: '弹窗通知设置', group: '系统设置', href: '/admin/settings/popup' },
-        { icon: '🚀', title: 'CDN 与高级总览', group: '系统设置', href: '/admin/settings' }
+        { icon: '', title: '基础与备案设置', group: '系统设置', href: '/admin/settings/basic' },
+        { icon: '', title: '外观与主题工坊', group: '系统设置', href: '/admin/settings/appearance' },
+        { icon: '', title: '邮件 SMTP 配置', group: '系统设置', href: '/admin/settings/smtp' },
+        { icon: '', title: '第三方登录 OAuth', group: '系统设置', href: '/admin/settings/oauth' },
+        { icon: '', title: '协议与隐私政策', group: '系统设置', href: '/admin/settings/agreement' },
+        { icon: '', title: '弹窗通知设置', group: '系统设置', href: '/admin/settings/popup' },
+        { icon: '', title: 'CDN 与高级总览', group: '系统设置', href: '/admin/settings' }
       ];
       extraSettings.forEach(function(es) {
         if (!items.some(function(it) { return it.href === es.href; })) items.push(es);
@@ -443,13 +443,13 @@ document.addEventListener('click', function(event) {
     }
     // 快捷动作
     items.push({
-      icon: '🌗',
+      icon: '',
       title: '切换浅色 / 深色模式',
       group: '快捷操作',
       action: function() { if (window.SiteTheme) window.SiteTheme.toggleMode(); }
     });
     items.push({
-      icon: '🎨',
+      icon: '',
       title: '打开个人外观自定义抽屉',
       group: '快捷操作',
       action: function() { if (window.SiteTheme) window.SiteTheme.openDrawer(); }

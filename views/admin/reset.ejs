@@ -3,13 +3,13 @@
 <% var active = 'reset' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>⚠️ 重置服务器</h1>
+    <h1>重置服务器</h1>
     <p class="page-desc">管理服务器数据重置，支持项目重置、选择性重置和全局重置</p>
   </div>
 
   <!-- 项目选择器 -->
   <div class="card">
-    <h2>📦 项目重置</h2>
+    <h2>项目重置</h2>
     <p style="margin-bottom: 16px; color: var(--gray-500);">选择一个项目进行单独重置，仅清除该项目关联的数据：</p>
     
     <div class="form-group">
@@ -18,11 +18,11 @@
         <select id="project-select" onchange="onProjectSelect()" style="min-width: 250px;">
           <option value="">-- 请选择项目 --</option>
           <% (projectStats || []).forEach(function(p) { %>
-            <option value="<%= p.id %>"><%= p.icon || '📦' %> <%= p.name %> (<%= p.totalRecords || 0 %> 条记录)</option>
+            <option value="<%= p.id %>"><%= p.icon || '' %> <%= p.name %> (<%= p.totalRecords || 0 %>条记录)</option>
           <% }); %>
         </select>
         <button type="button" class="btn btn-primary btn-small" id="project-reset-btn" onclick="openProjectResetModal()">
-          🔄 重置选中项目
+           重置选中项目
         </button>
       </div>
       <div id="project-select-status" class="reset-inline-status" style="display:none; margin-top:8px;"></div>
@@ -36,14 +36,14 @@
 
   <!-- 选择性重置 -->
   <div class="card">
-    <h2>🎯 选择性重置</h2>
+    <h2>选择性重置</h2>
     <p style="margin-bottom: 16px; color: var(--gray-500);">选择要重置的数据类型，仅清除选中的数据：</p>
     
     <div class="selective-reset-grid">
       <label class="selective-reset-item">
         <input type="checkbox" name="reset-items" value="users" data-count="<%= globalStats.users %>">
         <div class="selective-reset-content">
-          <span class="selective-reset-icon">👤</span>
+          <span class="selective-reset-icon">用户</span>
           <div>
             <span class="selective-reset-name">用户数据</span>
             <span class="selective-reset-desc">普通用户、权限、关注</span>
@@ -55,7 +55,7 @@
       <label class="selective-reset-item">
         <input type="checkbox" name="reset-items" value="content" data-count="<%= globalStats.content %>">
         <div class="selective-reset-content">
-          <span class="selective-reset-icon">📝</span>
+          <span class="selective-reset-icon">笔记</span>
           <div>
             <span class="selective-reset-name">内容数据</span>
             <span class="selective-reset-desc">文章、页面、评论、草稿</span>
@@ -67,7 +67,7 @@
       <label class="selective-reset-item">
         <input type="checkbox" name="reset-items" value="media" data-count="<%= globalStats.media %>">
         <div class="selective-reset-content">
-          <span class="selective-reset-icon">🖼️</span>
+          <span class="selective-reset-icon">图片</span>
           <div>
             <span class="selective-reset-name">媒体文件</span>
             <span class="selective-reset-desc">上传的图片、文件</span>
@@ -79,7 +79,7 @@
       <label class="selective-reset-item">
         <input type="checkbox" name="reset-items" value="social" data-count="<%= globalStats.social %>">
         <div class="selective-reset-content">
-          <span class="selective-reset-icon">💬</span>
+          <span class="selective-reset-icon">评论</span>
           <div>
             <span class="selective-reset-name">社交数据</span>
             <span class="selective-reset-desc">站内信、通知、点赞、关注</span>
@@ -91,7 +91,7 @@
       <label class="selective-reset-item">
         <input type="checkbox" name="reset-items" value="logs" data-count="<%= globalStats.activity_logs %>">
         <div class="selective-reset-content">
-          <span class="selective-reset-icon">📋</span>
+          <span class="selective-reset-icon">复制</span>
           <div>
             <span class="selective-reset-name">日志数据</span>
             <span class="selective-reset-desc">活动日志、操作记录</span>
@@ -103,7 +103,7 @@
       <label class="selective-reset-item">
         <input type="checkbox" name="reset-items" value="tags" data-count="<%= globalStats.tags + globalStats.content_tags %>">
         <div class="selective-reset-content">
-          <span class="selective-reset-icon">🏷️</span>
+          <span class="selective-reset-icon">标签</span>
           <div>
             <span class="selective-reset-name">标签数据</span>
             <span class="selective-reset-desc">标签、标签关联</span>
@@ -116,18 +116,18 @@
     <div class="selective-reset-summary" id="selective-summary" style="display: none;">
       <span>已选择 <strong id="selected-count">0</strong> 项，共 <strong id="selected-records">0</strong> 条记录</span>
       <button type="button" class="btn btn-warning btn-small" id="selective-reset-btn" onclick="openSelectiveResetModal()">
-        🔄 执行选择性重置
+         执行选择性重置
       </button>
     </div>
   </div>
 
   <div class="alert alert-danger">
-    <strong>⚠️ 危险操作：</strong>以下操作将重置服务器到初始状态，所有业务数据将被清空，仅保留超级管理员账户和网站设置。此操作不可撤销！
+    <strong>危险操作：</strong>以下操作将重置服务器到初始状态，所有业务数据将被清空，仅保留超级管理员账户和网站设置。此操作不可撤销！
   </div>
 
   <!-- 按项目展示数据统计 -->
   <div class="card">
-    <h2>📊 当前数据统计（按模块）</h2>
+    <h2>当前数据统计（按模块）</h2>
     <p style="margin-bottom: 16px; color: var(--gray-500);">以下所有数据将在重置后被清空，总计 <strong style="color: var(--danger-dark);"><%= totalRecords %></strong> 条记录：</p>
     
     <% projectStats.forEach(function(project) { %>
@@ -151,51 +151,51 @@
 
     <!-- 全局数据统计 -->
     <div class="project-stat-block">
-      <h3 style="margin-bottom: 8px; font-size: 16px;">🌐 全局数据</h3>
+      <h3 style="margin-bottom: 8px; font-size: 16px;">全局数据</h3>
       <p style="margin-bottom: 8px; color: var(--gray-500); font-size: 13px;">用户、媒体、活动日志等跨模块数据</p>
       <div class="reset-stats">
         <div class="reset-stat-item">
-          <span class="reset-stat-label">👤 普通用户</span>
+          <span class="reset-stat-label">普通用户</span>
           <span class="reset-stat-value"><%= globalStats.users %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🖼️ 媒体文件</span>
+          <span class="reset-stat-label">媒体文件</span>
           <span class="reset-stat-value"><%= globalStats.media %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📋 活动日志</span>
+          <span class="reset-stat-label">活动日志</span>
           <span class="reset-stat-value"><%= globalStats.activity_logs %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📬 站内信</span>
+          <span class="reset-stat-label">站内信</span>
           <span class="reset-stat-value"><%= globalStats.internal_messages %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🔔 通知</span>
+          <span class="reset-stat-label">通知</span>
           <span class="reset-stat-value"><%= globalStats.notifications %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">❤️ 点赞</span>
+          <span class="reset-stat-label">点赞</span>
           <span class="reset-stat-value"><%= globalStats.content_likes %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">👥 用户关注</span>
+          <span class="reset-stat-label">用户关注</span>
           <span class="reset-stat-value"><%= globalStats.user_follows %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🏷️ 标签</span>
+          <span class="reset-stat-label">标签</span>
           <span class="reset-stat-value"><%= globalStats.tags %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🔗 标签关联</span>
+          <span class="reset-stat-label">标签关联</span>
           <span class="reset-stat-value"><%= globalStats.content_tags %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📝 内容版本</span>
+          <span class="reset-stat-label">内容版本</span>
           <span class="reset-stat-value"><%= globalStats.content_versions %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📄 文章草稿</span>
+          <span class="reset-stat-label">文章草稿</span>
           <span class="reset-stat-value"><%= globalStats.article_drafts %></span>
         </div>
       </div>
@@ -230,7 +230,7 @@
     </div>
     <div class="form-group">
       <label for="admin-password" style="color: var(--danger-dark); font-weight: 600;">
-        🔑 请输入当前管理员密码以确认身份：
+         请输入当前管理员密码以确认身份：
       </label>
       <input type="password" id="admin-password" placeholder="请输入管理员密码" style="border-color: var(--danger-bg); max-width: 300px;">
     </div>
@@ -244,14 +244,14 @@
   <div class="card" style="margin-top: 24px; border-color: var(--danger-bg); background: var(--warning-bg);">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
       <div>
-        <h2 style="color: var(--danger-dark); margin-bottom: 8px;">🔥 完全恢复出厂设置</h2>
+        <h2 style="color: var(--danger-dark); margin-bottom: 8px;">完全恢复出厂设置</h2>
         <p style="color: var(--danger-dark); font-size: 14px;">
           <strong>更彻底的重置方式</strong> — 直接<strong>删除数据库文件</strong>，包括超级管理员账户、网站设置等全部数据。
           重启服务器后自动重建全新数据库。
         </p>
       </div>
       <a href="/admin/reset/factory" class="btn btn-danger" style="padding: 12px 28px; font-weight: 600;">
-        🔥 进入恢复出厂设置
+         进入恢复出厂设置
       </a>
     </div>
   </div>
@@ -261,7 +261,7 @@
 <div id="project-reset-modal" class="modal-overlay" style="display:none;">
   <div class="modal-content">
     <div class="modal-header">
-      <h3>⚠️ 重置项目数据</h3>
+      <h3>重置项目数据</h3>
       <button class="modal-close" onclick="closeProjectResetModal()">&times;</button>
     </div>
     <div class="modal-body">
@@ -275,7 +275,7 @@
       </div>
       <div class="form-group">
         <label style="color: var(--danger-dark); font-weight: 600;">
-          🔑 请输入当前管理员密码以确认身份：
+           请输入当前管理员密码以确认身份：
         </label>
         <input type="password" id="pr-admin-password" placeholder="请输入管理员密码" style="border-color: var(--danger-bg); max-width: 300px;">
       </div>
@@ -292,12 +292,12 @@
 <div id="selective-reset-modal" class="modal-overlay selective-reset-modal" style="display:none;">
   <div class="modal-content">
     <div class="modal-header">
-      <h3>⚠️ 选择性重置</h3>
+      <h3>选择性重置</h3>
       <button class="modal-close" onclick="closeSelectiveResetModal()">&times;</button>
     </div>
     <div class="modal-body">
       <div class="alert alert-danger">
-        <strong>⚠️ 危险操作：</strong>即将重置以下数据，此操作不可撤销！
+        <strong>危险操作：</strong>即将重置以下数据，此操作不可撤销！
       </div>
       
       <div class="selected-items" id="sr-selected-items"></div>
@@ -310,7 +310,7 @@
       </div>
       <div class="form-group">
         <label style="color: var(--danger-dark); font-weight: 600;">
-          🔑 请输入当前管理员密码以确认身份：
+           请输入当前管理员密码以确认身份：
         </label>
         <input type="password" id="sr-admin-password" placeholder="请输入管理员密码" style="border-color: var(--danger-bg); max-width: 300px;">
       </div>
@@ -772,12 +772,12 @@ function openSelectiveResetModal() {
   var totalRecords = 0;
 
   var itemNames = {
-    'users': '👤 用户数据',
-    'content': '📝 内容数据',
-    'media': '🖼️ 媒体文件',
-    'social': '💬 社交数据',
-    'logs': '📋 日志数据',
-    'tags': '🏷️ 标签数据'
+    'users': ' 用户数据',
+    'content': ' 内容数据',
+    'media': ' 媒体文件',
+    'social': ' 社交数据',
+    'logs': ' 日志数据',
+    'tags': ' 标签数据'
   };
 
   checkboxes.forEach(function(cb) {
@@ -854,7 +854,7 @@ function executeSelectiveReset() {
   var resetBtn = document.getElementById('sr-confirm-btn');
   resetBtn.disabled = true;
   resetBtn.textContent = '重置中...';
-  setInlineStatus('sr-modal-status', '⏳ 正在执行选择性重置，请稍候...', 'info');
+  setInlineStatus('sr-modal-status', ' 正在执行选择性重置，请稍候...', 'info');
 
   fetch('/admin/reset/selective', {
     method: 'POST',
@@ -874,22 +874,22 @@ function executeSelectiveReset() {
     resetBtn.disabled = false;
     resetBtn.textContent = '执行重置';
     if (data.success) {
-      notifyUser('✅ 选择性重置成功：' + (data.message || ''), 'success');
-      setInlineStatus('sr-modal-status', '✅ 选择性重置成功：' + (data.message || ''), 'success');
+      notifyUser(' 选择性重置成功：' + (data.message || ''), 'success');
+      setInlineStatus('sr-modal-status', ' 选择性重置成功：' + (data.message || ''), 'success');
       closeSelectiveResetModal();
       checkboxes.forEach(function(cb) { cb.checked = false; });
       updateSelectiveSummary();
       loadProjectsForSelect(currentProjectId);
     } else {
-      setInlineStatus('sr-modal-status', '❌ 重置失败：' + (data.error || '未知错误'), 'error');
-      notifyUser('❌ 重置失败：' + (data.error || '未知错误'), 'error');
+      setInlineStatus('sr-modal-status', ' 重置失败：' + (data.error || '未知错误'), 'error');
+      notifyUser(' 重置失败：' + (data.error || '未知错误'), 'error');
     }
   })
   .catch(function(err) {
     resetBtn.disabled = false;
     resetBtn.textContent = '执行重置';
-    setInlineStatus('sr-modal-status', '❌ 网络错误：' + err.message, 'error');
-    notifyUser('❌ 网络错误：' + err.message, 'error');
+    setInlineStatus('sr-modal-status', ' 网络错误：' + err.message, 'error');
+    notifyUser(' 网络错误：' + err.message, 'error');
   });
 }
 
@@ -908,7 +908,7 @@ function loadProjectsForSelect(selectedId) {
         data.projects.forEach(function(p) {
           var opt = document.createElement('option');
           opt.value = p.id;
-          opt.textContent = (p.icon || '📦') + ' ' + p.name + ' (' + (p.totalRecords || 0) + ' 条记录)';
+          opt.textContent = (p.icon || '') + ' ' + p.name + ' (' + (p.totalRecords || 0) + ' 条记录)';
           if (selectedId && p.id === selectedId) matched = true;
           select.appendChild(opt);
         });
@@ -958,7 +958,7 @@ function openProjectResetModal() {
   var select = document.getElementById('project-select');
   var selectedId = (select && select.value) || currentProjectId;
   if (!selectedId) {
-    setInlineStatus('project-select-status', '⚠️ 请先在下拉列表中选择一个要重置的项目', 'warning');
+    setInlineStatus('project-select-status', ' 请先在下拉列表中选择一个要重置的项目', 'warning');
     notifyUser('请先选择一个项目', 'warning');
     if (select) select.focus();
     return;
@@ -967,7 +967,7 @@ function openProjectResetModal() {
 
   var project = allProjects.find(function(p) { return p.id === currentProjectId; });
   if (!project) {
-    setInlineStatus('project-select-status', '⚠️ 项目信息加载中，请稍后再试或刷新页面', 'warning');
+    setInlineStatus('project-select-status', ' 项目信息加载中，请稍后再试或刷新页面', 'warning');
     loadProjectsForSelect(currentProjectId);
     return;
   }
@@ -982,7 +982,7 @@ function openProjectResetModal() {
   prBtn.textContent = '执行重置';
   setInlineStatus('pr-modal-status', '输入「确认重置」并填写当前管理员密码后点击「执行重置」', 'info');
 
-  document.getElementById('pr-modal-alert').innerHTML = '<strong>⚠️ 危险操作：</strong>即将重置项目「<strong>' + escapeHtml(project.name) + '</strong>」的所有数据，此操作不可撤销！';
+  document.getElementById('pr-modal-alert').innerHTML = '<strong>危险操作：</strong>即将重置项目「<strong>' + escapeHtml(project.name) + '</strong>」的所有数据，此操作不可撤销！';
 
   var statsDiv = document.getElementById('pr-modal-stats');
   var html = '';
@@ -1036,7 +1036,7 @@ function executeProjectReset() {
   var resetBtn = document.getElementById('pr-confirm-btn');
   resetBtn.disabled = true;
   resetBtn.textContent = '重置中...';
-  setInlineStatus('pr-modal-status', '⏳ 正在重置项目数据，请稍候...', 'info');
+  setInlineStatus('pr-modal-status', ' 正在重置项目数据，请稍候...', 'info');
 
   fetch('/admin/projects/api/' + encodeURIComponent(resetProjectId) + '/reset', {
     method: 'POST',
@@ -1059,20 +1059,20 @@ function executeProjectReset() {
       var extra = (data.failedTables && data.failedTables.length)
         ? '（部分表跳过：' + data.failedTables.map(function(x) { return x.table; }).join(', ') + '）'
         : '';
-      notifyUser('✅ 项目重置成功：' + (data.message || '') + extra, data.failedTables && data.failedTables.length ? 'warning' : 'success');
-      setInlineStatus('project-select-status', '✅ 项目重置成功：' + (data.message || '') + extra, data.failedTables && data.failedTables.length ? 'warning' : 'success');
+      notifyUser(' 项目重置成功：' + (data.message || '') + extra, data.failedTables && data.failedTables.length ? 'warning' : 'success');
+      setInlineStatus('project-select-status', ' 项目重置成功：' + (data.message || '') + extra, data.failedTables && data.failedTables.length ? 'warning' : 'success');
       closeProjectResetModal();
       loadProjectsForSelect(resetProjectId);
     } else {
-      setInlineStatus('pr-modal-status', '❌ 重置失败：' + (data.error || '未知错误'), 'error');
-      notifyUser('❌ 重置失败：' + (data.error || '未知错误'), 'error');
+      setInlineStatus('pr-modal-status', ' 重置失败：' + (data.error || '未知错误'), 'error');
+      notifyUser(' 重置失败：' + (data.error || '未知错误'), 'error');
     }
   })
   .catch(function(err) {
     resetBtn.disabled = false;
     resetBtn.textContent = '执行重置';
-    setInlineStatus('pr-modal-status', '❌ 网络错误：' + err.message, 'error');
-    notifyUser('❌ 网络错误：' + err.message, 'error');
+    setInlineStatus('pr-modal-status', ' 网络错误：' + err.message, 'error');
+    notifyUser(' 网络错误：' + err.message, 'error');
   });
 }
 
@@ -1110,8 +1110,8 @@ function executeServerReset() {
 
   if (!globalResetArmed) {
     globalResetArmed = true;
-    setInlineStatus('global-reset-status', '⚠️ 此操作将清空全部业务数据且不可撤销！请在 8 秒内再次点击按钮确认执行。', 'warning');
-    if (resetBtn) resetBtn.textContent = '⚠️ 再次点击确认执行全局重置';
+    setInlineStatus('global-reset-status', ' 此操作将清空全部业务数据且不可撤销！请在 8 秒内再次点击按钮确认执行。', 'warning');
+    if (resetBtn) resetBtn.textContent = ' 再次点击确认执行全局重置';
     if (globalResetArmTimer) clearTimeout(globalResetArmTimer);
     globalResetArmTimer = setTimeout(function() {
       disarmGlobalReset();
@@ -1128,7 +1128,7 @@ function executeServerReset() {
     resetBtn.dataset.busy = '1';
     resetBtn.textContent = '重置中...';
   }
-  setInlineStatus('global-reset-status', '⏳ 正在重置服务器数据，请勿关闭或刷新页面...', 'info');
+  setInlineStatus('global-reset-status', ' 正在重置服务器数据，请勿关闭或刷新页面...', 'info');
 
   fetch('/admin/reset/execute', {
     method: 'POST',
@@ -1151,13 +1151,13 @@ function executeServerReset() {
       resetBtn.textContent = '执行重置';
     }
     if (data.success) {
-      notifyUser('✅ 服务器重置成功，正在返回仪表盘...', 'success');
-      setInlineStatus('global-reset-status', '✅ 服务器重置成功，正在跳转仪表盘...', 'success');
+      notifyUser(' 服务器重置成功，正在返回仪表盘...', 'success');
+      setInlineStatus('global-reset-status', ' 服务器重置成功，正在跳转仪表盘...', 'success');
       setTimeout(function() { window.location.href = '/admin'; }, 600);
     } else {
       if (overlay) overlay.style.display = 'none';
-      setInlineStatus('global-reset-status', '❌ 重置失败：' + (data.error || '未知错误'), 'error');
-      notifyUser('❌ 重置失败：' + (data.error || '未知错误'), 'error');
+      setInlineStatus('global-reset-status', ' 重置失败：' + (data.error || '未知错误'), 'error');
+      notifyUser(' 重置失败：' + (data.error || '未知错误'), 'error');
     }
   })
   .catch(function(err) {
@@ -1167,8 +1167,8 @@ function executeServerReset() {
       resetBtn.disabled = false;
       resetBtn.textContent = '执行重置';
     }
-    setInlineStatus('global-reset-status', '❌ 网络错误：' + err.message, 'error');
-    notifyUser('❌ 网络错误：' + err.message, 'error');
+    setInlineStatus('global-reset-status', ' 网络错误：' + err.message, 'error');
+    notifyUser(' 网络错误：' + err.message, 'error');
   });
 }
 </script>

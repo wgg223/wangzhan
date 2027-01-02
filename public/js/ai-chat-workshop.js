@@ -98,7 +98,7 @@
     }).catch(function (err) {
       toast(err.message || '生成失败', 'error');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = '✨ 一句话生成完整卡'; }
+      if (btn) { btn.disabled = false; btn.textContent = ' 一句话生成完整卡'; }
     });
   }
 
@@ -119,7 +119,7 @@
     }).catch(function (err) {
       toast(err.message || '改卡失败', 'error');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = '🪄 AI 局部改卡 (Diff)'; }
+      if (btn) { btn.disabled = false; btn.textContent = ' AI 局部改卡 (Diff)'; }
     });
   }
 
@@ -237,24 +237,24 @@
         try { reviews = JSON.parse(ch.reviews_json || '{}'); } catch (e) { reviews = {}; }
         var revHtml = (reviews.public_reader || reviews.veteran_reader || reviews.pro_author)
           ? '<div class="ac-nw-reviews">' +
-            '<div><strong>🍿 大众读者：</strong>' + esc(reviews.public_reader || '') + '</div>' +
-            '<div><strong>🧐 资深书虫：</strong>' + esc(reviews.veteran_reader || '') + '</div>' +
-            '<div><strong>✒️ 专业作者：</strong>' + esc(reviews.pro_author || '') + '</div>' +
+            '<div><strong>大众读者：</strong>' + esc(reviews.public_reader || '') + '</div>' +
+            '<div><strong>资深书虫：</strong>' + esc(reviews.veteran_reader || '') + '</div>' +
+            '<div><strong>专业作者：</strong>' + esc(reviews.pro_author || '') + '</div>' +
             '</div>'
           : '';
         return '<div class="ac-nw-chapter">' +
           '<div class="ac-nw-chap-head"><strong>第 ' + ch.chapter_number + ' 章 · ' + esc(ch.title) + '</strong><span>' + (ch.word_count || 0) + ' 字</span>' +
-          '<button type="button" class="ac-btn ac-btn-xs ac-nw-review-btn" data-chap-id="' + ch.id + '">🎭 三视角书评</button></div>' +
+          '<button type="button" class="ac-btn ac-btn-xs ac-nw-review-btn" data-chap-id="' + ch.id + '">三视角书评</button></div>' +
           '<div class="ac-nw-chap-body">' + esc(String(ch.content || '').slice(0, 600)) + (String(ch.content || '').length > 600 ? '…' : '') + '</div>' +
           revHtml + '</div>';
       }).join('');
 
       var pubBtn = canPublish
-        ? '<button type="button" class="ac-btn ac-btn-xs ac-btn-primary ac-nw-pub-btn" data-proj-id="' + p.id + '">📚 一键发布到 /novels</button>'
-        : '<a class="ac-btn ac-btn-xs" href="/permissions/apply?perm=novels.create" target="_blank">🔒 申请小说发布权限</a>';
+        ? '<button type="button" class="ac-btn ac-btn-xs ac-btn-primary ac-nw-pub-btn" data-proj-id="' + p.id + '">一键发布到 /novels</button>'
+        : '<a class="ac-btn ac-btn-xs" href="/permissions/apply?perm=novels.create" target="_blank">申请小说发布权限</a>';
 
       return '<div class="ac-nw-project">' +
-        '<div class="ac-nw-proj-head"><strong>📖 ' + esc(p.title) + '</strong><div style="display:flex;gap:6px;">' + pubBtn + '</div></div>' +
+        '<div class="ac-nw-proj-head"><strong> ' + esc(p.title) + '</strong><div style="display:flex;gap:6px;">' + pubBtn + '</div></div>' +
         chHtml + '</div>';
     }).join('');
 
@@ -311,7 +311,7 @@
     }).catch(function (err) {
       toast(err.message || '提炼失败', 'error');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = '✨ 提炼对话为小说章节'; }
+      if (btn) { btn.disabled = false; btn.textContent = ' 提炼对话为小说章节'; }
     });
   }
 
@@ -340,7 +340,7 @@
       }
       toast('已生成 16 位提取码：' + d.pack_code, 'success');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = '☁️ 生成 16 位提取码'; }
+      if (btn) { btn.disabled = false; btn.textContent = ' 生成 16 位提取码'; }
     });
   }
 

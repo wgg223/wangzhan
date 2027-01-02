@@ -327,7 +327,7 @@
       + '<div class="ss-field"><label>' + escapeHtml(opts.reasonLabel || '理由') + '</label>'
       + '<textarea id="applyReason" rows="3" maxlength="500"></textarea></div>';
     openModal({
-      title: '🔓 申请权限',
+      title: ' 申请权限',
       body: bodyHtml,
       actions: [
         { label: '取消', className: '' },

@@ -4,7 +4,7 @@
   <a href="/admin/image-share" style="color: var(--primary);">← 返回图片分享管理</a>
 </div>
 
-<h2 style="margin-bottom: 20px;">🖼️ 图片管理</h2>
+<h2 style="margin-bottom: 20px;">图片管理</h2>
 
 <div style="display: flex; gap: 5px; margin-bottom: 20px; border-bottom: 2px solid var(--gray-100); padding-bottom: 10px;">
   <a href="/admin/image-share/images" style="padding: 8px 16px; border-radius: 6px 6px 0 0; color: <%= !currentStatus && currentStatus !== '0' ? 'var(--bg-card)' : 'var(--text-secondary)' %>; background: <%= !currentStatus && currentStatus !== '0' ? 'var(--primary)' : 'transparent' %>; text-decoration: none;">全部</a>
@@ -98,7 +98,7 @@
   </table>
 <% } else { %>
   <div style="text-align: center; padding: 50px; color: var(--text-muted); background: var(--bg-card); border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-    <div style="font-size: 48px; margin-bottom: 15px;">🖼️</div>
+    <div style="font-size: 48px; margin-bottom: 15px;">图片</div>
     <p>暂无图片</p>
   </div>
 <% } %>
@@ -118,15 +118,15 @@
         <div style="display: flex; gap: 10px; flex-wrap: wrap;">
           <label style="display: flex; align-items: center; gap: 6px; padding: 8px 16px; border: 2px solid var(--border-color); border-radius: 8px; cursor: pointer; transition: all 0.2s;" onclick="document.getElementById('visPublic').checked=true;toggleVisOptions()" id="labelPublic">
             <input type="radio" name="visibility" value="public" id="visPublic" onchange="toggleVisOptions()" style="accent-color: var(--primary);">
-            <span>🌐 公开</span>
+            <span>公开</span>
           </label>
           <label style="display: flex; align-items: center; gap: 6px; padding: 8px 16px; border: 2px solid var(--border-color); border-radius: 8px; cursor: pointer; transition: all 0.2s;" onclick="document.getElementById('visPrivate').checked=true;toggleVisOptions()" id="labelPrivate">
             <input type="radio" name="visibility" value="private" id="visPrivate" onchange="toggleVisOptions()" style="accent-color: var(--primary);">
-            <span>🔒 仅自己</span>
+            <span>仅自己</span>
           </label>
           <label style="display: flex; align-items: center; gap: 6px; padding: 8px 16px; border: 2px solid var(--border-color); border-radius: 8px; cursor: pointer; transition: all 0.2s;" onclick="document.getElementById('visSelected').checked=true;toggleVisOptions()" id="labelSelected">
             <input type="radio" name="visibility" value="selected" id="visSelected" onchange="toggleVisOptions()" style="accent-color: var(--primary);">
-            <span>👥 指定用户</span>
+            <span>指定用户</span>
           </label>
         </div>
       </div>

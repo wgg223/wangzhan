@@ -64,12 +64,12 @@
 
   function badges(card) {
     var out = [];
-    if (card.is_blocked) out.push('<span class="ch-badge ch-badge-blocked" title="' + esc(card.block_reason || '已被管理员屏蔽，仅你可见') + '">⛔ 已屏蔽</span>');
+    if (card.is_blocked) out.push('<span class="ch-badge ch-badge-blocked" title="' + esc(card.block_reason || '已被管理员屏蔽，仅你可见') + '">已屏蔽</span>');
     if (card.is_official) out.push('<span class="ch-badge ch-badge-official">官方</span>');
     if (card.source_type === 'hub') out.push('<span class="ch-badge ch-badge-hub">广场导入</span>');
     else if (card.is_shared && !card.is_official) out.push('<span class="ch-badge ch-badge-shared">已分享</span>');
-    if (card.has_book) out.push('<span class="ch-badge ch-badge-book">📖 ' + esc(card.book_entries || 0) + '</span>');
-    if (card.alternate_count) out.push('<span class="ch-badge ch-badge-alt">💬 ' + esc(card.alternate_count) + '</span>');
+    if (card.has_book) out.push('<span class="ch-badge ch-badge-book"> ' + esc(card.book_entries || 0) + '</span>');
+    if (card.alternate_count) out.push('<span class="ch-badge ch-badge-alt"> ' + esc(card.alternate_count) + '</span>');
     return out.join('');
   }
 
@@ -92,7 +92,7 @@
           '<div class="ch-card-meta">' +
             '<span class="ch-card-cat">' + esc(catLabel(c.category)) + '</span>' +
             (c.creator ? '<span class="ch-card-creator">by ' + esc(c.creator) + '</span>' : '') +
-            '<span class="ch-card-stats">⬇ ' + esc(c.import_count || 0) + ' · 👀 ' + esc(c.view_count || 0) + '</span>' +
+            '<span class="ch-card-stats"> ' + esc(c.import_count || 0) + ' · ' + esc(c.view_count || 0) + '</span>' +
           '</div>' +
         '</div>' +
       '</article>';
@@ -233,17 +233,17 @@
           (c.creator ? '<span>作者：' + esc(c.creator) + '</span>' : '') +
           (c.character_version ? '<span>版本：' + esc(c.character_version) + '</span>' : '') +
           (c.license ? '<span>许可：' + esc(c.license) + '</span>' : '') +
-          '<span>⬇ ' + esc(c.import_count || 0) + ' 次导入 · 👀 ' + esc(c.view_count || 0) + ' 次浏览</span>' +
+          '<span> ' + esc(c.import_count || 0) + ' 次导入 · ' + esc(c.view_count || 0) + ' 次浏览</span>' +
         '</div>' +
       '</div></div>';
 
     if (c.is_blocked) {
-      html += '<div class="ch-detail-lock ch-detail-blocked">⛔ 该角色卡已被管理员屏蔽，仅上传者本人可见。' +
+      html += '<div class="ch-detail-lock ch-detail-blocked">该角色卡已被管理员屏蔽，仅上传者本人可见。' +
         (c.block_reason ? '<br>原因：' + esc(c.block_reason) : '') + '</div>';
     }
 
     if (c.need_login) {
-      html += '<div class="ch-detail-lock">🔒 登录后可查看完整设定、世界书与开场白，并导入到你的聊天。</div>';
+      html += '<div class="ch-detail-lock">登录后可查看完整设定、世界书与开场白，并导入到你的聊天。</div>';
       html += fieldBlock('简介', c.description);
       if (c.personality_preview) html += fieldBlock('性格（预览）', c.personality_preview);
       if (c.scenario_preview) html += fieldBlock('场景（预览）', c.scenario_preview);
@@ -265,7 +265,7 @@
       if (c.world_book && c.world_book.entries && c.world_book.entries.length) {
         var wbTotal = c.world_book.entries.length;
         var wbHint = wbTotal > 40 ? ('（共 ' + wbTotal + ' 条，此处预览前 40 条，导入后全部 ' + wbTotal + ' 条均完整生效）') : ('（' + wbTotal + ' 条）');
-        html += '<div class="ch-detail-field"><h4>📖 世界书：' + esc(c.world_book.name || '') + wbHint + '</h4>' +
+        html += '<div class="ch-detail-field"><h4>世界书：' + esc(c.world_book.name || '') + wbHint + '</h4>' +
           '<div class="ch-detail-text">' + c.world_book.entries.slice(0, 40).map(function (e) {
           return '<div class="ch-book-line"><b>' + esc(e.key || '（常驻）') + '</b> ' + esc((e.comment || e.content || '').slice(0, 80)) + '</div>';
         }).join('') + (wbTotal > 40 ? '<div class="ch-book-line" style="opacity:.7;">… 其余 ' + (wbTotal - 40) + ' 条条目将在导入与对话中完整加载</div>' : '') + '</div></div>';
@@ -289,13 +289,13 @@
         encodeURIComponent(location.pathname + location.search) + '">登录 / 注册</a>';
     } else if (canImport) {
       foot += '<span class="ac-modal-hint">导入后仅站内可用，不支持导出</span><span style="flex:1"></span>';
-      foot += '<button type="button" class="ch-btn ch-btn-primary" id="chImportBtn">⬇ 导入到我的角色卡</button>';
+      foot += '<button type="button" class="ch-btn ch-btn-primary" id="chImportBtn">导入到我的角色卡</button>';
     } else {
       foot += '<span class="ac-modal-hint">你没有 AI 聊天权限，无法导入</span>';
     }
     // 管理员治理操作（屏蔽 / 下架 / 删除）
     if (canManage) {
-      foot += '<span class="ch-admin-sep" title="管理员治理">🛡️</span>' +
+      foot += '<span class="ch-admin-sep" title="管理员治理"></span>' +
         '<button type="button" class="ch-btn ch-btn-ghost" id="chAdminBlock">' + (c.is_blocked ? '解除屏蔽' : '屏蔽') + '</button>' +
         '<button type="button" class="ch-btn ch-btn-ghost" id="chAdminTakedown" title="用户卡取消分享；官方卡取消官方标记">下架</button>' +
         '<button type="button" class="ch-btn ch-btn-danger" id="chAdminDelete">删除</button>';
@@ -366,7 +366,7 @@
       closeDetail();
       if (state.scope === 'imported' || state.scope === 'mine') loadCards();
     }).catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = '⬇ 导入到我的角色卡'; }
+      if (btn) { btn.disabled = false; btn.textContent = ' 导入到我的角色卡'; }
       if (typeof showToast === 'function') showToast(err.message, 'error');
     });
   }
@@ -446,7 +446,7 @@
   function refreshUploadHint() {
     if (uploadHint) {
       uploadHint.textContent = canManage
-        ? '🛡️ 管理员批量上传：单次最多 ' + uploadLimit() + ' 个文件，入库后作为「官方卡」全站可见（同名自动跳过）。'
+        ? ' 管理员批量上传：单次最多 ' + uploadLimit() + ' 个文件，入库后作为「官方卡」全站可见（同名自动跳过）。'
         : '上传到你自己的角色卡：单次最多 ' + uploadLimit() + ' 个文件，默认私有，可在卡片详情里分享到广场。';
     }
     if (uploadFootHint) {
@@ -509,7 +509,7 @@
         var d = json.data || {};
         if (uploadResult) {
           uploadResult.hidden = false;
-          var lines = ['✅ ' + (json.message || ('已上传 ' + (d.imported || 0) + ' 张'))];
+          var lines = [' ' + (json.message || ('已上传 ' + (d.imported || 0) + ' 张'))];
           (d.created || []).forEach(function (c) {
             var extra = [];
             if (c.bookEntries) extra.push('世界书 ' + c.bookEntries + ' 条');
@@ -517,7 +517,7 @@
             if (c.hasMediaExt) extra.push('含扩展媒体/正则');
             if (extra.length) lines.push('• ' + c.name + '：' + extra.join('、'));
           });
-          (d.errors || []).forEach(function (e) { lines.push('⚠️ ' + e); });
+          (d.errors || []).forEach(function (e) { lines.push(' ' + e); });
           uploadResult.innerHTML = lines.map(function (l) { return '<div>' + esc(l) + '</div>'; }).join('');
         }
         if (typeof showToast === 'function') showToast(json.message || '上传完成', 'success');

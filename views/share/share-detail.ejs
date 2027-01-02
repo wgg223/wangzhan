@@ -51,14 +51,14 @@
           <h1><%= title %></h1>
           <% if (description) { %><div class="desc"><%= description %></div><% } %>
           <div class="meta">
-            <span>👤 <%= ownerName %></span>
-            <span>👁 <%= share.view_count %> 次查看</span>
-            <span>⬇ <%= share.download_count %> 次下载</span>
+            <span>用户<%= ownerName %></span>
+            <span>查看<%= share.view_count %> 次查看</span>
+            <span> <%= share.download_count %>次下载</span>
           </div>
         </div>
         <div class="actions">
           <% if (user) { %>
-            <a class="btn btn-primary" href="<%= downloadUrl %>">⬇ 下载图片</a>
+            <a class="btn btn-primary" href="<%= downloadUrl %>">下载图片</a>
           <% } else { %>
             <a class="btn btn-primary" href="/auth/frontend/login?returnTo=<%= encodeURIComponent(pageUrl) %>">登录后下载</a>
           <% } %>
@@ -68,7 +68,7 @@
     <% } else { %>
       <div class="card">
         <div class="gone">
-          <i>🔒</i>
+          <i>锁定</i>
           <h2>内容已下架或链接失效</h2>
           <p>该分享链接不存在、已被停用，或内容未通过审核</p>
         </div>

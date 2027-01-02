@@ -3,8 +3,8 @@
  * - 主流工作流模板库（5 套一键套用模板）
  * - Ctrl+K / Cmd+K 快速命令与节点定位面板
  * - 框选双图左右滑动对比弹窗（Compare Split）
- * - 一键「✨ 生成 2 个变体」扇形展开连线
- * - 一键「🎨 4 风格对比矩阵」并排横向测评
+ * - 一键「 生成 2 个变体」扇形展开连线
+ * - 一键「 4 风格对比矩阵」并排横向测评
  */
 (function () {
   'use strict';
@@ -78,7 +78,7 @@
   var TEMPLATES = [
     {
       id: 'basic-t2i',
-      icon: '🚀',
+      icon: '',
       name: '文生图基础流',
       desc: '最简洁的 Text 提示词 → Image 结果工作流，适合快速验证创意。',
       meta: '2 个节点 · 1 条连线',
@@ -90,7 +90,7 @@
     },
     {
       id: 'multi-ref-fusion',
-      icon: '🎭',
+      icon: '',
       name: '多参考图风格融合',
       desc: '2 张参考图汇聚至同一条融合提示词节点，一键实现主体+画风融合。',
       meta: '5 个节点 · 含分组框',
@@ -109,7 +109,7 @@
     },
     {
       id: 'character-turnaround',
-      icon: '🧍',
+      icon: '',
       name: '角色多视角延展',
       desc: '以 1 张角色参考图为源，扇形拓展正面特写、全身侧面、动态半身三条分支。',
       meta: '7 个节点 · 6 条连线',
@@ -130,7 +130,7 @@
     },
     {
       id: 'ecommerce-matrix',
-      icon: '🛍️',
+      icon: '',
       name: '电商/海报视觉探索',
       desc: '同一产品描述快速衍生「摄影写实 / 3D 渲染 / 扁平插画」三种商业风格分支。',
       meta: '5 个节点 · 含评审便签',
@@ -147,7 +147,7 @@
     },
     {
       id: 'review-board',
-      icon: '📋',
+      icon: '',
       name: '灵感与协作评审看板',
       desc: '双分区 Group 看板（「参考收集」「待评审成图」）配合便签，适合团队共创。',
       meta: '4 个节点 · 协作排版',
@@ -180,7 +180,7 @@
     var dialog = document.createElement('div');
     dialog.className = 'acp-dialog';
     dialog.innerHTML =
-      '<div class="acp-head"><h3 class="acp-title">🧩 主流工作流模板库</h3>' +
+      '<div class="acp-head"><h3 class="acp-title"> 主流工作流模板库</h3>' +
       '<button type="button" class="acp-close" aria-label="关闭">×</button></div>' +
       '<div class="acp-body"><div class="acp-tpl-grid"></div></div>';
     mask.appendChild(dialog);
@@ -313,8 +313,8 @@
     var items = [];
 
     var commands = [
-      { kind: 'cmd', badge: '命令', label: '🧩 打开工作流模板库', run: function () { openTemplatesModal(); } },
-      { kind: 'cmd', badge: '命令', label: '✎ 添加评审便签（Note）', run: function () { api.addNodeExternal('note'); } },
+      { kind: 'cmd', badge: '命令', label: '打开工作流模板库', run: function () { openTemplatesModal(); } },
+      { kind: 'cmd', badge: '命令', label: '添加评审便签（Note）', run: function () { api.addNodeExternal('note'); } },
       { kind: 'cmd', badge: '命令', label: '▭ 添加分组框（Group）', run: function () { api.addNodeExternal('group'); } },
       { kind: 'cmd', badge: '命令', label: '▭ 将选中节点打包为分组框', run: function () { api.wrapSelectionInGroup(); } },
       {
@@ -492,10 +492,10 @@
     var src = e && e.detail && e.detail.node;
     if (!src || !src.prompt) return toast('源节点缺少提示词，无法生成风格矩阵', 'error');
     runBranchGeneration(src, [
-      { label: '📷 摄影写实', prompt: src.prompt + ', professional photography, photorealistic, 8k', style: 'photo' },
-      { label: '🎨 数字插画', prompt: src.prompt + ', digital illustration, vibrant colors, highly detailed', style: 'illustration' },
-      { label: '🧊 3D 渲染', prompt: src.prompt + ', 3D render, octane render, cinematic lighting', style: '3d' },
-      { label: '🌸 动漫风格', prompt: src.prompt + ', anime style, beautiful detailed, studio quality', style: 'anime' }
+      { label: '摄影写实', prompt: src.prompt + ', professional photography, photorealistic, 8k', style: 'photo' },
+      { label: '数字插画', prompt: src.prompt + ', digital illustration, vibrant colors, highly detailed', style: 'illustration' },
+      { label: '3D 渲染', prompt: src.prompt + ', 3D render, octane render, cinematic lighting', style: '3d' },
+      { label: '动漫风格', prompt: src.prompt + ', anime style, beautiful detailed, studio quality', style: 'anime' }
     ]);
   });
 

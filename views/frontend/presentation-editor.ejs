@@ -34,11 +34,11 @@
         <div class="ss-subinfo">
           <span id="ssSaveStatus" class="ss-save-status">加载中…</span>
           <span class="ss-meta">v<%= doc.doc_version || 0 %></span>
-          <span class="ss-badge" style="background:#fff7ed;color:#c2410c">📽️ 演示文稿</span>
+          <span class="ss-badge" style="background:#fff7ed;color:#c2410c">演示文稿</span>
           <span class="ss-meta" id="pptSlideCount"></span>
-          <% if (doc.is_locked) { %><span class="ss-badge ss-badge-locked">🔒 已锁定</span><% } %>
-          <% if (doc.is_public_read) { %><span class="ss-badge ss-badge-public">🌐 公开只读</span><% } %>
-          <% if (permLevel >= 3) { %><span class="ss-badge ss-badge-edit">可编辑</span><% } else if (permLevel >= 2) { %><span class="ss-badge ss-badge-comment">可评论</span><% } else { %><span class="ss-badge ss-badge-view">👁️ 只读</span><% } %>
+          <% if (doc.is_locked) { %><span class="ss-badge ss-badge-locked">已锁定</span><% } %>
+          <% if (doc.is_public_read) { %><span class="ss-badge ss-badge-public">公开只读</span><% } %>
+          <% if (permLevel >= 3) { %><span class="ss-badge ss-badge-edit">可编辑</span><% } else if (permLevel >= 2) { %><span class="ss-badge ss-badge-comment">可评论</span><% } else { %><span class="ss-badge ss-badge-view">只读</span><% } %>
         </div>
       </div>
     </div>
@@ -46,18 +46,18 @@
     <div class="ss-appbar-center" id="ssPresenceBar" title="在线协作者"></div>
 
     <div class="ss-appbar-right">
-      <button type="button" class="ss-btn ss-btn-primary" id="btnPptShow" title="从当前页放映（F5）">▶ 放映</button>
-      <button type="button" class="ss-btn" id="btnPptShowPresenter" title="演讲者视图（Shift+F5）">🗣 演讲者视图</button>
-      <button type="button" class="ss-btn" id="btnPptRehearse" title="排练计时：记录每页停留时长并写回文档">🎗 排练</button>
-      <button type="button" class="ss-btn" id="btnSsSave" hidden>💾 保存</button>
-      <button type="button" class="ss-btn" id="btnSsVersions" title="历史版本">🕘 版本</button>
+      <button type="button" class="ss-btn ss-btn-primary" id="btnPptShow" title="从当前页放映（F5）">放映</button>
+      <button type="button" class="ss-btn" id="btnPptShowPresenter" title="演讲者视图（Shift+F5）">演讲者视图</button>
+      <button type="button" class="ss-btn" id="btnPptRehearse" title="排练计时：记录每页停留时长并写回文档">排练</button>
+      <button type="button" class="ss-btn" id="btnSsSave" hidden>保存</button>
+      <button type="button" class="ss-btn" id="btnSsVersions" title="历史版本">版本</button>
       <% if (canManage) { %>
-      <button type="button" class="ss-btn" id="btnSsShare" title="分享 / 嵌入">🔗 分享</button>
-      <button type="button" class="ss-btn" id="btnSsPerms" title="文档权限管理">🔐 权限</button>
+      <button type="button" class="ss-btn" id="btnSsShare" title="分享 / 嵌入">分享</button>
+      <button type="button" class="ss-btn" id="btnSsPerms" title="文档权限管理">权限</button>
       <% } else if (permLevel === 1) { %>
-      <button type="button" class="ss-btn" id="btnSsApplyPerm" title="申请更高权限">🔓 申请权限</button>
+      <button type="button" class="ss-btn" id="btnSsApplyPerm" title="申请更高权限">申请权限</button>
       <% } %>
-      <button type="button" class="ss-btn" id="btnSsExport" title="导出演示文稿">⬇️ 导出</button>
+      <button type="button" class="ss-btn" id="btnSsExport" title="导出演示文稿">导出</button>
       <div class="ss-user-chip">
         <img src="<%= user.avatar || '/assets/images/default-avatar.png' %>" alt="" class="ss-user-avatar">
         <span class="ss-user-name"><%= user.nickname || user.username %></span>

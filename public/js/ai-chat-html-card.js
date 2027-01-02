@@ -71,7 +71,7 @@
     bar.hidden = false;
     var label = pendingState.label ? (pendingState.label + ' · ') : '';
     bar.innerHTML =
-      '<span class="ac-pending-badge">⚡ 卡片交互</span>' +
+      '<span class="ac-pending-badge">卡片交互</span>' +
       '<span class="ac-pending-text" title="' + esc(pendingState.command) + '">' + esc(label + pendingState.command) + '</span>' +
       '<span class="ac-pending-tip">点发送生效</span>' +
       '<button type="button" class="ac-pending-cancel" id="acPendingCardCancel" title="取消挂起指令" aria-label="取消">×</button>';
@@ -437,7 +437,7 @@
       var cmd = selectedCard.command || ('我选择从「' + selectedCard.title + '」开始。');
       setPendingInteraction(cmd, selectedCard.title);
       confirmBtn.classList.add('is-confirmed');
-      confirmBtn.textContent = '✓ 已挂起：' + selectedCard.title + '（请点发送）';
+      confirmBtn.textContent = ' 已挂起：' + selectedCard.title + '（请点发送）';
       showToastMsg('已挂起「' + selectedCard.title + '」，点击聊天栏发送生效', 'success');
     });
 
@@ -510,7 +510,7 @@
     if (unmuteBtn && video) {
       unmuteBtn.addEventListener('click', function () {
         video.muted = !video.muted;
-        unmuteBtn.textContent = video.muted ? '🔇 开启声音' : '🔊 已开声';
+        unmuteBtn.textContent = video.muted ? ' 开启声音' : ' 已开声';
       });
     }
     if (video) {
@@ -564,7 +564,7 @@
     video.src = url;
     video.muted = true;
     video.playsInline = true;
-    if (unmuteBtn) unmuteBtn.textContent = '🔇 开启声音';
+    if (unmuteBtn) unmuteBtn.textContent = ' 开启声音';
 
     overlay.hidden = false;
     requestAnimationFrame(function () { overlay.classList.add('is-open'); });
@@ -608,19 +608,19 @@
       if (idx === 0 && roleMeta && roleMeta.has_intro_video) {
         var vb = document.createElement('span');
         vb.className = 'ac-greet-badge is-video';
-        vb.textContent = '🎬 含开局视频';
+        vb.textContent = ' 含开局视频';
         badges.appendChild(vb);
       }
       if (idx === 0 && roleMeta && roleMeta.has_interactive_opening) {
         var ib = document.createElement('span');
         ib.className = 'ac-greet-badge is-interactive';
-        ib.textContent = '✨ 图文互动开场';
+        ib.textContent = ' 图文互动开场';
         badges.appendChild(ib);
       }
       if (isHtml) {
         var hb = document.createElement('span');
         hb.className = 'ac-greet-badge is-html';
-        hb.textContent = '🧩 HTML 互动卡';
+        hb.textContent = ' HTML 互动卡';
         badges.appendChild(hb);
       }
       head.appendChild(badges);
@@ -763,7 +763,7 @@
         title.setAttribute('y', '20');
         title.setAttribute('class', 'ac-svg-branch-title');
         var nm = String(nd.name || ('分支 #' + nd.id));
-        title.textContent = (nd.isMain ? '🌳 ' : '🌿 ') + (nm.length > 10 ? nm.slice(0, 10) + '…' : nm);
+        title.textContent = (nd.isMain ? ' ' : ' ') + (nm.length >10 ? nm.slice(0, 10) + '…' : nm);
         ng.appendChild(title);
         var sub = document.createElementNS(svgNS, 'text');
         sub.setAttribute('x', '10');
@@ -823,7 +823,7 @@
       info.className = 'ac-branch-info';
       var titleLine = document.createElement('div');
       titleLine.className = 'ac-branch-name';
-      titleLine.textContent = (node.isMain ? '🌳 ' : '🌿 ') + (node.name || ('分支 #' + node.id));
+      titleLine.textContent = (node.isMain ? ' ' : ' ') + (node.name || ('分支 #' + node.id));
       if (Number(node.id) === curId) {
         var curTag = document.createElement('span');
         curTag.className = 'ac-branch-cur-tag';
@@ -905,7 +905,7 @@
     sum.className = 'ac-timeline-head';
     sum.innerHTML =
       '<span class="ac-timeline-title">' +
-        (o.streaming ? '<span class="ac-timeline-dot is-pulse"></span>' : '💡 ') +
+        (o.streaming ? '<span class="ac-timeline-dot is-pulse"></span>' : ' ') +
         'Thinking' +
       '</span>' +
       '<span class="ac-timeline-summary-meta">' +
@@ -941,7 +941,7 @@
       var durTxt = tr.duration_ms != null ? (' · ' + tr.duration_ms + 'ms') : '';
       var argHtml = tr.arguments ? ('<details style="margin-bottom:4px;"><summary style="font-size:11px;opacity:.7;cursor:pointer;">入参</summary><pre class="ac-timeline-tool-pre">' + esc(String(tr.arguments).slice(0, 500)) + '</pre></details>') : '';
       sNode.innerHTML =
-        '<div class="ac-timeline-step-head"><strong>🔧 ' + esc(tr.name || 'tool') + '</strong><span class="' + (isErr ? 'is-err' : 'is-ok') + '">' + (isErr ? '异常' : '已完成') + esc(durTxt) + '</span></div>' +
+        '<div class="ac-timeline-step-head"><strong> ' + esc(tr.name || 'tool') + '</strong><span class="' + (isErr ? 'is-err' : 'is-ok') + '">' + (isErr ? '异常' : '已完成') + esc(durTxt) + '</span></div>' +
         argHtml +
         '<pre class="ac-timeline-tool-pre">' + esc(outText) + '</pre>';
       body.appendChild(sNode);

@@ -84,18 +84,18 @@
     <% if (!embed) { %>
     <div class="wrap">
       <div class="card head-card">
-        <h1><%= sheet.name || '在线表格' %> <span class="badge-readonly">🔒 只读</span></h1>
+        <h1><%= sheet.name || '在线表格' %> <span class="badge-readonly">只读</span></h1>
         <div class="meta">
-          <span>👤 <%= ownerName %></span>
+          <span>用户<%= ownerName %></span>
           <% if (stats) { %>
-          <span>🔖 v<%= stats.version || 0 %></span>
-          <span>🕘 更新于 <%= fmtTime(stats.updatedAt) %></span>
-          <span>👁 <%= stats.viewCount || 0 %> 次查看</span>
+          <span>v<%= stats.version || 0 %></span>
+          <span>更新于<%= fmtTime(stats.updatedAt) %></span>
+          <span>查看<%= stats.viewCount || 0 %> 次查看</span>
           <% } %>
         </div>
         <% if (sheet.description) { %><p class="desc"><%= sheet.description %></p><% } %>
         <div class="actions">
-          <button type="button" class="btn" id="btnShareCopy">🔗 复制链接</button>
+          <button type="button" class="btn" id="btnShareCopy">复制链接</button>
         </div>
       </div>
 
@@ -107,7 +107,7 @@
             <p style="font-size:13px;color:#888;">正在加载表格…</p>
           </div>
           <div class="sheet-error" id="shareError" hidden>
-            <p>⚠️ 表格加载失败</p>
+            <p>表格加载失败</p>
             <p id="shareErrorMsg">请稍后刷新重试</p>
           </div>
         </div>
@@ -129,7 +129,7 @@
         <p style="font-size:13px;color:#888;">正在加载表格…</p>
       </div>
       <div id="shareError" hidden>
-        <p style="font-size:13px;color:#b91c1c;">⚠️ 表格加载失败</p>
+        <p style="font-size:13px;color:#b91c1c;">表格加载失败</p>
       </div>
     </div>
     <% } %>
@@ -178,7 +178,7 @@
           if (!list || !list.length || CFG.embed) return;
           var bar = document.createElement('div');
           bar.className = 'sheet-warn';
-          bar.textContent = '⚠️ ' + list.join('；');
+          bar.textContent = ' ' + list.join('；');
           host.parentNode.insertBefore(bar, host);
         }
 

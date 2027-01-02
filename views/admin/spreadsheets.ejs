@@ -1,11 +1,11 @@
 <%# ===== 页面模板：admin/spreadsheets.ejs =====%>
 <%# 说明：后台在线Office管理列表页（文档/表格/演示文稿） %>
 <div class="admin-page-header">
-  <h2>📂 在线Office管理</h2>
+  <h2>在线Office管理</h2>
   <div style="display:flex;gap:10px;">
-    <button class="btn btn-outline" onclick="openOfficeImport()">📥 导入文件</button>
-    <button class="btn btn-outline" onclick="openBatchImport()">📥 批量导入Excel</button>
-    <a href="/admin/spreadsheets/create" class="btn btn-primary">➕ 创建文档</a>
+    <button class="btn btn-outline" onclick="openOfficeImport()">导入文件</button>
+    <button class="btn btn-outline" onclick="openBatchImport()">批量导入Excel</button>
+    <a href="/admin/spreadsheets/create" class="btn btn-primary">创建文档</a>
   </div>
 </div>
 
@@ -22,13 +22,13 @@
     </label>
     <span id="batchSelectedInfo" style="font-size:13px;color:#666;">已选 0 个</span>
     <span style="flex:1;"></span>
-    <button class="btn btn-outline" onclick="batchAction('restore')" title="恢复软删除的文档">♻️ 批量恢复</button>
-    <button class="btn btn-outline" onclick="batchAction('lock')" title="锁定后禁止在线编辑">🔒 批量锁定</button>
-    <button class="btn btn-outline" onclick="batchAction('unlock')" title="解除锁定">🔓 批量解锁</button>
-    <button class="btn btn-outline" onclick="batchAction('public-read')" title="开启后所有登录用户可查看（只读）">🌐 公开只读</button>
-    <button class="btn btn-outline" onclick="batchAction('public-read-off')" title="恢复私有访问（仅授权用户可查看）">🌐 取消公开</button>
-    <button class="btn btn-outline" style="color:#dc3545;border-color:#dc3545;" onclick="batchAction('soft-delete')" title="软删除，可恢复">🗑️ 批量删除</button>
-    <button class="btn btn-outline" style="color:#dc3545;border-color:#dc3545;" onclick="batchAction('hard-delete')" title="永久删除，不可恢复">💥 彻底删除</button>
+    <button class="btn btn-outline" onclick="batchAction('restore')" title="恢复软删除的文档">批量恢复</button>
+    <button class="btn btn-outline" onclick="batchAction('lock')" title="锁定后禁止在线编辑">批量锁定</button>
+    <button class="btn btn-outline" onclick="batchAction('unlock')" title="解除锁定">批量解锁</button>
+    <button class="btn btn-outline" onclick="batchAction('public-read')" title="开启后所有登录用户可查看（只读）">公开只读</button>
+    <button class="btn btn-outline" onclick="batchAction('public-read-off')" title="恢复私有访问（仅授权用户可查看）">取消公开</button>
+    <button class="btn btn-outline" style="color:#dc3545;border-color:#dc3545;" onclick="batchAction('soft-delete')" title="软删除，可恢复">批量删除</button>
+    <button class="btn btn-outline" style="color:#dc3545;border-color:#dc3545;" onclick="batchAction('hard-delete')" title="永久删除，不可恢复">彻底删除</button>
   </div>
   <table class="admin-table">
     <thead>
@@ -47,7 +47,7 @@
     <tbody>
       <% sheets.forEach(function(sheet) { %>
       <% var docType = sheet.doc_type || 'spreadsheet'; %>
-      <% var typeIcon = docType === 'document' ? '📄' : docType === 'presentation' ? '📽️' : '📊'; %>
+      <% var typeIcon = docType === 'document' ? '' : docType === 'presentation' ? '' : ''; %>
       <% var typeName = docType === 'document' ? '文档' : docType === 'presentation' ? '演示文稿' : '表格'; %>
       <tr>
         <td><input type="checkbox" class="sheet-row-check" value="<%= sheet.id %>" onchange="updateBatchBar()"></td>
@@ -62,10 +62,10 @@
             <%= sheet.status === 'active' ? '正常' : '已停用' %>
           </span>
           <% if (sheet.is_locked) { %>
-          <span class="status-badge status-inactive" title="已锁定，禁止在线编辑">🔒 已锁定</span>
+          <span class="status-badge status-inactive" title="已锁定，禁止在线编辑">已锁定</span>
           <% } %>
           <% if (sheet.is_public_read) { %>
-          <span class="status-badge" style="background:#f0fdfa;color:#0d9488;" title="公开只读：所有登录用户可查看">🌐 公开只读</span>
+          <span class="status-badge" style="background:#f0fdfa;color:#0d9488;" title="公开只读：所有登录用户可查看">公开只读</span>
           <% } %>
         </td>
         <td class="table-actions">
@@ -85,7 +85,7 @@
 <div class="modal-overlay" id="sheetPermsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
   <div class="modal" style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-md);max-width:640px;width:90%;max-height:85vh;overflow-y:auto;">
     <div class="modal-header" style="padding:16px 20px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;">
-      <h3 style="margin:0;">🔐 权限管理：<span id="permSheetName"></span></h3>
+      <h3 style="margin:0;">权限管理：<span id="permSheetName"></span></h3>
       <button onclick="closeSheetPerms()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#999;">&times;</button>
     </div>
     <div class="modal-body" id="sheetPermsBody" style="padding:20px;">
@@ -98,7 +98,7 @@
 <div class="modal-overlay" id="officeImportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
   <div class="modal" style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-md);max-width:560px;width:90%;max-height:85vh;overflow-y:auto;">
     <div class="modal-header" style="padding:16px 20px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;">
-      <h3 style="margin:0;">📥 导入文件</h3>
+      <h3 style="margin:0;">导入文件</h3>
       <button onclick="closeOfficeImport()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#999;">&times;</button>
     </div>
     <div class="modal-body" style="padding:20px;">
@@ -129,7 +129,7 @@
 <div class="modal-overlay" id="batchImportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;align-items:center;justify-content:center;">
   <div class="modal" style="background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-md);max-width:700px;width:90%;max-height:85vh;overflow-y:auto;">
     <div class="modal-header" style="padding:16px 20px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;">
-      <h3 style="margin:0;">📥 批量导入 Excel</h3>
+      <h3 style="margin:0;">批量导入 Excel</h3>
       <button onclick="closeBatchImport()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#999;">&times;</button>
     </div>
     <div class="modal-body" style="padding:20px;">
@@ -163,7 +163,7 @@
     </div>
     <div class="modal-footer" style="padding:16px 20px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:10px;">
       <button class="btn btn-secondary" onclick="closeBatchImport()">取消</button>
-      <button class="btn btn-outline" id="batchPreviewBtn" onclick="previewBatchFile()">🔍 预览工作表</button>
+      <button class="btn btn-outline" id="batchPreviewBtn" onclick="previewBatchFile()">预览工作表</button>
       <button class="btn btn-primary" id="batchImportBtn" style="display:none;" onclick="confirmBatchImport()">开始导入选中项</button>
     </div>
   </div>
@@ -269,7 +269,7 @@ var BATCH_ACTION_META = {
   'public-read': { label: '批量公开只读', confirm: '确定要开启选中的 {n} 个表格的公开只读吗？\n\n开启后所有登录用户均可只读查看（内容保护与水印仍生效）。' },
   'public-read-off': { label: '取消公开只读', confirm: '确定要关闭选中的 {n} 个表格的公开只读吗？\n\n关闭后仅创建者与被授权用户可以访问。' },
   'soft-delete': { label: '批量删除', confirm: '确定要删除选中的 {n} 个表格吗？\n\n此为软删除（可恢复），已开启的分享链接将同步失效。' },
-  'hard-delete': { label: '彻底删除', confirm: '⚠️ 确定要彻底删除选中的 {n} 个表格吗？\n\n所有工作表、批注、版本、图表、权限与分享记录将被永久删除，不可恢复！' }
+  'hard-delete': { label: '彻底删除', confirm: ' 确定要彻底删除选中的 {n} 个表格吗？\n\n所有工作表、批注、版本、图表、权限与分享记录将被永久删除，不可恢复！' }
 };
 
 function getSelectedSheetIds() {
@@ -358,7 +358,7 @@ function renderSheetPerms(data) {
   // 公开只读开关
   html += '<div style="padding:6px 0 14px;border-bottom:1px solid #eee;">';
   html += '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;">';
-  html += '<input type="checkbox" id="permPublicRead"' + (data.isPublicRead ? ' checked' : '') + '> 🌐 公开只读（所有登录用户可查看）</label>';
+  html += '<input type="checkbox" id="permPublicRead"' + (data.isPublicRead ? ' checked' : '') + '>公开只读（所有登录用户可查看）</label>';
   html += '<div style="font-size:12px;color:#999;margin:6px 0 0 24px;">开启后无需逐个授权；只读访客受内容保护与水印约束，不能编辑/导出。</div>';
   html += '</div>';
 
@@ -520,7 +520,7 @@ function previewBatchFile() {
     .catch(function(err) { showToast('预览失败: ' + err.message); })
     .finally(function() {
       btn.disabled = false;
-      btn.textContent = '🔍 预览工作表';
+      btn.textContent = ' 预览工作表';
     });
 }
 
@@ -563,11 +563,11 @@ function confirmBatchImport() {
           html += '<tr>';
           html += '<td style="padding:8px;border:1px solid #ddd;">' + (r.name || '-') + '</td>';
           if (r.success) {
-            html += '<td style="padding:8px;border:1px solid #ddd;color:#28a745;">✓ 成功</td>';
+            html += '<td style="padding:8px;border:1px solid #ddd;color:#28a745;">成功</td>';
             html += '<td style="padding:8px;border:1px solid #ddd;">' + r.columns + '</td>';
             html += '<td style="padding:8px;border:1px solid #ddd;">' + r.rows + '</td>';
           } else {
-            html += '<td style="padding:8px;border:1px solid #ddd;color:#dc3545;">✗ ' + (r.error || '失败') + '</td>';
+            html += '<td style="padding:8px;border:1px solid #ddd;color:#dc3545;"> ' + (r.error || '失败') + '</td>';
             html += '<td style="padding:8px;border:1px solid #ddd;">-</td>';
             html += '<td style="padding:8px;border:1px solid #ddd;">-</td>';
           }

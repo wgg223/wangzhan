@@ -86,18 +86,18 @@
     <% if (!embed) { %>
     <div class="wrap">
       <div class="card head-card">
-        <h1><%= sheet.name || '在线文档' %> <span class="badge-readonly">🔒 只读</span></h1>
+        <h1><%= sheet.name || '在线文档' %> <span class="badge-readonly">只读</span></h1>
         <div class="meta">
-          <span>👤 <%= ownerName %></span>
+          <span>用户<%= ownerName %></span>
           <% if (stats) { %>
-          <span>🔖 v<%= stats.version || 0 %></span>
-          <span>🕘 更新于 <%= fmtTime(stats.updatedAt) %></span>
-          <span>👁 <%= stats.viewCount || 0 %> 次查看</span>
+          <span>v<%= stats.version || 0 %></span>
+          <span>更新于<%= fmtTime(stats.updatedAt) %></span>
+          <span>查看<%= stats.viewCount || 0 %> 次查看</span>
           <% } %>
         </div>
         <% if (sheet.description) { %><p class="desc"><%= sheet.description %></p><% } %>
         <div class="actions">
-          <button type="button" class="btn" id="btnShareCopy">🔗 复制链接</button>
+          <button type="button" class="btn" id="btnShareCopy">复制链接</button>
         </div>
       </div>
 
@@ -108,7 +108,7 @@
             <p style="font-size:13px;color:#888;">正在加载文档…</p>
           </div>
           <div class="sheet-error" id="shareError" hidden>
-            <p>⚠️ 文档加载失败</p>
+            <p>文档加载失败</p>
             <p id="shareErrorMsg">请稍后刷新重试</p>
           </div>
         </div>
@@ -130,7 +130,7 @@
         <p style="font-size:13px;color:#888;">正在加载文档…</p>
       </div>
       <div id="shareError" hidden>
-        <p style="font-size:13px;color:#b91c1c;">⚠️ 文档加载失败</p>
+        <p style="font-size:13px;color:#b91c1c;">文档加载失败</p>
       </div>
     </div>
     <% } %>
@@ -200,7 +200,7 @@
           if (layoutBox) layoutBox.style.display = state.mode === 'layout' ? 'inline-flex' : 'none';
           if (readBox) readBox.style.display = state.mode === 'reading' ? 'inline-flex' : 'none';
           if (modeBtn) {
-            modeBtn.textContent = state.mode === 'layout' ? '📖 阅读视图' : '📄 页面视图';
+            modeBtn.textContent = state.mode === 'layout' ? ' 阅读视图' : ' 页面视图';
             modeBtn.title = state.mode === 'layout' ? '切换到连续阅读排版' : '恢复原始纸张分页排版';
           }
         }
@@ -211,7 +211,7 @@
           var bar = document.createElement('div');
           bar.className = 'dl-bar';
           bar.innerHTML = ''
-            + '<button type="button" class="btn" id="drModeToggle">📖 阅读视图</button>'
+            + '<button type="button" class="btn" id="drModeToggle">阅读视图</button>'
             + '<span id="drLayoutCtrls" style="display:inline-flex;align-items:center;gap:8px;">'
             + '<label>缩放<select id="drZoom">' + options(ZOOM_OPTS, state.zoomMode) + '</select></label>'
             + '</span>'
@@ -219,7 +219,7 @@
             + '<label>字号<select id="drFont">' + options(FONT_SIZES, state.fontSize) + '</select></label>'
             + '<label>页宽<select id="drWidth">' + options(PAGE_WIDTHS, state.pageWidth) + '</select></label>'
             + '</span>'
-            + '<button type="button" class="btn" id="drOutline">🧭 大纲：关</button>'
+            + '<button type="button" class="btn" id="drOutline">大纲：关</button>'
             + '<span class="dl-bar-info" id="drInfo"></span>';
           host.insertBefore(bar, host.firstChild);
 
@@ -240,7 +240,7 @@
           });
           bar.querySelector('#drOutline').addEventListener('click', function () {
             state.outline = !state.outline;
-            this.textContent = '🧭 大纲：' + (state.outline ? '开' : '关');
+            this.textContent = ' 大纲：' + (state.outline ? '开' : '关');
             var side = document.getElementById('drSide');
             // 显式写 block：窄屏样式里 .dl-side 默认 display:none，空串盖不住它
             if (side) side.style.display = state.outline ? 'block' : 'none';

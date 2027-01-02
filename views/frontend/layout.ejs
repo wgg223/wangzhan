@@ -80,7 +80,7 @@
           <% } %>
           <% if (_showAiMenu) { %>
           <li class="nav-dropdown">
-            <button type="button" class="nav-dropdown-btn" data-i18n="nav.aiTools">🤖 AI 工具</button>
+            <button type="button" class="nav-dropdown-btn" data-i18n="nav.aiTools">AI 工具</button>
             <ul class="nav-dropdown-menu">
               <% if (_showPrompts) { %><li><a href="/ai-prompts" data-i18n="nav.aiPrompts">AI 提示词</a></li><% } %>
               <% if (_showAiImage) { %><li><a href="/ai-image" data-i18n="nav.aiImage">AI 生图</a></li><% } %>
@@ -90,7 +90,7 @@
           </li>
           <% } else if (typeof user === 'undefined' || !user) { %>
           <li class="nav-dropdown">
-            <button type="button" class="nav-dropdown-btn" data-i18n="nav.aiTools">🤖 AI 工具</button>
+            <button type="button" class="nav-dropdown-btn" data-i18n="nav.aiTools">AI 工具</button>
             <ul class="nav-dropdown-menu">
               <li><a href="/characters" data-i18n="nav.characters">角色卡广场</a></li>
             </ul>
@@ -109,10 +109,10 @@
       </div>
       
       <div class="nav-right">
-        <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="菜单">☰</button>
+        <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="菜单">菜单</button>
 
         <div class="nav-settings">
-          <button class="nav-icon-btn" data-settings-btn data-i18n-title="settings.title" aria-label="外观与设置">🎨</button>
+          <button class="nav-icon-btn" data-settings-btn data-i18n-title="settings.title" aria-label="外观与设置" style="width:auto;padding:0 10px;font-size:12px;">外观</button>
           <div id="settingsPanel" class="settings-panel" hidden>
             <div class="settings-header" data-i18n="settings.title">设置</div>
             <div class="settings-section">
@@ -136,9 +136,7 @@
         <% if (typeof user !== 'undefined' && user) { %>
           <div class="nav-icons">
             <div class="nav-icon-item" style="position: relative;">
-              <button class="nav-icon-btn" id="notification-toggle" title="通知" data-i18n-title="menu.notifications">
-                🔔
-                <span id="notify-unread-badge" class="msg-badge" style="display: none;">0</span>
+              <button class="nav-icon-btn" id="notification-toggle" title="通知" data-i18n-title="menu.notifications">通知<span id="notify-unread-badge" class="msg-badge" style="display: none;">0</span>
               </button>
               <div id="notification-dropdown" class="notification-dropdown" style="display: none;">
                 <div class="notification-header">
@@ -151,14 +149,10 @@
               </div>
             </div>
             
-            <a href="/chat" class="nav-icon-btn" title="私信" data-i18n-title="menu.dm">
-              💬
-              <span id="dm-unread-badge" class="msg-badge" style="display: none;">0</span>
+            <a href="/chat" class="nav-icon-btn" title="私信" data-i18n-title="menu.dm">评论<span id="dm-unread-badge" class="msg-badge" style="display: none;">0</span>
             </a>
             
-            <a href="/messages" class="nav-icon-btn" title="站内信" data-i18n-title="menu.messages">
-              📧
-              <span id="msg-unread-badge" class="msg-badge" style="display: none;">0</span>
+            <a href="/messages" class="nav-icon-btn" title="站内信" data-i18n-title="menu.messages">邮件<span id="msg-unread-badge" class="msg-badge" style="display: none;">0</span>
             </a>
           </div>
           
@@ -171,11 +165,11 @@
               <span class="dropdown-arrow">▾</span>
             </button>
             <div class="dropdown-menu">
-              <a href="/user/<%= user.uid || user.id %>" data-i18n="menu.myProfile">👤 我的主页</a>
-              <a href="/account" data-i18n="menu.account">⚙️ 账号管理</a>
-              <a href="/account/shares" data-i18n="menu.myShares">🔗 我的分享</a>
-              <a href="/chat" data-i18n="menu.chat">💬 私信</a>
-              <a href="/permissions/apply" data-i18n="menu.permission">🔐 权限申请</a>
+              <a href="/user/<%= user.uid || user.id %>" data-i18n="menu.myProfile">我的主页</a>
+              <a href="/account" data-i18n="menu.account">账号管理</a>
+              <a href="/account/shares" data-i18n="menu.myShares">我的分享</a>
+              <a href="/chat" data-i18n="menu.chat">私信</a>
+              <a href="/permissions/apply" data-i18n="menu.permission">权限申请</a>
               <div class="dropdown-divider"></div>
               <%
                 var _uk = typeof userPermKeys !== 'undefined' && Array.isArray(userPermKeys) ? userPermKeys : [];
@@ -194,14 +188,14 @@
                 var _hasAdminEntry = user.role === 'super_admin' || _adminPermList.some(function(pk) { return _hk(_uk, pk); });
               %>
               <% if (_hasAdminEntry) { %>
-                <a href="/admin" data-i18n="menu.admin">🔧 后台管理</a>
+                <a href="/admin" data-i18n="menu.admin">后台管理</a>
               <% } %>
-              <a href="/auth/change-password" data-i18n="menu.changePassword">🔑 修改密码</a>
+              <a href="/auth/change-password" data-i18n="menu.changePassword">修改密码</a>
               <div class="dropdown-divider"></div>
               <%# 登出为 POST + CSRF（防跨站 GET 触发会话销毁），按钮样式沿用 .dropdown-menu a %>
               <form method="POST" action="/auth/logout" style="margin:0;">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <button type="submit" class="danger" data-i18n="menu.logout" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;font-size:14px;background:none;border:none;border-radius:8px;cursor:pointer;font-family:inherit;text-align:left;">🚪 退出登录</button>
+                <button type="submit" class="danger" data-i18n="menu.logout" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;font-size:14px;background:none;border:none;border-radius:8px;cursor:pointer;font-family:inherit;text-align:left;">退出登录</button>
               </form>
             </div>
           </div>
@@ -226,19 +220,19 @@
   <% if (!_hideTabbar) { %>
   <nav class="mobile-tabbar" id="mobileTabbar" aria-label="移动端快捷导航">
     <a href="/home" class="mobile-tabbar-item<%= (_mPath === '/' || _mPath.indexOf('/home') === 0) ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">🏠</span>
+      <span class="mt-ico" aria-hidden="true">首页</span>
       <span>首页</span>
     </a>
     <a href="/community" class="mobile-tabbar-item<%= _mPath.indexOf('/community') === 0 ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">💬</span>
+      <span class="mt-ico" aria-hidden="true">评论</span>
       <span>社区</span>
     </a>
     <a href="/ai-chat" class="mobile-tabbar-item<%= _mPath.indexOf('/ai-chat') === 0 ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">🤖</span>
+      <span class="mt-ico" aria-hidden="true">AI</span>
       <span>AI 聊天</span>
     </a>
     <a href="<%= _myHref %>" class="mobile-tabbar-item<%= (_mPath.indexOf('/account') === 0 || _mPath.indexOf('/permissions') === 0) ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">👤</span>
+      <span class="mt-ico" aria-hidden="true">用户</span>
       <span>我的</span>
     </a>
   </nav>

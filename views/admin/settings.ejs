@@ -286,9 +286,9 @@
           <label>CDN状态</label>
           <div class="cdn-status" id="cdn-status">
             <% if (settings.cdn_enabled === '1') { %>
-              <span class="status-active">✓ 已启用</span>
+              <span class="status-active">已启用</span>
             <% } else { %>
-              <span class="status-inactive">✗ 未启用</span>
+              <span class="status-inactive">未启用</span>
             <% } %>
           </div>
         </div>
@@ -420,15 +420,15 @@ function testSmtpConnection() {
     btn.disabled = false;
     btn.textContent = '测试 SMTP 连接';
     if (data.success) {
-      result.innerHTML = '<span style="color:green;">✓ ' + data.message + '</span>';
+      result.innerHTML = '<span style="color:green;"> ' + data.message + '</span>';
     } else {
-      result.innerHTML = '<span style="color:red;">✗ ' + (data.error || '测试失败') + '</span>';
+      result.innerHTML = '<span style="color:red;"> ' + (data.error || '测试失败') + '</span>';
     }
   })
   .catch(err => {
     btn.disabled = false;
     btn.textContent = '测试 SMTP 连接';
-    result.innerHTML = '<span style="color:red;">✗ 连接失败，请检查配置</span>';
+    result.innerHTML = '<span style="color:red;">连接失败，请检查配置</span>';
   });
 }
 
@@ -535,17 +535,17 @@ function refreshCdnVersion() {
     if (data.success) {
       document.getElementById('cdn_version').value = data.version;
       result.className = 'cdn-test-result success';
-      result.innerHTML = '✓ ' + data.message + '，新版本号已生效，页面刷新后静态资源将按新 URL 加载';
+      result.innerHTML = ' ' + data.message + '，新版本号已生效，页面刷新后静态资源将按新 URL 加载';
     } else {
       result.className = 'cdn-test-result error';
-      result.textContent = '✗ ' + (data.error || '刷新失败');
+      result.textContent = ' ' + (data.error || '刷新失败');
     }
   })
   .catch(err => {
     btn.disabled = false;
     btn.textContent = '一键刷新缓存版本';
     result.className = 'cdn-test-result error';
-    result.textContent = '✗ 刷新失败，请重试';
+    result.textContent = ' 刷新失败，请重试';
   });
 }
 
@@ -580,17 +580,17 @@ function testCDN() {
     btn.textContent = '测试CDN连接';
     if (data.success) {
       result.className = 'cdn-test-result success';
-      result.innerHTML = '✓ ' + data.message;
+      result.innerHTML = ' ' + data.message;
     } else {
       result.className = 'cdn-test-result error';
-      result.textContent = '✗ ' + (data.error || '测试失败');
+      result.textContent = ' ' + (data.error || '测试失败');
     }
   })
   .catch(err => {
     btn.disabled = false;
     btn.textContent = '测试CDN连接';
     result.className = 'cdn-test-result error';
-    result.textContent = '✗ 连接失败，请检查配置';
+    result.textContent = ' 连接失败，请检查配置';
   });
 }
 </script>

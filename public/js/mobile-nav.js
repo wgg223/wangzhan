@@ -32,7 +32,7 @@
       nav.classList.toggle('mobile-open', open);
       if (header) header.classList.toggle('has-mobile-drawer', open);
       if (backdrop) backdrop.classList.toggle('is-open', open);
-      btn.textContent = open ? '✕' : '☰';
+      btn.textContent = open ? '✕' : '';
       document.body.style.overflow = open ? 'hidden' : '';
     }
 

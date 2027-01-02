@@ -2,9 +2,9 @@
 <%# 说明：在线Office统一入口页（文档/表格/演示文稿）：能力介绍 + 快速新建/导入 + 类型分页 + 权限筛选 + 跨文档待审批面板 %>
 <%
   var typeMeta = {
-    document: { icon: '📄', name: '文档', hint: '排版、目录、页眉页脚、导出 PDF' },
-    spreadsheet: { icon: '📊', name: '表格', hint: '公式、图表、条件格式、批量编辑' },
-    presentation: { icon: '📽️', name: '演示文稿', hint: '幻灯片、切页动画、全屏放映' }
+    document: { icon: '', name: '文档', hint: '排版、目录、页眉页脚、导出 PDF' },
+    spreadsheet: { icon: '', name: '表格', hint: '公式、图表、条件格式、批量编辑' },
+    presentation: { icon: '', name: '演示文稿', hint: '幻灯片、切页动画、全屏放映' }
   };
   var typeOrder = ['document', 'spreadsheet', 'presentation'];
   var counts = { all: docs.length, document: 0, spreadsheet: 0, presentation: 0 };
@@ -25,16 +25,16 @@
 <div class="container office-page">
   <div class="of-hero">
     <div class="of-hero-main">
-      <h1 class="of-title">🗂️ 在线Office</h1>
+      <h1 class="of-title">在线Office</h1>
       <p class="page-desc">文档 · 表格 · 演示文稿 — 浏览器内直接编辑，自动保存，可随时回到历史版本。</p>
       <div class="of-caps">
-        <span class="of-cap">🤝 多人协同</span>
-        <span class="of-cap">💾 自动保存</span>
-        <span class="of-cap">🕘 版本历史</span>
-        <span class="of-cap">🤖 AI 助手</span>
-        <span class="of-cap">📥 Office 导入导出</span>
-        <span class="of-cap">🔗 只读分享</span>
-        <span class="of-cap">🔐 权限申请</span>
+        <span class="of-cap">多人协同</span>
+        <span class="of-cap">自动保存</span>
+        <span class="of-cap">版本历史</span>
+        <span class="of-cap">AI 助手</span>
+        <span class="of-cap">Office 导入导出</span>
+        <span class="of-cap">只读分享</span>
+        <span class="of-cap">权限申请</span>
       </div>
     </div>
     <div class="of-hero-acts">
@@ -45,15 +45,15 @@
           <span class="of-new-text"><em>新建</em><strong><%= typeMeta[t].name %></strong><i><%= typeMeta[t].hint %></i></span>
         </button>
         <% }); %>
-        <button type="button" class="of-import" id="btnImportDoc">📥 导入文件<span>docx / xlsx / csv / pptx</span></button>
+        <button type="button" class="of-import" id="btnImportDoc">导入文件<span>docx / xlsx / csv / pptx</span></button>
       <% } %>
-      <% if (canManage) { %><a href="/admin/spreadsheets" class="of-admin">⚙️ 后台管理</a><% } %>
+      <% if (canManage) { %><a href="/admin/spreadsheets" class="of-admin">后台管理</a><% } %>
     </div>
   </div>
 
   <div class="office-approvals" id="permApprovals" hidden>
     <div class="oa-head">
-      <span class="oa-title">📥 待审批的权限申请 <em class="oa-count" id="oaCount">0</em></span>
+      <span class="oa-title">待审批的权限申请<em class="oa-count" id="oaCount">0</em></span>
       <button type="button" class="oa-toggle" id="oaToggle">收起 ▲</button>
     </div>
     <div class="oa-list" id="oaList"></div>
@@ -67,7 +67,7 @@
       <% }); %>
     </div>
     <div class="of-filters">
-      <input type="search" id="docSearch" class="sheet-search-input" placeholder="🔍 搜索文档名称 / 描述 / 创建者…" autocomplete="off">
+      <input type="search" id="docSearch" class="sheet-search-input" placeholder="搜索文档名称 / 描述 / 创建者…" autocomplete="off">
       <select id="docPermFilter" class="sheet-perm-filter" title="按权限筛选">
         <option value="all">全部权限</option>
         <option value="4">可管理</option>
@@ -86,7 +86,7 @@
 
   <% if (docs.length === 0) { %>
   <div class="empty-state">
-    <div class="empty-icon">📋</div>
+    <div class="empty-icon">复制</div>
     <h3>还没有文档</h3>
     <p><% if (canCreate) { %>用上方「新建」创建文档、表格或演示文稿，也可以直接导入本地的 Office 文件。<% } else { %>还没有可访问的文档，可联系管理员创建或申请访问权限。<% } %></p>
   </div>
@@ -111,18 +111,18 @@
         <p class="sheet-card-desc"><%= doc.description || '暂无描述' %></p>
         <div class="sheet-card-meta">
           <span><%= meta.name %></span>
-          <span>👤 <%= doc.creator_name || '未知' %><% if (isMine) { %>（我）<% } %></span>
+          <span>用户<%= doc.creator_name || '未知' %><% if (isMine) { %>（我）<% } %></span>
           <span>v<%= doc.doc_version || 0 %></span>
-          <span title="<%= doc.updated_at || '' %>">🕘 <%= agoText(doc.updated_at || doc.created_at) %></span>
+          <span title="<%= doc.updated_at || '' %>">历史<%= agoText(doc.updated_at || doc.created_at) %></span>
         </div>
         <div class="sheet-card-tags">
           <% if (doc.is_public_read) { %>
-          <span class="sheet-tag tag-public" title="公开只读：所有登录用户可查看">🌐 公开可读</span>
+          <span class="sheet-tag tag-public" title="公开只读：所有登录用户可查看">公开可读</span>
           <% } %>
           <% if (lvl === 0 && pendingType) { %>
-          <span class="sheet-tag tag-pending" title="申请已提交，等待创建者或管理员审批">⏳ 审批中</span>
+          <span class="sheet-tag tag-pending" title="申请已提交，等待创建者或管理员审批">审批中</span>
           <% } else if (lvl === 0) { %>
-          <span class="sheet-tag tag-apply">📩 点击卡片申请访问</span>
+          <span class="sheet-tag tag-apply">点击卡片申请访问</span>
           <% } %>
         </div>
       </div>
@@ -130,7 +130,7 @@
     <% }); %>
   </div>
   <div class="empty-state" id="noSearchResult" hidden>
-    <div class="empty-icon">🔍</div>
+    <div class="empty-icon">搜索</div>
     <h3>没有匹配的文档</h3>
     <p>换个关键词，或把类型 / 权限筛选改回「全部」试试</p>
   </div>
@@ -245,7 +245,7 @@ document.addEventListener('DOMContentLoaded', function() {
       var okBtn = document.createElement('button');
       okBtn.type = 'button';
       okBtn.className = 'oa-btn oa-approve';
-      okBtn.textContent = '✓ 通过 ' + app.permName;
+      okBtn.textContent = ' 通过 ' + app.permName;
       var noBtn = document.createElement('button');
       noBtn.type = 'button';
       noBtn.className = 'oa-btn oa-reject';
@@ -307,9 +307,9 @@ document.addEventListener('DOMContentLoaded', function() {
       + '<div class="ss-modal-body">'
       + '<div class="ss-field"><label>文档类型</label>'
       + '<select id="newDocType" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;font-size:14px">'
-      + '<option value="document">📄 文档</option>'
-      + '<option value="spreadsheet">📊 表格</option>'
-      + '<option value="presentation">📽️ 演示文稿</option>'
+      + '<option value="document">文档</option>'
+      + '<option value="spreadsheet">表格</option>'
+      + '<option value="presentation">演示文稿</option>'
       + '</select></div>'
       + '<div class="ss-field"><label>文档名称</label>'
       + '<input type="text" id="newDocName" placeholder="未命名文档" maxlength="100" style="width:100%;padding:8px;border:1px solid #e2e8f0;border-radius:6px;font-size:14px;box-sizing:border-box"></div>'
@@ -369,7 +369,7 @@ document.addEventListener('DOMContentLoaded', function() {
       var backdrop = document.createElement('div');
       backdrop.className = 'ss-modal-backdrop';
       backdrop.innerHTML = '<div class="ss-modal">'
-        + '<div class="ss-modal-head"><h3>📥 导入文件</h3><button type="button" class="ss-modal-close">&times;</button></div>'
+        + '<div class="ss-modal-head"><h3>导入文件</h3><button type="button" class="ss-modal-close">&times;</button></div>'
         + '<div class="ss-modal-body">'
         + '<div class="ss-field"><label>选择文件（' + IMPORT_ACCEPT.join(' / ') + '，最大 ' + IMPORT_MAX_MB + 'MB）</label>'
         + '<div id="importDrop" style="padding:18px;border:2px dashed #cbd5e1;border-radius:8px;text-align:center;cursor:pointer;font-size:14px;color:#475569">点击选择文件，或拖拽到此处</div>'

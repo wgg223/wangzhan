@@ -542,13 +542,13 @@
 </style>
 
 <div class="dashboard">
-  <h1>📊 仪表盘</h1>
+  <h1>仪表盘</h1>
   <% const perms = typeof userPermissions !== "undefined" ? userPermissions : []; %>
   <% const hasPerm = (key) => (typeof hasPermKey === 'function' ? hasPermKey(perms, key) : perms.indexOf(key) !== -1); %>
 
   <% if (typeof dedupIssueCount !== 'undefined' && dedupIssueCount > 0) { %>
   <div class="alert alert-warning" style="justify-content:space-between;flex-wrap:wrap;">
-    <span>⚠️ 检测到 <strong>image_categories</strong> 分类表存在 <strong><%= dedupIssueCount %></strong> 条重复记录，可能导致唯一索引未生效。</span>
+    <span>检测到<strong>image_categories</strong>分类表存在<strong><%= dedupIssueCount %></strong>条重复记录，可能导致唯一索引未生效。</span>
     <a href="/admin/maintenance" class="btn btn-sm btn-warning">前往数据库去重 →</a>
   </div>
   <% } %>
@@ -557,7 +557,7 @@
   <div class="stats-grid">
     <% if (typeof aiSummary !== 'undefined' && hasPerm("aichat.manage")) { %>
     <div class="stat-card card-pink">
-      <span class="stat-icon">🤖</span>
+      <span class="stat-icon">AI</span>
       <p class="stat-number"><%= aiSummary.todayCalls %></p>
       <span class="stat-label">今日 AI 调用（<%= aiSummary.todayTokens >= 1000 ? (aiSummary.todayTokens / 1000).toFixed(1) + 'k' : aiSummary.todayTokens %> Token）</span>
       <a href="/admin/ai-chat#tab-quota" class="stat-link">配额与趋势 →</a>
@@ -565,7 +565,7 @@
     <% } %>
     <% if (typeof appVersion !== 'undefined') { %>
     <div class="stat-card card-indigo">
-      <span class="stat-icon">🚀</span>
+      <span class="stat-icon">启动</span>
       <p class="stat-number" style="font-size:20px;">v<%= appVersion %></p>
       <span class="stat-label">当前系统版本</span>
       <a href="/admin/system-update" class="stat-link">检查更新 →</a>
@@ -573,7 +573,7 @@
     <% } %>
     <% if (hasPerm("articles.manage")) { %>
     <div class="stat-card card-blue">
-      <span class="stat-icon">📝</span>
+      <span class="stat-icon">笔记</span>
       <p class="stat-number"><%= stats.articleCount %></p>
       <span class="stat-label">文章数量</span>
       <a href="/admin/articles" class="stat-link">管理 →</a>
@@ -582,7 +582,7 @@
 
     <% if (hasPerm("users.manage")) { %>
     <div class="stat-card card-green">
-      <span class="stat-icon">👥</span>
+      <span class="stat-icon">成员</span>
       <p class="stat-number"><%= stats.userCount %></p>
       <span class="stat-label">用户数量</span>
       <a href="/admin/users" class="stat-link">管理 →</a>
@@ -591,7 +591,7 @@
 
     <% if (hasPerm("pages.manage")) { %>
     <div class="stat-card card-purple">
-      <span class="stat-icon">📄</span>
+      <span class="stat-icon">文档</span>
       <p class="stat-number"><%= stats.pageCount %></p>
       <span class="stat-label">页面数量</span>
       <a href="/admin/pages" class="stat-link">管理 →</a>
@@ -600,7 +600,7 @@
 
     <% if (hasPerm("comments.manage")) { %>
     <div class="stat-card card-amber">
-      <span class="stat-icon">💬</span>
+      <span class="stat-icon">评论</span>
       <p class="stat-number"><%= stats.commentCount %></p>
       <span class="stat-label">待审评论</span>
       <a href="/admin/comments" class="stat-link">审核 →</a>
@@ -609,7 +609,7 @@
 
     <% if (hasPerm("novels.manage")) { %>
     <div class="stat-card card-red">
-      <span class="stat-icon">📚</span>
+      <span class="stat-icon">书库</span>
       <p class="stat-number"><%= stats.novelCount %></p>
       <span class="stat-label">小说数量</span>
       <a href="/admin/novels" class="stat-link">管理 →</a>
@@ -617,35 +617,34 @@
     <% } %>
 
     <div class="stat-card card-indigo">
-      <span class="stat-icon">🎬</span>
+      <span class="stat-icon">视频</span>
       <p class="stat-number"><%= stats.mediaCount %></p>
       <span class="stat-label">媒体文件</span>
     </div>
 
     <% if (hasPerm("image-share.manage")) { %>
     <div class="stat-card card-teal">
-      <span class="stat-icon">🖼️</span>
+      <span class="stat-icon">图片</span>
       <p class="stat-number"><%= stats.imageCount %></p>
       <span class="stat-label">图片分享</span>
       <a href="/admin/image-share" class="stat-link">管理 →</a>
     </div>
     <% } else { %>
     <div class="stat-card card-teal">
-      <span class="stat-icon">🖼️</span>
+      <span class="stat-icon">图片</span>
       <p class="stat-number"><%= stats.imageCount %></p>
       <span class="stat-label">图片分享</span>
     </div>
     <% } %>
 
     <div class="stat-card card-cyan">
-      <span class="stat-icon">📂</span>
       <p class="stat-number"><%= stats.imageCategoryCount %></p>
       <span class="stat-label">图片分类</span>
     </div>
 
     <% if (hasPerm("novels.manage")) { %>
     <div class="stat-card card-pink">
-      <span class="stat-icon">📖</span>
+      <span class="stat-icon">阅读</span>
       <p class="stat-number"><%= stats.novelChapterCount %></p>
       <span class="stat-label">小说章节</span>
       <a href="/admin/novels" class="stat-link">管理 →</a>
@@ -656,7 +655,7 @@
   <!-- 待审评论提醒 -->
   <% if (stats.commentCount > 0 && hasPerm("comments.manage")) { %>
   <div class="alert alert-warning">
-    ⚠️ 有 <strong><%= stats.commentCount %></strong> 条评论待审核，
+     有<strong><%= stats.commentCount %></strong>条评论待审核，
     <a href="/admin/comments" style="color:var(--warning-dark);font-weight:600;">前往审核</a>
   </div>
   <% } %>
@@ -665,7 +664,7 @@
   <div class="system-status">
     <!-- 运行时间 -->
     <div class="status-panel">
-      <h2>⏱️ 服务器运行状态</h2>
+      <h2>服务器运行状态</h2>
       <%
         var uptimeSec = Math.floor(stats.processUptime || 0);
         var days = Math.floor(uptimeSec / 86400);
@@ -692,7 +691,7 @@
 
     <!-- 内存使用 -->
     <div class="status-panel">
-      <h2>💾 内存使用情况</h2>
+      <h2>内存使用情况</h2>
       <%
         var mem = stats.processMemory || {};
         var rssMB = ((mem.rss || 0) / 1024 / 1024).toFixed(1);
@@ -722,7 +721,7 @@
 
   <!-- ===== 3. 7天活动趋势 ===== -->
   <div class="trend-section">
-    <h2>📈 最近7天活动趋势</h2>
+    <h2>最近7天活动趋势</h2>
     <%
       var trendData = stats.activityTrend || [];
       var trendMap = {};
@@ -767,21 +766,21 @@
   <% if (user.role === 'super_admin') { %>
   <div class="activity-section">
     <div class="activity-header">
-      <h2>📋 最近操作日志</h2>
+      <h2>最近操作日志</h2>
       <div class="activity-filters">
         <select id="filterAction">
           <option value="">全部操作</option>
-          <optgroup label="📝 内容操作">
+          <optgroup label=" 内容操作">
             <option value="create">创建</option>
             <option value="update">更新</option>
             <option value="delete">删除</option>
             <option value="upload">上传</option>
           </optgroup>
-          <optgroup label="✅ 审核操作">
+          <optgroup label=" 审核操作">
             <option value="approve">批准</option>
             <option value="reject">驳回</option>
           </optgroup>
-          <optgroup label="🔐 认证操作">
+          <optgroup label=" 认证操作">
             <option value="login">登录</option>
             <option value="login_fail">登录失败</option>
             <option value="logout">登出</option>
@@ -790,21 +789,21 @@
             <option value="register_verify">验证注册邮箱</option>
             <option value="register_success">注册成功</option>
           </optgroup>
-          <optgroup label="🔑 密码操作">
+          <optgroup label=" 密码操作">
             <option value="change_password">修改密码</option>
             <option value="force_change_password">强制修改密码</option>
             <option value="forgot_send_code">发送重置验证码</option>
             <option value="forgot_reset">重置密码成功</option>
             <option value="reset">重置数据</option>
           </optgroup>
-          <optgroup label="📧 邮件操作">
+          <optgroup label=" 邮件操作">
             <option value="email_send">发送邮件</option>
             <option value="email_send_success">邮件发送成功</option>
             <option value="email_send_fail">邮件发送失败</option>
             <option value="email_resend">重新发送验证码</option>
             <option value="email_verify">邮箱验证</option>
           </optgroup>
-          <optgroup label="🔧 权限与安全">
+          <optgroup label=" 权限与安全">
             <option value="grant">授予权限</option>
             <option value="revoke">撤销权限</option>
             <option value="disable">禁用</option>
@@ -812,11 +811,11 @@
             <option value="email_domain_blocked">邮箱域名被拦截</option>
             <option value="password_sha">SHA密码升级</option>
           </optgroup>
-          <optgroup label="💬 站内信">
+          <optgroup label=" 站内信">
             <option value="send_message">发送站内信</option>
             <option value="delete_message">删除站内信</option>
           </optgroup>
-          <optgroup label="🚫 账号操作">
+          <optgroup label=" 账号操作">
             <option value="delete_account">注销账号</option>
           </optgroup>
         </select>
@@ -880,7 +879,7 @@
   <% if (hasPerm("image-share.manage") && imageShareLogs && imageShareLogs.length > 0) { %>
   <div class="activity-section">
     <div class="activity-header">
-      <h2>🖼️ 图片分享站操作日志</h2>
+      <h2>图片分享站操作日志</h2>
     </div>
     <div class="table-responsive">
       <table class="activity-table">
@@ -909,7 +908,7 @@
   <% if (user.role === 'super_admin' && serverLogs && serverLogs.length > 0) { %>
   <div class="activity-section">
     <div class="activity-header">
-      <h2>🔧 服务器运维日志</h2>
+      <h2>服务器运维日志</h2>
       <a href="/admin/activity-logs?target_type=server" class="stat-link">查看全部 →</a>
     </div>
     <div class="table-responsive">
@@ -951,7 +950,7 @@
   <% if (user.role === 'super_admin' && authLogs && authLogs.length > 0) { %>
   <div class="activity-section">
     <div class="activity-header">
-      <h2>🔐 用户认证操作日志</h2>
+      <h2>用户认证操作日志</h2>
       <a href="/admin/activity-logs?target_type=auth" class="stat-link">查看全部 →</a>
     </div>
     <div class="table-responsive">
@@ -995,7 +994,7 @@
   <!-- ===== 4.8 今日操作统计 ===== -->
   <% if (user.role === 'super_admin' && todayActionStats && todayActionStats.length > 0) { %>
   <div class="trend-section">
-    <h2>📊 今日操作统计（按目标类型）</h2>
+    <h2>今日操作统计（按目标类型）</h2>
     <div style="display:flex;flex-wrap:wrap;gap:10px;">
       <% todayActionStats.forEach(function(stat) { %>
       <div class="stat-card" style="flex:1;min-width:100px;padding:12px;text-align:center;">
@@ -1010,7 +1009,7 @@
   <!-- ===== 4.9 活跃用户排行 ===== -->
   <% if (user.role === 'super_admin' && activeUsers && activeUsers.length > 0) { %>
   <div class="trend-section">
-    <h2>🏆 活跃用户排行（近7天）</h2>
+    <h2>活跃用户排行（近7天）</h2>
     <div class="table-responsive">
       <table class="activity-table">
         <thead>
@@ -1038,23 +1037,23 @@
 
   <!-- ===== 5. 快速操作 ===== -->
   <div class="quick-actions">
-    <h2>⚡ 快速操作</h2>
+    <h2>快速操作</h2>
     <div class="action-buttons">
       <% if (hasPerm("articles.manage")) { %>
-      <a href="/admin/articles/new" class="btn btn-primary">📝 新建文章</a>
+      <a href="/admin/articles/new" class="btn btn-primary">新建文章</a>
       <% } %>
       <% if (hasPerm("pages.manage")) { %>
-      <a href="/admin/pages/new" class="btn btn-primary">📄 新建页面</a>
+      <a href="/admin/pages/new" class="btn btn-primary">新建页面</a>
       <% } %>
       <% if (hasPerm("novels.manage")) { %>
-      <a href="/admin/novels/new" class="btn btn-primary">📚 新建小说</a>
+      <a href="/admin/novels/new" class="btn btn-primary">新建小说</a>
       <% } %>
       <% if (hasPerm("image-share.manage")) { %>
-      <a href="/admin/image-share" class="btn btn-primary">🖼️ 图片管理</a>
-      <a href="/image-share" class="btn btn-primary" target="_blank" style="background: linear-gradient(135deg, var(--primary), var(--accent));">🌐 访问图片分享站</a>
+      <a href="/admin/image-share" class="btn btn-primary">图片管理</a>
+      <a href="/image-share" class="btn btn-primary" target="_blank" style="background: linear-gradient(135deg, var(--primary), var(--accent));">访问图片分享站</a>
       <% } %>
       <% if (hasPerm("comments.manage") && stats.commentCount > 0) { %>
-      <a href="/admin/comments" class="btn btn-warning">💬 审核评论 (<%= stats.commentCount %>)</a>
+      <a href="/admin/comments" class="btn btn-warning">审核评论 (<%= stats.commentCount %>)</a>
       <% } %>
     </div>
   </div>

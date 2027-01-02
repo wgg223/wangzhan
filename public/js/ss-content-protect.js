@@ -128,7 +128,7 @@
   mask.className = 'ss-protect-mask';
   mask.setAttribute('aria-hidden', 'true');
   mask.innerHTML = '<div class="ss-protect-mask-box">' +
-    '<div class="ss-protect-mask-icon">🔒</div>' +
+    '<div class="ss-protect-mask-icon"></div>' +
     '<p class="ss-protect-mask-title">内容已隐藏</p>' +
     '<p class="ss-protect-mask-sub">请回到本窗口继续查看</p>' +
     '</div>';
@@ -145,7 +145,7 @@
 
   var notice = document.createElement('div');
   notice.className = 'ss-protect-print-notice';
-  notice.textContent = '⚠️ 该内容受版权保护，禁止打印 / 导出';
+  notice.textContent = ' 该内容受版权保护，禁止打印 / 导出';
   document.body.appendChild(notice);
 
   // ============ 6. 平铺斜向水印（SVG 平铺，pointer-events 不挡交互） ============

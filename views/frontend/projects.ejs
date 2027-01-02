@@ -3,13 +3,13 @@
 <div class="pm-hub">
   <div class="pm-topbar">
     <div class="pm-topbar-left">
-      <h1 class="pm-title">🚀 项目管理工作台</h1>
+      <h1 class="pm-title">项目管理工作台</h1>
       <span class="pm-key-badge"><%= projects.length %> 个项目</span>
     </div>
     <div class="pm-topbar-right">
       <input type="text" id="pmHubSearch" placeholder="搜索项目名称 / Key…" style="padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);color:var(--text-primary);font-size:13px;">
       <% if (user && user.role === 'super_admin') { %>
-        <a href="/admin/projects" class="btn">🛠 后台治理</a>
+        <a href="/admin/projects" class="btn">后台治理</a>
       <% } %>
       <% if (canCreate) { %>
         <button type="button" class="btn btn-primary" onclick="document.getElementById('pmCreateModal').classList.add('is-open')">+ 新建项目</button>
@@ -40,11 +40,11 @@
                 </div>
                 <div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   <span class="pm-status-pill <%= p.runtime && p.runtime.status === 'running' ? 'is-running' : (p.runtime && p.runtime.status === 'error' ? 'is-error' : '') %>">
-                    <%= p.runtime && p.runtime.status === 'running' ? '🟢 运行中' : (p.runtime && p.runtime.status === 'error' ? '🔴 异常' : '⚪ 未启动') %>
+                    <%= p.runtime && p.runtime.status === 'running' ? ' 运行中' : (p.runtime && p.runtime.status === 'error' ? ' 异常' : ' 未启动') %>
                   </span>
                   <% if (p.status === 'completed') { %>
                     <span class="pm-status-pill <%= scStatus === 'approved' ? 'is-running' : (scStatus === 'rejected' ? 'is-error' : '') %>">
-                      <%= scStatus === 'approved' ? '🏁 已完工·已上架' : (scStatus === 'rejected' ? '🏁 已驳回' : '🏁 待审批') %>
+                      <%= scStatus === 'approved' ? ' 已完工·已上架' : (scStatus === 'rejected' ? ' 已驳回' : ' 待审批') %>
                     </span>
                   <% } %>
                   <span style="font-size:11px;color:var(--text-muted);">角色: <%= p.role || 'viewer' %></span>
@@ -55,7 +55,7 @@
             <div class="pm-progress"><div class="pm-progress-fill" style="width:<%= p.progress %>%;background:<%= p.color %>;"></div></div>
             <div class="pm-card-meta">
               <span>进度 <%= p.progress %>%（<%= p.task_done %>/<%= p.task_total %>）</span>
-              <span>👥 <%= p.member_count %> 人<% if (p.task_overdue > 0) { %> · <b style="color:#ef4444;">逾期 <%= p.task_overdue %></b><% } %></span>
+              <span>成员<%= p.member_count %> 人<% if (p.task_overdue > 0) { %> · <b style="color:#ef4444;">逾期 <%= p.task_overdue %></b><% } %></span>
             </div>
           </a>
           <% if (canDelete) { %>
@@ -65,7 +65,7 @@
               <% } else { %>
                 <span></span>
               <% } %>
-              <button type="button" class="btn btn-small btn-danger pm-del-card-btn" data-project-id="<%= p.id %>" data-project-name="<%= p.name %>">🗑️ 删除</button>
+              <button type="button" class="btn btn-small btn-danger pm-del-card-btn" data-project-id="<%= p.id %>" data-project-name="<%= p.name %>">删除</button>
             </div>
           <% } %>
         </div>
@@ -76,7 +76,7 @@
 
 <div class="pm-modal-mask" id="pmCreateModal" onclick="if(event.target===this)this.classList.remove('is-open')">
   <div class="pm-modal">
-    <h3 style="margin:0 0 14px;">✨ 新建协作项目</h3>
+    <h3 style="margin:0 0 14px;">新建协作项目</h3>
     <form id="pmCreateForm">
       <div class="pm-form-row">
         <div class="pm-field"><label>项目名称 *</label><input name="name" required maxlength="80" placeholder="例如：Web 平台重构"></div>
@@ -84,7 +84,7 @@
       </div>
       <div class="pm-field"><label>项目简介</label><textarea name="description" rows="2" placeholder="简述项目目标与范围"></textarea></div>
       <div class="pm-form-row">
-        <div class="pm-field"><label>图标</label><input name="icon" value="🚀" maxlength="4"></div>
+        <div class="pm-field"><label>图标</label><input name="icon" value="" maxlength="4"></div>
         <div class="pm-field"><label>主题色</label><input name="color" type="color" value="#2563eb" style="height:38px;padding:2px;"></div>
       </div>
       <div class="pm-form-row">
@@ -93,7 +93,7 @@
           <select name="linked_system_project_id">
             <option value="">不关联</option>
             <% (sysProjects || []).forEach(function (sp) { %>
-              <option value="<%= sp.id %>"><%= sp.icon || '📦' %> <%= sp.name %></option>
+              <option value="<%= sp.id %>"><%= sp.icon || '' %> <%= sp.name %></option>
             <% }) %>
           </select>
         </div>
@@ -164,7 +164,7 @@
         btn.dataset.armed = '1';
         btn.textContent = '确认删除？';
         setTimeout(function () {
-          if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '🗑️ 删除'; }
+          if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = ' 删除'; }
         }, 6000);
         return;
       }
@@ -184,14 +184,14 @@
             if (typeof showToast === 'function') showToast('已删除协作项目「' + pname + '」', 'success');
           } else {
             btn.disabled = false;
-            btn.textContent = '🗑️ 删除';
+            btn.textContent = ' 删除';
             if (typeof showToast === 'function') showToast((j && j.error) || '删除失败', 'error');
             else alert((j && j.error) || '删除失败');
           }
         })
         .catch(function () {
           btn.disabled = false;
-          btn.textContent = '🗑️ 删除';
+          btn.textContent = ' 删除';
           if (typeof showToast === 'function') showToast('网络异常，删除失败', 'error');
         });
     });

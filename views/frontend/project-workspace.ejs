@@ -6,23 +6,23 @@
       <a href="/projects" class="btn btn-small" title="返回项目列表">←</a>
       <h1 class="pm-title" id="pmTitle"><span><%= bundle.project.icon %></span><span><%= bundle.project.name %></span></h1>
       <span class="pm-key-badge"><%= bundle.project.project_key %></span>
-      <span class="pm-status-pill" id="pmRuntimeBadge">⚪ 检测中</span>
+      <span class="pm-status-pill" id="pmRuntimeBadge">检测中</span>
       <span class="pm-status-pill" id="pmShowcaseBadge" style="display:none;"></span>
     </div>
     <div class="pm-topbar-right">
       <button type="button" class="btn btn-small" id="pmCmdBtn" title="命令面板 (Ctrl+K)">⌘K 命令</button>
-      <button type="button" class="btn btn-small" id="pmAiBtn">🤖 AI 助手</button>
+      <button type="button" class="btn btn-small" id="pmAiBtn">AI 助手</button>
       <a href="/projects/api/<%= projectId %>/export?format=markdown" class="btn btn-small">导出 MD</a>
       <button type="button" class="btn btn-small btn-primary" id="pmNewTaskBtn">+ 新建任务 (C)</button>
     </div>
   </div>
 
   <nav class="pm-tabs" id="pmViewTabs">
-    <button type="button" class="pm-tab is-active" data-view="board">📋 看板</button>
-    <button type="button" class="pm-tab" data-view="list">📝 列表</button>
-    <button type="button" class="pm-tab" data-view="gantt">📅 甘特图</button>
-    <button type="button" class="pm-tab" data-view="sprints">🏁 里程碑与迭代</button>
-    <button type="button" class="pm-tab" data-view="devops">⚙️ 联动·设置·DevOps</button>
+    <button type="button" class="pm-tab is-active" data-view="board">看板</button>
+    <button type="button" class="pm-tab" data-view="list">列表</button>
+    <button type="button" class="pm-tab" data-view="gantt">甘特图</button>
+    <button type="button" class="pm-tab" data-view="sprints">里程碑与迭代</button>
+    <button type="button" class="pm-tab" data-view="devops">联动·设置·DevOps</button>
   </nav>
 
   <div class="pm-toolbar" id="pmFilterBar">
@@ -69,21 +69,21 @@
     <div class="pm-two-col">
       <div class="pm-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <h3 style="margin:0;font-size:15px;">🚩 里程碑</h3>
+          <h3 style="margin:0;font-size:15px;">里程碑</h3>
           <button type="button" class="btn btn-small" id="pmAddMilestoneBtn">+ 新增里程碑</button>
         </div>
         <div id="pmMilestonesList"></div>
       </div>
       <div class="pm-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <h3 style="margin:0;font-size:15px;">🏃 迭代 Sprint</h3>
+          <h3 style="margin:0;font-size:15px;">迭代 Sprint</h3>
           <button type="button" class="btn btn-small" id="pmAddSprintBtn">+ 新增迭代</button>
         </div>
         <div id="pmSprintsList"></div>
       </div>
     </div>
     <div class="pm-panel">
-      <h3 style="margin:0 0 10px;font-size:15px;">📉 迭代燃尽图</h3>
+      <h3 style="margin:0 0 10px;font-size:15px;">迭代燃尽图</h3>
       <div id="pmBurndownWrap" style="overflow-x:auto;"></div>
     </div>
   </section>
@@ -93,7 +93,7 @@
     <div class="pm-two-col">
       <!-- 跨模块联动 -->
       <div class="pm-panel">
-        <h3 style="margin:0 0 10px;font-size:15px;">🔗 跨模块联动（Office / AI 聊天 / GitHub）</h3>
+        <h3 style="margin:0 0 10px;font-size:15px;">跨模块联动（Office / AI 聊天 / GitHub）</h3>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
           <select id="pmLinkType" style="padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
             <option value="url">外部/GitHub 链接</option>
@@ -109,7 +109,7 @@
 
       <!-- 成员与分享/导出 -->
       <div class="pm-panel">
-        <h3 style="margin:0 0 10px;font-size:15px;">👥 成员管理 · 分享与导出</h3>
+        <h3 style="margin:0 0 10px;font-size:15px;">成员管理 · 分享与导出</h3>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
           <input id="pmMemberName" placeholder="用户名" style="flex:1;padding:6px 8px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
           <select id="pmMemberRole" style="padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
@@ -119,7 +119,7 @@
         </div>
         <div id="pmMembersList" style="margin-bottom:12px;"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--border-color);padding-top:10px;">
-          <button type="button" class="btn btn-small" id="pmToggleShareBtn">🌐 开启/关闭公开进度页</button>
+          <button type="button" class="btn btn-small" id="pmToggleShareBtn">开启/关闭公开进度页</button>
           <a id="pmShareLink" href="#" target="_blank" style="display:none;font-size:12px;color:var(--primary);"></a>
           <a href="/projects/api/<%= projectId %>/export?format=json" class="btn btn-small">导出 JSON</a>
           <a href="/projects/api/<%= projectId %>/export?format=csv" class="btn btn-small">导出 CSV</a>
@@ -130,15 +130,15 @@
     <!-- DevOps 部署与运行时托管 -->
     <div class="pm-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-        <h3 style="margin:0;font-size:16px;">🚀 GitHub 拉取部署与托管运行</h3>
+        <h3 style="margin:0;font-size:16px;">GitHub 拉取部署与托管运行</h3>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <% if (canDeploy) { %>
             <button type="button" class="btn btn-small btn-primary" id="pmDeployBtn">拉取部署并自动运行</button>
-            <button type="button" class="btn btn-small" id="pmRtStartBtn">▶ 启动</button>
-            <button type="button" class="btn btn-small" id="pmRtRestartBtn">🔄 重启</button>
-            <button type="button" class="btn btn-small btn-danger" id="pmRtStopBtn">⏹ 停止</button>
+            <button type="button" class="btn btn-small" id="pmRtStartBtn">启动</button>
+            <button type="button" class="btn btn-small" id="pmRtRestartBtn">重启</button>
+            <button type="button" class="btn btn-small btn-danger" id="pmRtStopBtn">停止</button>
           <% } %>
-          <a id="pmPreviewLink" href="/projects/app/<%= bundle.project.project_key %>/" target="_blank" class="btn btn-small">👁 打开反代预览</a>
+          <a id="pmPreviewLink" href="/projects/app/<%= bundle.project.project_key %>/" target="_blank" class="btn btn-small">打开反代预览</a>
         </div>
       </div>
       <div class="pm-two-col">
@@ -178,7 +178,7 @@
           <div id="pmRuntimeMeta" style="font-size:12px;color:var(--text-muted);margin-bottom:10px;"></div>
           <% if (canDeploy) { %>
           <div style="border-top:1px solid var(--border-color);padding-top:10px;">
-            <strong style="font-size:13px;">🔐 加密环境变量（AES-256-GCM）</strong>
+            <strong style="font-size:13px;">加密环境变量（AES-256-GCM）</strong>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;">
               <input id="pmEnvKey" placeholder="KEY" style="width:120px;padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
               <input id="pmEnvVal" type="password" placeholder="VALUE" style="flex:1;padding:6px;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-secondary);color:var(--text-primary);">
@@ -187,17 +187,17 @@
             </div>
             <div id="pmEnvList" style="font-size:12px;"></div>
             <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-small" id="pmWebhookRotateBtn">🔄 生成 Webhook 密钥</button>
+              <button type="button" class="btn btn-small" id="pmWebhookRotateBtn">生成 Webhook 密钥</button>
               <span id="pmWebhookInfo" style="font-size:12px;color:var(--text-muted);"></span>
             </div>
           </div>
           <% } %>
         </div>
         <div>
-          <strong style="font-size:13px;display:block;margin-bottom:6px;">📡 实时部署 / 运行日志（SSE）</strong>
+          <strong style="font-size:13px;display:block;margin-bottom:6px;">实时部署 / 运行日志（SSE）</strong>
           <div class="pm-console" id="pmConsole">等待部署或启动运行…</div>
           <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
-            <strong style="font-size:13px;">🕒 历史 Commit 一键回滚</strong>
+            <strong style="font-size:13px;">历史 Commit 一键回滚</strong>
             <button type="button" class="btn btn-small" id="pmLoadCommitsBtn">刷新提交历史</button>
           </div>
           <div id="pmCommitsList" style="margin-top:6px;font-size:12px;"></div>
@@ -207,7 +207,7 @@
 
     <div class="pm-panel" id="pmShowcasePanel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-        <h3 style="margin:0;font-size:15px;">🏁 项目完工与首页展示审批</h3>
+        <h3 style="margin:0;font-size:15px;">项目完工与首页展示审批</h3>
         <span id="pmShowcaseStatusText" style="font-size:12px;color:var(--text-muted);"></span>
       </div>
       <div class="pm-form-row">
@@ -219,20 +219,20 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <% if (bundle.project.role === 'owner' || bundle.project.role === 'maintainer' || (user && user.role === 'super_admin')) { %>
-            <button type="button" class="btn btn-small btn-primary" id="pmCompleteBtn">🏁 标记完工并提交审批</button>
+            <button type="button" class="btn btn-small btn-primary" id="pmCompleteBtn">标记完工并提交审批</button>
             <button type="button" class="btn btn-small" id="pmReopenBtn" style="display:none;">↩ 撤回完工状态</button>
           <% } %>
           <a id="pmShowcasePreviewLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small" style="display:none;">访问体验 ↗</a>
         </div>
         <% if (bundle.project.role === 'owner' || (user && user.role === 'super_admin')) { %>
-          <button type="button" class="btn btn-small btn-danger" id="pmDeleteProjectBtn">🗑️ 删除此协作项目</button>
+          <button type="button" class="btn btn-small btn-danger" id="pmDeleteProjectBtn">删除此协作项目</button>
         <% } %>
       </div>
     </div>
 
     <div class="pm-two-col">
-      <div class="pm-panel"><h3 style="margin:0 0 10px;font-size:15px;">⚡ 自动化规则</h3><div id="pmRulesList"></div></div>
-      <div class="pm-panel"><h3 style="margin:0 0 10px;font-size:15px;">📜 活动审计时间线</h3><div id="pmActivitiesList" style="max-height:260px;overflow-y:auto;font-size:12px;"></div></div>
+      <div class="pm-panel"><h3 style="margin:0 0 10px;font-size:15px;">自动化规则</h3><div id="pmRulesList"></div></div>
+      <div class="pm-panel"><h3 style="margin:0 0 10px;font-size:15px;">活动审计时间线</h3><div id="pmActivitiesList" style="max-height:260px;overflow-y:auto;font-size:12px;"></div></div>
     </div>
   </section>
 </div>
@@ -302,7 +302,7 @@
 <!-- AI 助手抽屉 -->
 <div class="pm-drawer-mask" id="pmAiDrawerMask">
   <div class="pm-drawer">
-    <div class="pm-drawer-head"><strong>🤖 项目独立 AI 助手</strong><button type="button" class="btn btn-small" id="pmAiClose">✕</button></div>
+    <div class="pm-drawer-head"><strong>项目独立 AI 助手</strong><button type="button" class="btn btn-small" id="pmAiClose">✕</button></div>
     <div class="pm-drawer-body">
       <div class="pm-panel" style="margin:0;">
         <strong style="font-size:13px;display:block;margin-bottom:8px;">项目专用 AI 模型配置</strong>
@@ -329,9 +329,9 @@
         <button type="button" class="btn btn-small btn-primary" id="pmAiDecomposeBtn" style="margin-top:6px;">拆解任务</button>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-small" id="pmAiRisksBtn">⚠️ 风险预警</button>
-        <button type="button" class="btn btn-small" id="pmAiScheduleBtn">📅 智能排期</button>
-        <button type="button" class="btn btn-small" id="pmAiReportBtn">📝 生成周报</button>
+        <button type="button" class="btn btn-small" id="pmAiRisksBtn">风险预警</button>
+        <button type="button" class="btn btn-small" id="pmAiScheduleBtn">智能排期</button>
+        <button type="button" class="btn btn-small" id="pmAiReportBtn">生成周报</button>
       </div>
       <div id="pmAiOutput" style="font-size:13px;"></div>
     </div>

@@ -676,10 +676,10 @@
           slot.appendChild(img);
         } else if (rec && rec.status === 'degraded') {
           slot.classList.add('is-degraded');
-          slot.innerHTML = '<div class="ac-illust-msg">⚡ 今日免费生图配额已满</div><button type="button" class="ac-btn ac-btn-xs ac-illust-retry">配置自有 Key 或重试</button>';
+          slot.innerHTML = '<div class="ac-illust-msg">今日免费生图配额已满</div><button type="button" class="ac-btn ac-btn-xs ac-illust-retry">配置自有 Key 或重试</button>';
         } else {
           slot.classList.add('is-loading');
-          slot.innerHTML = '<div class="ac-illust-skeleton"></div><span>🎨 正在绘制剧情插图…</span>';
+          slot.innerHTML = '<div class="ac-illust-skeleton"></div><span>正在绘制剧情插图…</span>';
         }
         frag.appendChild(slot);
         last = m.index + m[0].length;

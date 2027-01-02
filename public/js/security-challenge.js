@@ -31,7 +31,7 @@
       dialog.className = 'sc-modal-dialog';
       dialog.innerHTML =
         '<div class="sc-modal-head">' +
-          '<h3>🛡️ 安全验证</h3>' +
+          '<h3>安全验证</h3>' +
           '<button type="button" class="sc-modal-close" aria-label="关闭">&times;</button>' +
         '</div>' +
         '<div class="sc-modal-body">' +

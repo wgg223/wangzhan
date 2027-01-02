@@ -92,7 +92,7 @@
   var _isSuper = user && user.role === 'super_admin';
   var _permsList = typeof userPermissions !== 'undefined' && Array.isArray(userPermissions) ? userPermissions : [];
   var _roleName = _isSuper ? '超级管理员' : (user.role === 'admin' ? '管理员' : (user.role === 'visitor' ? '访客' : '普通用户'));
-  var _roleIcon = _isSuper ? '👑' : (user.role === 'admin' ? '🛡️' : (user.role === 'visitor' ? '👁️' : '👤'));
+  var _avatarChar = (user && user.username ? String(user.username).charAt(0).toUpperCase() : 'U');
   var _showArticlesMenu = hasAnyPerm(_permsList, ['articles.view', 'articles.create', 'articles.edit.own', 'articles.edit.all', 'articles.delete.own', 'articles.delete.all', 'articles.publish', 'articles.category', 'articles.comment.moderate', 'articles.manage']);
   var _showNovelsMenu = hasAnyPerm(_permsList, ['novels.view', 'novels.create', 'novels.edit.own', 'novels.edit.all', 'novels.delete.own', 'novels.delete.all', 'novels.chapters.manage', 'novels.manage']);
   var _showCommentsMenu = hasAnyPerm(_permsList, ['comments.manage', 'articles.comment.moderate']);
@@ -121,7 +121,7 @@
     </div>
 
     <div class="sidebar-user">
-      <div class="sidebar-user-avatar"><%= _roleIcon %></div>
+      <div class="sidebar-user-avatar"><%= _avatarChar %></div>
       <div class="sidebar-user-info">
         <span class="sidebar-user-name"><%= user.username %></span>
         <span class="sidebar-user-role role-<%= user.role %>"><%= _roleName %></span>
@@ -146,14 +146,14 @@
         </p>
         <ul>
           <% if (_isSuper) { %>
-          <li><a href="/admin" data-nav-label="仪表盘" data-nav-icon="📊" class="<%= isActive('/admin') ? 'active' : '' %>"><span class="nav-ico">📊</span><span class="nav-txt">仪表盘</span></a></li>
+          <li><a href="/admin" data-nav-label="仪表盘" data-nav-icon="" class="<%= isActive('/admin') ? 'active' : '' %>"><span class="nav-ico">统计</span><span class="nav-txt">仪表盘</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'site_stats.view')) { %>
-          <li><a href="/admin/site-stats" data-nav-label="站点统计" data-nav-icon="📈" class="<%= isActive('/admin/site-stats') ? 'active' : '' %>"><span class="nav-ico">📈</span><span class="nav-txt">站点统计</span></a></li>
+          <li><a href="/admin/site-stats" data-nav-label="站点统计" data-nav-icon="" class="<%= isActive('/admin/site-stats') ? 'active' : '' %>"><span class="nav-ico">趋势</span><span class="nav-txt">站点统计</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/activity-logs" data-nav-label="操作日志" data-nav-icon="📋" class="<%= isActive('/admin/activity-logs') ? 'active' : '' %>"><span class="nav-ico">📋</span><span class="nav-txt">操作日志</span></a></li>
-          <li><a href="/admin/server-logs" data-nav-label="服务器日志" data-nav-icon="🖥️" class="<%= isActive('/admin/server-logs') ? 'active' : '' %>"><span class="nav-ico">🖥️</span><span class="nav-txt">服务器日志</span></a></li>
+          <li><a href="/admin/activity-logs" data-nav-label="操作日志" data-nav-icon="" class="<%= isActive('/admin/activity-logs') ? 'active' : '' %>"><span class="nav-ico">复制</span><span class="nav-txt">操作日志</span></a></li>
+          <li><a href="/admin/server-logs" data-nav-label="服务器日志" data-nav-icon="" class="<%= isActive('/admin/server-logs') ? 'active' : '' %>"><span class="nav-ico">系统</span><span class="nav-txt">服务器日志</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -167,31 +167,31 @@
         </p>
         <ul>
           <% if (hasPerm(_permsList, 'pages.manage')) { %>
-          <li><a href="/admin/pages" data-nav-label="页面管理" data-nav-icon="📄" class="<%= isActive('/admin/pages') ? 'active' : '' %>"><span class="nav-ico">📄</span><span class="nav-txt">页面管理</span></a></li>
+          <li><a href="/admin/pages" data-nav-label="页面管理" data-nav-icon="" class="<%= isActive('/admin/pages') ? 'active' : '' %>"><span class="nav-ico">文档</span><span class="nav-txt">页面管理</span></a></li>
           <% } %>
           <% if (_showArticlesMenu) { %>
-          <li><a href="/admin/articles" data-nav-label="文章管理" data-nav-icon="📝" class="<%= isActive('/admin/articles') ? 'active' : '' %>"><span class="nav-ico">📝</span><span class="nav-txt">文章管理</span></a></li>
+          <li><a href="/admin/articles" data-nav-label="文章管理" data-nav-icon="" class="<%= isActive('/admin/articles') ? 'active' : '' %>"><span class="nav-ico">笔记</span><span class="nav-txt">文章管理</span></a></li>
           <% } %>
           <% if (_showNovelsMenu) { %>
-          <li><a href="/admin/novels" data-nav-label="小说管理" data-nav-icon="📚" class="<%= isActive('/admin/novels') ? 'active' : '' %>"><span class="nav-ico">📚</span><span class="nav-txt">小说管理</span></a></li>
+          <li><a href="/admin/novels" data-nav-label="小说管理" data-nav-icon="" class="<%= isActive('/admin/novels') ? 'active' : '' %>"><span class="nav-ico">书库</span><span class="nav-txt">小说管理</span></a></li>
           <% } %>
           <% if (_showCommentsMenu) { %>
-          <li><a href="/admin/comments" data-nav-label="评论管理" data-nav-icon="💬" class="<%= isActive('/admin/comments') ? 'active' : '' %>"><span class="nav-ico">💬</span><span class="nav-txt">评论管理</span></a></li>
+          <li><a href="/admin/comments" data-nav-label="评论管理" data-nav-icon="" class="<%= isActive('/admin/comments') ? 'active' : '' %>"><span class="nav-ico">评论</span><span class="nav-txt">评论管理</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage')) { %>
-          <li><a href="/admin/prompts" data-nav-label="AI 提示词" data-nav-icon="✨" class="<%= isActive('/admin/prompts') ? 'active' : '' %>"><span class="nav-ico">✨</span><span class="nav-txt">AI 提示词</span></a></li>
+          <li><a href="/admin/prompts" data-nav-label="AI 提示词" data-nav-icon="" class="<%= isActive('/admin/prompts') ? 'active' : '' %>"><span class="nav-ico">生成</span><span class="nav-txt">AI 提示词</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'imagegen.manage')) { %>
-          <li><a href="/admin/ai-image" data-nav-label="AI 生图" data-nav-icon="🎨" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>"><span class="nav-ico">🎨</span><span class="nav-txt">AI 生图</span></a></li>
+          <li><a href="/admin/ai-image" data-nav-label="AI 生图" data-nav-icon="" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>"><span class="nav-ico">外观</span><span class="nav-txt">AI 生图</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'aichat.manage')) { %>
-          <li><a href="/admin/ai-chat" data-nav-label="AI 聊天" data-nav-icon="🤖" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>"><span class="nav-ico">🤖</span><span class="nav-txt">AI 聊天</span></a></li>
+          <li><a href="/admin/ai-chat" data-nav-label="AI 聊天" data-nav-icon="" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>"><span class="nav-ico">AI</span><span class="nav-txt">AI 聊天</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'spreadsheet.manage')) { %>
-          <li><a href="/admin/spreadsheets" data-nav-label="在线 Office" data-nav-icon="📂" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>"><span class="nav-ico">📂</span><span class="nav-txt">在线 Office</span></a></li>
+          <li><a href="/admin/spreadsheets" data-nav-label="在线 Office" data-nav-icon="" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>"><span class="nav-txt">在线 Office</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/music" data-nav-label="音乐播放" data-nav-icon="🎵" class="<%= isActive('/admin/music') ? 'active' : '' %>"><span class="nav-ico">🎵</span><span class="nav-txt">音乐播放</span></a></li>
+          <li><a href="/admin/music" data-nav-label="音乐播放" data-nav-icon="" class="<%= isActive('/admin/music') ? 'active' : '' %>"><span class="nav-ico">音乐</span><span class="nav-txt">音乐播放</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -205,13 +205,13 @@
         </p>
         <ul>
           <% if (hasPerm(_permsList, 'messages.manage')) { %>
-          <li><a href="/admin/messages" data-nav-label="站内信" data-nav-icon="📬" class="<%= isActive('/admin/messages') ? 'active' : '' %>"><span class="nav-ico">📬</span><span class="nav-txt">站内信</span></a></li>
+          <li><a href="/admin/messages" data-nav-label="站内信" data-nav-icon="" class="<%= isActive('/admin/messages') ? 'active' : '' %>"><span class="nav-ico">站内信</span><span class="nav-txt">站内信</span></a></li>
           <% } %>
           <% if (_showImageShareMenu) { %>
-          <li><a href="/admin/image-share" data-nav-label="图片分享" data-nav-icon="🖼️" class="<%= isActive('/admin/image-share') ? 'active' : '' %>"><span class="nav-ico">🖼️</span><span class="nav-txt">图片分享</span></a></li>
+          <li><a href="/admin/image-share" data-nav-label="图片分享" data-nav-icon="" class="<%= isActive('/admin/image-share') ? 'active' : '' %>"><span class="nav-ico">图片</span><span class="nav-txt">图片分享</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'shares.manage')) { %>
-          <li><a href="/admin/shares" data-nav-label="分享管理" data-nav-icon="🔗" class="<%= isActive('/admin/shares') ? 'active' : '' %>"><span class="nav-ico">🔗</span><span class="nav-txt">分享管理</span></a></li>
+          <li><a href="/admin/shares" data-nav-label="分享管理" data-nav-icon="" class="<%= isActive('/admin/shares') ? 'active' : '' %>"><span class="nav-ico">链接</span><span class="nav-txt">分享管理</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -224,15 +224,15 @@
         </p>
         <ul>
           <% if (_showUsersMenu) { %>
-          <li><a href="/admin/users" data-nav-label="用户管理" data-nav-icon="👥" class="<%= isActive('/admin/users') ? 'active' : '' %>"><span class="nav-ico">👥</span><span class="nav-txt">用户管理</span></a></li>
+          <li><a href="/admin/users" data-nav-label="用户管理" data-nav-icon="" class="<%= isActive('/admin/users') ? 'active' : '' %>"><span class="nav-ico">成员</span><span class="nav-txt">用户管理</span></a></li>
           <% } %>
           <% if (_showPermissionsMenu) { %>
-          <li><a href="/admin/permissions" data-nav-label="权限管理" data-nav-icon="🔐" class="<%= isActive('/admin/permissions') ? 'active' : '' %>"><span class="nav-ico">🔐</span><span class="nav-txt">权限管理</span></a></li>
+          <li><a href="/admin/permissions" data-nav-label="权限管理" data-nav-icon="" class="<%= isActive('/admin/permissions') ? 'active' : '' %>"><span class="nav-ico">权限</span><span class="nav-txt">权限管理</span></a></li>
           <% } %>
           <% if (_showApprovalsMenu) { %>
-          <li><a href="/admin/my-approvals" data-nav-label="我的审批" data-nav-icon="✅" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>"><span class="nav-ico">✅</span><span class="nav-txt">我的审批</span></a></li>
+          <li><a href="/admin/my-approvals" data-nav-label="我的审批" data-nav-icon="" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>"><span class="nav-ico">完成</span><span class="nav-txt">我的审批</span></a></li>
           <% } %>
-          <li><a href="/permissions/apply" data-nav-label="权限申请" data-nav-icon="🔑" class="<%= isActive('/permissions/apply') ? 'active' : '' %>"><span class="nav-ico">🔑</span><span class="nav-txt">权限申请</span></a></li>
+          <li><a href="/permissions/apply" data-nav-label="权限申请" data-nav-icon="" class="<%= isActive('/permissions/apply') ? 'active' : '' %>"><span class="nav-ico">密钥</span><span class="nav-txt">权限申请</span></a></li>
         </ul>
       </div>
 
@@ -244,19 +244,19 @@
         </p>
         <ul>
           <% if (_showSettingsMenu) { %>
-          <li><a href="/admin/settings/basic" data-nav-label="系统设置" data-nav-icon="⚙️" class="<%= isActive('/admin/settings') ? 'active' : '' %>"><span class="nav-ico">⚙️</span><span class="nav-txt">系统设置</span></a></li>
-          <li><a href="/admin/settings/appearance" data-nav-label="外观与主题" data-nav-icon="🎨" class="<%= isActive('/admin/settings/appearance') ? 'active' : '' %>"><span class="nav-ico">🎨</span><span class="nav-txt">外观与主题</span></a></li>
+          <li><a href="/admin/settings/basic" data-nav-label="系统设置" data-nav-icon="" class="<%= isActive('/admin/settings') ? 'active' : '' %>"><span class="nav-ico">设置</span><span class="nav-txt">系统设置</span></a></li>
+          <li><a href="/admin/settings/appearance" data-nav-label="外观与主题" data-nav-icon="" class="<%= isActive('/admin/settings/appearance') ? 'active' : '' %>"><span class="nav-ico">外观</span><span class="nav-txt">外观与主题</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/system-update" data-nav-label="系统更新" data-nav-icon="🔄" class="<%= isActive('/admin/system-update') ? 'active' : '' %>"><span class="nav-ico">🔄</span><span class="nav-txt">系统更新</span></a></li>
+          <li><a href="/admin/system-update" data-nav-label="系统更新" data-nav-icon="" class="<%= isActive('/admin/system-update') ? 'active' : '' %>"><span class="nav-ico">刷新</span><span class="nav-txt">系统更新</span></a></li>
           <% } %>
           <% if (_showBackupMenu) { %>
-          <li><a href="/admin/backup" data-nav-label="备份管理" data-nav-icon="💾" class="<%= isActive('/admin/backup') ? 'active' : '' %>"><span class="nav-ico">💾</span><span class="nav-txt">备份管理</span></a></li>
+          <li><a href="/admin/backup" data-nav-label="备份管理" data-nav-icon="" class="<%= isActive('/admin/backup') ? 'active' : '' %>"><span class="nav-ico">保存</span><span class="nav-txt">备份管理</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/maintenance" data-nav-label="服务器维护" data-nav-icon="🔧" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>"><span class="nav-ico">🔧</span><span class="nav-txt">服务器维护</span></a></li>
-          <li><a href="/admin/projects" data-nav-label="项目管理" data-nav-icon="📦" class="<%= isActive('/admin/projects') ? 'active' : '' %>"><span class="nav-ico">📦</span><span class="nav-txt">项目管理</span></a></li>
-          <li><a href="/admin/reset" data-nav-label="重置服务器" data-nav-icon="⚠️" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>"><span class="nav-ico">⚠️</span><span class="nav-txt">重置服务器</span></a></li>
+          <li><a href="/admin/maintenance" data-nav-label="服务器维护" data-nav-icon="" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>"><span class="nav-ico">维护</span><span class="nav-txt">服务器维护</span></a></li>
+          <li><a href="/admin/projects" data-nav-label="项目管理" data-nav-icon="" class="<%= isActive('/admin/projects') ? 'active' : '' %>"><span class="nav-ico">包</span><span class="nav-txt">项目管理</span></a></li>
+          <li><a href="/admin/reset" data-nav-label="重置服务器" data-nav-icon="" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>"><span class="nav-ico">!</span><span class="nav-txt">重置服务器</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -264,11 +264,11 @@
     </nav>
 
     <div class="sidebar-footer">
-      <a href="/admin/profile" title="账户设置"><span class="nav-ico">👤</span><span class="nav-txt">账户设置</span></a>
-      <a href="/" target="_blank" rel="noopener" title="查看网站"><span class="nav-ico">↗</span><span class="nav-txt">查看网站</span></a>
+      <a href="/admin/profile" title="账户设置"><span class="nav-txt">账户设置</span></a>
+      <a href="/" target="_blank" rel="noopener" title="查看网站"><span class="nav-txt">查看网站</span></a>
       <form method="POST" action="/auth/logout" style="margin:0;">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <button type="submit" class="sidebar-logout-btn" title="退出登录"><span class="nav-ico">⏻</span><span class="nav-txt">退出登录</span></button>
+        <button type="submit" class="sidebar-logout-btn" title="退出登录"><span class="nav-txt">退出登录</span></button>
       </form>
     </div>
   </aside>
@@ -276,7 +276,7 @@
   <main class="admin-main">
     <header class="admin-topbar">
       <div class="admin-topbar-left">
-        <button type="button" class="topbar-icon-btn mobile-only" id="adminMobileMenuBtn" aria-label="打开菜单">☰</button>
+        <button type="button" class="topbar-icon-btn mobile-only" id="adminMobileMenuBtn" aria-label="打开菜单"></button>
         <nav class="admin-breadcrumb" id="adminBreadcrumb" aria-label="面包屑">
           <a href="/admin">后台管理</a>
         </nav>
@@ -284,21 +284,20 @@
 
       <div class="admin-topbar-right">
         <% if (typeof showBindEmailPrompt !== 'undefined' && showBindEmailPrompt) { %>
-          <a href="/account#bind-email" class="admin-bind-email-banner">📧 绑定邮箱</a>
+          <a href="/account#bind-email" class="admin-bind-email-banner">绑定邮箱</a>
         <% } %>
 
         <button type="button" class="admin-cmd-trigger" id="adminCmdTrigger" aria-label="快捷跳转 (Ctrl+K)">
-          <span aria-hidden="true">🔍</span>
-          <span class="cmd-trigger-text">快捷跳转…</span>
+          <span class="cmd-trigger-text">快捷跳转</span>
           <kbd>Ctrl K</kbd>
         </button>
 
-        <button type="button" class="topbar-icon-btn" id="adminQuickThemeBtn" title="切换浅色/深色模式" aria-label="切换明暗模式">🌙</button>
-        <button type="button" class="topbar-icon-btn" data-settings-btn title="外观与自定义" aria-label="外观与自定义">🎨</button>
+        <button type="button" class="topbar-icon-btn" id="adminQuickThemeBtn" title="切换浅色/深色模式" aria-label="切换明暗模式" style="width:auto;padding:0 10px;font-size:12px;">主题</button>
+        <button type="button" class="topbar-icon-btn" data-settings-btn title="外观与自定义" aria-label="外观与自定义" style="width:auto;padding:0 10px;font-size:12px;">外观</button>
 
         <div class="admin-notify" id="admin-notify">
-          <button type="button" class="admin-notify-btn topbar-icon-btn" id="admin-notify-btn" aria-label="通知中心" title="通知中心">
-            <span aria-hidden="true">🔔</span>
+          <button type="button" class="admin-notify-btn topbar-icon-btn" id="admin-notify-btn" aria-label="通知中心" title="通知中心" style="width:auto;padding:0 10px;font-size:12px;">
+            <span>通知</span>
             <span class="admin-notify-badge" id="admin-notify-badge" hidden>0</span>
           </button>
           <div class="admin-notify-panel" id="admin-notify-panel" hidden>
@@ -330,7 +329,6 @@
   <div class="admin-cmd-backdrop" id="adminCmdBackdrop"></div>
   <div class="admin-cmd-box">
     <div class="admin-cmd-input-wrap">
-      <span aria-hidden="true">🔍</span>
       <input type="text" id="adminCmdInput" placeholder="搜索页面、设置或快捷操作…" autocomplete="off">
       <kbd>ESC</kbd>
     </div>
@@ -347,7 +345,7 @@
 window.addEventListener('load', function() {
   if (typeof Quill === 'undefined') {
     document.querySelectorAll('#editor-container').forEach(function(el) {
-      el.innerHTML = '<div style="padding:20px;color:var(--text-muted);text-align:center;">⚠️ 编辑器组件加载失败，请刷新页面重试</div>';
+      el.innerHTML = '<div style="padding:20px;color:var(--text-muted);text-align:center;">编辑器组件加载失败，请刷新页面重试</div>';
     });
   }
 });

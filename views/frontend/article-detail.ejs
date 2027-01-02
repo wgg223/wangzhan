@@ -83,7 +83,6 @@
         <a href="/articles" class="btn">返回文章列表</a>
         <% if (typeof user !== 'undefined' && user) { %>
           <button class="btn like-btn" data-type="article" data-id="<%= article.id %>">
-            <span class="like-icon">♡</span>
             <span class="like-count">点赞</span>
           </button>
         <% } %>
@@ -626,7 +625,7 @@ document.addEventListener('DOMContentLoaded', function() {
         
         if (data.success) {
           btnEl.classList.toggle('liked', data.data.liked);
-          btnEl.querySelector('.like-icon').textContent = data.data.liked ? '♥' : '♡';
+          btnEl.querySelector('.like-icon').textContent = data.data.liked ? '' : '';
           var countText = data.data.like_count > 0 ? data.data.like_count : '点赞';
           btnEl.querySelector('.like-count').textContent = countText;
         }
@@ -646,7 +645,7 @@ document.addEventListener('DOMContentLoaded', function() {
       .then(function(data) {
         if (data.success) {
           likeBtn.classList.toggle('liked', data.data.liked);
-          likeBtn.querySelector('.like-icon').textContent = data.data.liked ? '♥' : '♡';
+          likeBtn.querySelector('.like-icon').textContent = data.data.liked ? '' : '';
           if (data.data.like_count > 0) {
             likeBtn.querySelector('.like-count').textContent = data.data.like_count;
           }

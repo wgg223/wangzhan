@@ -454,7 +454,7 @@
   }
 
   function renderVersionModal(versions) {
-    var bodyHtml = '<div style="margin-bottom:12px"><button class="ss-btn ss-btn-primary" id="btnCreateVersion">📸 创建当前版本快照</button></div>';
+    var bodyHtml = '<div style="margin-bottom:12px"><button class="ss-btn ss-btn-primary" id="btnCreateVersion">创建当前版本快照</button></div>';
     if (versions.length === 0) {
       bodyHtml += '<div class="ss-comment-empty">暂无历史版本</div>';
     } else {
@@ -472,7 +472,7 @@
           + '</div></div>';
       }).join('');
     }
-    var modal = openModal({ title: '🕘 历史版本', large: true, body: bodyHtml });
+    var modal = openModal({ title: ' 历史版本', large: true, body: bodyHtml });
 
     var createBtn = modal.body.querySelector('#btnCreateVersion');
     if (createBtn) createBtn.addEventListener('click', function () { createManualVersion(modal); });
@@ -531,7 +531,7 @@
 
   function openShareModal() {
     OC.openShareDialog({
-      title: '🔗 分享文档',
+      title: ' 分享文档',
       apiShare: API.share,
       embedHeight: 640,
       enabledHint: '获得链接的人无需登录即可在线只读查看，分享页不支持下载。',
@@ -576,7 +576,7 @@
       bodyHtml += '<p class="ss-hint">暂无授权用户</p>';
     }
 
-    var modal = openModal({ title: '🔐 权限管理', large: true, body: bodyHtml });
+    var modal = openModal({ title: ' 权限管理', large: true, body: bodyHtml });
 
     // 加载用户列表
     csrfFetch(API.users).then(function (json) {
@@ -667,7 +667,7 @@
       + '</div>'
       + '<div id="aiResult" style="margin-top:16px"></div>';
 
-    var modal = openModal({ title: '✨ AI 文档助手', large: true, body: bodyHtml });
+    var modal = openModal({ title: ' AI 文档助手', large: true, body: bodyHtml });
 
     // Tab 切换
     modal.body.querySelectorAll('.ss-tab').forEach(function (tab) {
@@ -872,7 +872,7 @@
     if (!toc.length) {
       var hint = document.createElement('div');
       hint.className = 'dl-outline-empty';
-      hint.textContent = '还没有标题。选中段落后用「🎨 样式」设为标题，即可在此导航。';
+      hint.textContent = '还没有标题。选中段落后用「 样式」设为标题，即可在此导航。';
       box.appendChild(hint);
       return;
     }
@@ -903,7 +903,7 @@
     var side = $('dlSide');
     if (side) side.style.display = visible ? '' : 'none';
     var btn = $('dlOutlineBtn');
-    if (btn) btn.textContent = '🧭 大纲：' + (visible ? '开' : '关');
+    if (btn) btn.textContent = ' 大纲：' + (visible ? '开' : '关');
   }
 
   // ============ 视图工具栏 ============
@@ -946,12 +946,12 @@
         + '</select></label>'
         + '<button type="button" class="ss-btn" id="dlFit">适应宽度</button>'
         + '<button type="button" class="ss-btn" id="dlRulerBtn">标尺：' + (layout.ruler ? '开' : '关') + '</button>'
-        + '<button type="button" class="ss-btn" id="dlSetup">📐 页面设置</button>')
-      + '<button type="button" class="ss-btn" id="dlOutlineBtn">🧭 大纲：' + (layout.outline ? '开' : '关') + '</button>'
-      + '<button type="button" class="ss-btn" id="dlTocBtn">📑 生成目录</button>'
+        + '<button type="button" class="ss-btn" id="dlSetup">页面设置</button>')
+      + '<button type="button" class="ss-btn" id="dlOutlineBtn">大纲：' + (layout.outline ? '开' : '关') + '</button>'
+      + '<button type="button" class="ss-btn" id="dlTocBtn">生成目录</button>'
       + (reading
-        ? '<button type="button" class="ss-btn" id="drPrint">🖨️ 打印</button>'
-        : '<button type="button" class="ss-btn" id="dlPrint">🖨️ 打印 / PDF</button>')
+        ? '<button type="button" class="ss-btn" id="drPrint">打印</button>'
+        : '<button type="button" class="ss-btn" id="dlPrint">打印 / PDF</button>')
       + '<span class="dl-bar-info" id="dlBarInfo"></span>';
 
     var body = document.createElement('div');
@@ -1093,9 +1093,9 @@
       }).join('')
       + '</div>'
       + '<div class="dl-setup-hint">样式按段落即时应用。设为「标题」的段落会出现在大纲窗格里，'
-      + '并作为「📑 生成目录」的条目；正文样式用于取消标题。</div>'
+      + '并作为「 生成目录」的条目；正文样式用于取消标题。</div>'
       + '</div>';
-    openModal({ title: '🎨 段落样式', large: true, body: box, actions: [{ label: '关闭' }] });
+    openModal({ title: ' 段落样式', large: true, body: box, actions: [{ label: '关闭' }] });
 
     function refresh() {
       paras = snapshotParagraphs();
@@ -1282,7 +1282,7 @@
       return;
     }
     if (!docHeadings().length) {
-      showToast('文档里还没有标题：请用「🎨 样式」把段落设为标题', 'info');
+      showToast('文档里还没有标题：请用「 样式」把段落设为标题', 'info');
       return;
     }
     setLoading(true, '正在计算目录页码…');
@@ -1350,7 +1350,7 @@
       actions: [
         { label: '取消' },
         {
-          label: '🖨️ 打印',
+          label: ' 打印',
           onClick: function (ctx) {
             var opts = collectPrintOpts(box, total);
             ctx.close();
@@ -1358,7 +1358,7 @@
           }
         },
         {
-          label: '📄 导出 PDF',
+          label: ' 导出 PDF',
           className: 'ss-btn-primary',
           onClick: function (ctx) {
             var opts = collectPrintOpts(box, total);

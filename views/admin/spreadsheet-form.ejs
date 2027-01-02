@@ -1,7 +1,7 @@
 <%# ===== 页面模板：admin/spreadsheet-form.ejs =====%>
 <%# 说明：后台在线Office创建/编辑表单页（文档/表格/演示文稿） %>
 <div class="admin-page-header">
-  <h2><%= sheet ? '✏️ 编辑文档' : '➕ 创建文档' %></h2>
+  <h2><%= sheet ? ' 编辑文档' : ' 创建文档' %></h2>
   <a href="/admin/spreadsheets" class="btn btn-secondary">← 返回列表</a>
 </div>
 
@@ -12,9 +12,9 @@
       <div class="form-group">
         <label>文档类型 *</label>
         <select id="docType">
-          <option value="document">📄 文档</option>
-          <option value="spreadsheet">📊 表格</option>
-          <option value="presentation">📽️ 演示文稿</option>
+          <option value="document">文档</option>
+          <option value="spreadsheet">表格</option>
+          <option value="presentation">演示文稿</option>
         </select>
       </div>
       <% } %>

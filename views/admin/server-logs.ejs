@@ -3,15 +3,15 @@
 <% var active = 'server-logs' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>🖥️ 服务器日志</h1>
+    <h1>服务器日志</h1>
     <p class="page-desc">查看服务器运行日志、客户端（App）访问日志与系统运行状态</p>
   </div>
 
   <!-- Tab 切换 -->
   <div style="display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap;">
-    <button type="button" class="btn btn-primary" id="tab-btn-runtime" onclick="switchTab('runtime')">📄 运行日志</button>
-    <button type="button" class="btn" id="tab-btn-access" onclick="switchTab('access')">📱 App 访问日志</button>
-    <button type="button" class="btn" id="tab-btn-system" onclick="switchTab('system')">ℹ️ 系统信息</button>
+    <button type="button" class="btn btn-primary" id="tab-btn-runtime" onclick="switchTab('runtime')">运行日志</button>
+    <button type="button" class="btn" id="tab-btn-access" onclick="switchTab('access')">App 访问日志</button>
+    <button type="button" class="btn" id="tab-btn-system" onclick="switchTab('system')">系统信息</button>
   </div>
 
   <!-- Tab 1: 运行日志 -->
@@ -32,7 +32,7 @@
           <option value="debug">debug</option>
         </select>
         <input type="text" id="log-keyword" placeholder="关键字过滤" style="padding: 6px 10px; border: 1px solid var(--gray-200); border-radius: 6px; background: var(--bg-card); color: var(--text); width: 160px;">
-        <button type="button" class="btn btn-small" onclick="refreshRuntimeLog()">🔄 刷新</button>
+        <button type="button" class="btn btn-small" onclick="refreshRuntimeLog()">刷新</button>
         <button type="button" class="btn btn-small btn-danger" onclick="clearRuntimeLog()">清空当前文件</button>
       </div>
     </div>
@@ -43,7 +43,7 @@
   <!-- Tab 2: App 访问日志 -->
   <div class="card" id="tab-access" style="display: none;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
-      <h2 style="margin: 0; font-size: 17px;">📱 客户端访问数据库日志（api_access_logs）</h2>
+      <h2 style="margin: 0; font-size: 17px;">客户端访问数据库日志（api_access_logs）</h2>
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
         <input type="text" id="access-keyword" placeholder="路径关键字" style="padding: 6px 10px; border: 1px solid var(--gray-200); border-radius: 6px; background: var(--bg-card); color: var(--text); width: 140px;">
         <select id="access-method" style="padding: 6px 10px; border: 1px solid var(--gray-200); border-radius: 6px; background: var(--bg-card); color: var(--text);">
@@ -54,7 +54,7 @@
           <option value="PATCH">PATCH</option>
           <option value="DELETE">DELETE</option>
         </select>
-        <button type="button" class="btn btn-small" onclick="loadAccessLogs(1)">🔍 查询</button>
+        <button type="button" class="btn btn-small" onclick="loadAccessLogs(1)">查询</button>
         <button type="button" class="btn btn-small btn-danger" onclick="clearAccessLogs()">清空日志</button>
         <span style="color: var(--gray-500); font-size: 13px;">共 <strong id="access-total"><%= accessTotal %></strong> 条（写操作全量记录，GET 60秒节流）</span>
       </div>
@@ -97,7 +97,7 @@
 
   <!-- Tab 3: 系统信息 -->
   <div class="card" id="tab-system" style="display: none;">
-    <h2 style="margin: 0 0 16px; font-size: 17px;">ℹ️ 服务器运行状态</h2>
+    <h2 style="margin: 0 0 16px; font-size: 17px;">服务器运行状态</h2>
     <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px;">
       <div class="reset-stat-item" style="background: var(--gray-50); padding: 14px 16px; border-radius: 8px;">
         <span class="reset-stat-label" style="font-size: 13px; color: var(--gray-500);">启动时间</span>
@@ -187,10 +187,10 @@ function clearRuntimeLog() {
   })
   .then(function(r) { return r.json(); })
   .then(function(data) {
-    alert(data.success ? '✅ 已清空' : '❌ 清空失败: ' + (data.error || ''));
+    alert(data.success ? ' 已清空' : ' 清空失败: ' + (data.error || ''));
     if (data.success) refreshRuntimeLog();
   })
-  .catch(function(err) { alert('❌ 请求失败: ' + err.message); });
+  .catch(function(err) { alert(' 请求失败: ' + err.message); });
 }
 
 // ===== App 访问日志 =====
@@ -241,10 +241,10 @@ function clearAccessLogs() {
   })
   .then(function(r) { return r.json(); })
   .then(function(data) {
-    alert(data.success ? '✅ 已清空 ' + data.deleted + ' 条记录' : '❌ 清空失败: ' + (data.error || ''));
+    alert(data.success ? ' 已清空 ' + data.deleted + ' 条记录' : ' 清空失败: ' + (data.error || ''));
     if (data.success) loadAccessLogs(1);
   })
-  .catch(function(err) { alert('❌ 请求失败: ' + err.message); });
+  .catch(function(err) { alert(' 请求失败: ' + err.message); });
 }
 
 function getCsrfToken() {

@@ -19,7 +19,7 @@
       <p class="page-desc">配置全站默认视觉风格、品牌主色、Logo/背景图、用户自定义权限及全站自定义 CSS</p>
     </div>
     <div class="actions">
-      <button type="button" class="btn btn-small" onclick="if(window.SiteTheme) window.SiteTheme.openDrawer();">🎨 打开个人外观抽屉</button>
+      <button type="button" class="btn btn-small" onclick="if(window.SiteTheme) window.SiteTheme.openDrawer();">打开个人外观抽屉</button>
       <a href="/" target="_blank" rel="noopener" class="btn btn-small">↗ 前台预览</a>
     </div>
   </div>
@@ -27,7 +27,7 @@
   <%- include('./_settings-tabs', { activeTab: 'appearance' }) %>
 
   <% if (typeof success !== 'undefined' && success) { %>
-    <div class="alert alert-success" role="status">✓ 全站外观与主题设置已保存并即时生效</div>
+    <div class="alert alert-success" role="status">全站外观与主题设置已保存并即时生效</div>
   <% } %>
 
   <form action="/admin/settings/appearance" method="POST" id="appearanceStudioForm" class="studio-grid">
@@ -38,7 +38,7 @@
       <!-- 1. 风格预设与明暗默认 -->
       <div class="settings-card">
         <div class="settings-card-head">
-          <h2>🎨 全站默认视觉风格</h2>
+          <h2>全站默认视觉风格</h2>
           <span class="settings-card-tag">游客与新用户首屏生效</span>
         </div>
 
@@ -157,7 +157,7 @@
       <!-- 2. 品牌 Logo 与背景 -->
       <div class="settings-card">
         <div class="settings-card-head">
-          <h2>🖼️ 品牌 Logo 与默认背景</h2>
+          <h2>品牌 Logo 与默认背景</h2>
           <span class="settings-card-tag">纯色 / 渐变 / 自定义图</span>
         </div>
 
@@ -225,7 +225,7 @@
       <!-- 3. 用户自定义权限控制 -->
       <div class="settings-card">
         <div class="settings-card-head">
-          <h2>🔐 访客 / 用户自定义权限</h2>
+          <h2>访客 / 用户自定义权限</h2>
           <span class="settings-card-tag">双层主题控制</span>
         </div>
         <div class="security-switches-grid">
@@ -243,7 +243,7 @@
       <!-- 4. 全站自定义 CSS -->
       <div class="settings-card">
         <div class="settings-card-head">
-          <h2>🧩 全站自定义 CSS</h2>
+          <h2>全站自定义 CSS</h2>
           <span class="settings-card-tag" id="cssCharCount"><%= cssVal.length %> / <%= cssMax %></span>
         </div>
         <p class="field-hint" style="margin-bottom:8px;">

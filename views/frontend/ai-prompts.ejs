@@ -20,7 +20,7 @@
   <div class="ap-app">
     <aside class="ap-sidebar" id="apSidebar">
       <div class="ap-brand">
-        <div class="ap-brand-mark">🤖</div>
+        <div class="ap-brand-mark">AI</div>
         <h1>AI提示词库</h1>
         <p>PROMPT COLLECTION</p>
         <a class="ap-back" href="/">← 返回主站</a>
@@ -30,8 +30,8 @@
         <span class="ap-shortcut" id="apSearchHint">支持 {{变量}} 填充 · / 或 Ctrl+K 快捷搜索</span>
       </div>
       <div class="ap-quick-filters">
-        <button type="button" class="ap-qf-btn" id="apFavFilterBtn">⭐ 我的收藏 <span id="apFavCount">0</span></button>
-        <button type="button" class="ap-qf-btn" id="apRecentFilterBtn">🕒 最近使用 <span id="apRecentCount">0</span></button>
+        <button type="button" class="ap-qf-btn" id="apFavFilterBtn">我的收藏<span id="apFavCount">0</span></button>
+        <button type="button" class="ap-qf-btn" id="apRecentFilterBtn">最近使用<span id="apRecentCount">0</span></button>
       </div>
       <p class="ap-nav-label">总览地图</p>
       <nav class="ap-nav" id="apNav"></nav>
@@ -44,13 +44,13 @@
 
     <div class="ap-main">
       <header class="ap-topbar">
-        <button class="ap-menu-btn" id="apMenuBtn" aria-label="菜单">☰</button>
+        <button class="ap-menu-btn" id="apMenuBtn" aria-label="菜单"></button>
         <div class="ap-breadcrumb" id="apBreadcrumb">
           <strong>AI提示词</strong><span id="apBreadcrumbSub">总览</span>
         </div>
         <div class="ap-top-actions" id="apTopActions">
-          <a class="ap-btn ap-secondary-btn" href="/ai-chat">💬 AI 聊天</a>
-          <a class="ap-btn ap-secondary-btn" href="/ai-image?stay=1">🎨 AI 生图</a>
+          <a class="ap-btn ap-secondary-btn" href="/ai-chat">AI 聊天</a>
+          <a class="ap-btn ap-secondary-btn" href="/ai-image?stay=1">AI 生图</a>
           <button type="button" class="ap-btn ap-secondary-btn" id="apThemeBtn" title="切换浅色/深色主题">◐ 主题</button>
           <a class="ap-btn ap-secondary-btn" href="/">返回主站</a>
           <button class="ap-btn ap-btn-primary" id="apCopyAll" style="display:none;">复制当前分类全部</button>
@@ -123,10 +123,10 @@
       </div>
       <div class="ap-modal-foot ap-modal-foot--actions">
         <button type="button" class="ap-btn" id="apModalFavBtn">☆ 收藏</button>
-        <button type="button" class="ap-btn" id="apModalShareBtn">🔗 直链</button>
-        <button type="button" class="ap-btn" id="apModalChatBtn">💬 发到聊天</button>
-        <button type="button" class="ap-btn" id="apModalImageBtn">🎨 发到生图</button>
-        <button type="button" class="ap-btn ap-btn-primary" id="apModalCopy">📋 复制完整提示词</button>
+        <button type="button" class="ap-btn" id="apModalShareBtn">直链</button>
+        <button type="button" class="ap-btn" id="apModalChatBtn">发到聊天</button>
+        <button type="button" class="ap-btn" id="apModalImageBtn">发到生图</button>
+        <button type="button" class="ap-btn ap-btn-primary" id="apModalCopy">复制完整提示词</button>
       </div>
     </div>
   </div>

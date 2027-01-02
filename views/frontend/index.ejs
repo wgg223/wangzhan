@@ -56,14 +56,14 @@
     <% if (_showcases.length > 0) { %>
       <div class="home-showcase-block">
         <div class="home-showcase-head">
-          <h3>🚀 已完工项目体验（<%= _showcases.length %>）</h3>
+          <h3>已完工项目体验（<%= _showcases.length %>）</h3>
           <input type="search" id="homeShowcaseSearch" class="home-showcase-search" placeholder="搜索项目名称 / Key / 网址…" aria-label="搜索已完工项目">
         </div>
         <div class="home-showcase-grid" id="homeShowcaseGrid">
           <% _showcases.forEach(function(sp) { %>
             <article class="home-showcase-card" data-search="<%= ((sp.showcase_title || sp.name || '') + ' ' + (sp.project_key || '') + ' ' + (sp.showcase_summary || '') + ' ' + (sp.demo_url || '')).toLowerCase() %>">
               <div class="home-showcase-top">
-                <span class="home-showcase-icon" style="border-color:<%= sp.color || '#2563eb' %>;"><%= sp.icon || '🚀' %></span>
+                <span class="home-showcase-icon" style="border-color:<%= sp.color || '#2563eb' %>;"><%= sp.icon || '' %></span>
                 <div class="home-showcase-meta">
                   <strong><%= sp.showcase_title || sp.name %></strong>
                   <span class="home-showcase-key"><%= sp.project_key %></span>

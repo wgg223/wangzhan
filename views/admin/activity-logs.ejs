@@ -363,7 +363,7 @@
 </style>
 
 <div class="activity-page">
-  <h1>📋 操作日志</h1>
+  <h1>操作日志</h1>
 
   <!-- 统计卡片 -->
   <div class="activity-stats" id="statCards">
@@ -408,21 +408,21 @@
   <form class="activity-toolbar" method="GET" action="/admin/activity-logs">
     <select name="action">
       <option value="">全部操作</option>
-      <optgroup label="👁️ 页面访问">
+      <optgroup label=" 页面访问">
         <option value="view" <%= filters.action === 'view' ? 'selected' : '' %>>访问页面</option>
         <option value="submit" <%= filters.action === 'submit' ? 'selected' : '' %>>提交表单</option>
       </optgroup>
-      <optgroup label="📝 内容操作">
+      <optgroup label=" 内容操作">
         <option value="create" <%= filters.action === 'create' ? 'selected' : '' %>>创建</option>
         <option value="update" <%= filters.action === 'update' ? 'selected' : '' %>>更新</option>
         <option value="delete" <%= filters.action === 'delete' ? 'selected' : '' %>>删除</option>
         <option value="upload" <%= filters.action === 'upload' ? 'selected' : '' %>>上传</option>
       </optgroup>
-      <optgroup label="✅ 审核操作">
+      <optgroup label=" 审核操作">
         <option value="approve" <%= filters.action === 'approve' ? 'selected' : '' %>>批准</option>
         <option value="reject" <%= filters.action === 'reject' ? 'selected' : '' %>>驳回</option>
       </optgroup>
-      <optgroup label="🔐 认证操作">
+      <optgroup label=" 认证操作">
         <option value="login" <%= filters.action === 'login' ? 'selected' : '' %>>登录</option>
         <option value="login_fail" <%= filters.action === 'login_fail' ? 'selected' : '' %>>登录失败</option>
         <option value="logout" <%= filters.action === 'logout' ? 'selected' : '' %>>登出</option>
@@ -431,21 +431,21 @@
         <option value="register_verify" <%= filters.action === 'register_verify' ? 'selected' : '' %>>验证注册邮箱</option>
         <option value="register_success" <%= filters.action === 'register_success' ? 'selected' : '' %>>注册成功</option>
       </optgroup>
-      <optgroup label="🔑 密码操作">
+      <optgroup label=" 密码操作">
         <option value="change_password" <%= filters.action === 'change_password' ? 'selected' : '' %>>修改密码</option>
         <option value="force_change_password" <%= filters.action === 'force_change_password' ? 'selected' : '' %>>强制修改密码</option>
         <option value="forgot_send_code" <%= filters.action === 'forgot_send_code' ? 'selected' : '' %>>发送重置验证码</option>
         <option value="forgot_reset" <%= filters.action === 'forgot_reset' ? 'selected' : '' %>>重置密码成功</option>
         <option value="reset" <%= filters.action === 'reset' ? 'selected' : '' %>>重置数据</option>
       </optgroup>
-      <optgroup label="📧 邮件操作">
+      <optgroup label=" 邮件操作">
         <option value="email_send" <%= filters.action === 'email_send' ? 'selected' : '' %>>发送邮件</option>
         <option value="email_send_success" <%= filters.action === 'email_send_success' ? 'selected' : '' %>>邮件发送成功</option>
         <option value="email_send_fail" <%= filters.action === 'email_send_fail' ? 'selected' : '' %>>邮件发送失败</option>
         <option value="email_resend" <%= filters.action === 'email_resend' ? 'selected' : '' %>>重新发送验证码</option>
         <option value="email_verify" <%= filters.action === 'email_verify' ? 'selected' : '' %>>邮箱验证</option>
       </optgroup>
-      <optgroup label="🔧 权限与安全">
+      <optgroup label=" 权限与安全">
         <option value="grant" <%= filters.action === 'grant' ? 'selected' : '' %>>授予权限</option>
         <option value="revoke" <%= filters.action === 'revoke' ? 'selected' : '' %>>撤销权限</option>
         <option value="disable" <%= filters.action === 'disable' ? 'selected' : '' %>>禁用</option>
@@ -453,15 +453,15 @@
         <option value="email_domain_blocked" <%= filters.action === 'email_domain_blocked' ? 'selected' : '' %>>邮箱域名被拦截</option>
         <option value="password_sha" <%= filters.action === 'password_sha' ? 'selected' : '' %>>SHA密码升级</option>
       </optgroup>
-      <optgroup label="💬 站内信">
+      <optgroup label=" 站内信">
         <option value="send_message" <%= filters.action === 'send_message' ? 'selected' : '' %>>发送站内信</option>
         <option value="delete_message" <%= filters.action === 'delete_message' ? 'selected' : '' %>>删除站内信</option>
       </optgroup>
-      <optgroup label="🚫 账号操作">
+      <optgroup label=" 账号操作">
         <option value="delete_account" <%= filters.action === 'delete_account' ? 'selected' : '' %>>注销账号</option>
       </optgroup>
       <!-- 新增服务器运维 -->
-      <optgroup label="🔧 服务器运维">
+      <optgroup label=" 服务器运维">
         <option value="server_start" <%= filters.action === 'server_start' ? 'selected' : '' %>>服务启动</option>
         <option value="server_stop" <%= filters.action === 'server_stop' ? 'selected' : '' %>>服务关闭</option>
         <option value="server_restart" <%= filters.action === 'server_restart' ? 'selected' : '' %>>服务重启</option>
@@ -471,44 +471,44 @@
         <option value="cache_clear" <%= filters.action === 'cache_clear' ? 'selected' : '' %>>清除缓存</option>
         <option value="database_optimize" <%= filters.action === 'database_optimize' ? 'selected' : '' %>>数据库优化</option>
       </optgroup>
-      <optgroup label="👥 用户管理">
+      <optgroup label=" 用户管理">
         <option value="user_enable" <%= filters.action === 'user_enable' ? 'selected' : '' %>>启用用户</option>
         <option value="user_disable" <%= filters.action === 'user_disable' ? 'selected' : '' %>>禁用用户</option>
         <option value="user_approve" <%= filters.action === 'user_approve' ? 'selected' : '' %>>审核通过</option>
         <option value="user_lock" <%= filters.action === 'user_lock' ? 'selected' : '' %>>锁定用户</option>
         <option value="user_unlock" <%= filters.action === 'user_unlock' ? 'selected' : '' %>>解锁用户</option>
       </optgroup>
-      <optgroup label="🏷️ 权限角色">
+      <optgroup label=" 权限角色">
         <option value="role_create" <%= filters.action === 'role_create' ? 'selected' : '' %>>创建角色</option>
         <option value="role_update" <%= filters.action === 'role_update' ? 'selected' : '' %>>编辑角色</option>
         <option value="role_delete" <%= filters.action === 'role_delete' ? 'selected' : '' %>>删除角色</option>
         <option value="perm_batch_update" <%= filters.action === 'perm_batch_update' ? 'selected' : '' %>>批量更新权限</option>
       </optgroup>
-      <optgroup label="💬 评论批量操作">
+      <optgroup label=" 评论批量操作">
         <option value="comment_batch_approve" <%= filters.action === 'comment_batch_approve' ? 'selected' : '' %>>批量通过</option>
         <option value="comment_batch_reject" <%= filters.action === 'comment_batch_reject' ? 'selected' : '' %>>批量驳回</option>
         <option value="comment_batch_delete" <%= filters.action === 'comment_batch_delete' ? 'selected' : '' %>>批量删除</option>
         <option value="comment_reply" <%= filters.action === 'comment_reply' ? 'selected' : '' %>>回复评论</option>
       </optgroup>
-      <optgroup label="🗂️ 媒体操作">
+      <optgroup label=" 媒体操作">
         <option value="media_batch_upload" <%= filters.action === 'media_batch_upload' ? 'selected' : '' %>>批量上传</option>
         <option value="media_batch_delete" <%= filters.action === 'media_batch_delete' ? 'selected' : '' %>>批量删除</option>
         <option value="media_replace" <%= filters.action === 'media_replace' ? 'selected' : '' %>>替换文件</option>
         <option value="media_compress" <%= filters.action === 'media_compress' ? 'selected' : '' %>>压缩文件</option>
       </optgroup>
-      <optgroup label="⚙️ 配置操作">
+      <optgroup label=" 配置操作">
         <option value="config_update" <%= filters.action === 'config_update' ? 'selected' : '' %>>更新配置</option>
         <option value="config_reset" <%= filters.action === 'config_reset' ? 'selected' : '' %>>重置配置</option>
         <option value="config_import" <%= filters.action === 'config_import' ? 'selected' : '' %>>导入配置</option>
         <option value="config_export" <%= filters.action === 'config_export' ? 'selected' : '' %>>导出配置</option>
       </optgroup>
-      <optgroup label="🖥️ 系统操作">
+      <optgroup label=" 系统操作">
         <option value="system_maintenance" <%= filters.action === 'system_maintenance' ? 'selected' : '' %>>系统维护</option>
         <option value="system_update" <%= filters.action === 'system_update' ? 'selected' : '' %>>系统更新</option>
         <option value="system_cleanup" <%= filters.action === 'system_cleanup' ? 'selected' : '' %>>系统清理</option>
         <option value="system_log_clear" <%= filters.action === 'system_log_clear' ? 'selected' : '' %>>清理日志</option>
       </optgroup>
-      <optgroup label="🔧 维护工具">
+      <optgroup label=" 维护工具">
         <option value="clear_cache" <%= filters.action === 'clear_cache' ? 'selected' : '' %>>清除缓存</option>
         <option value="clean_temp" <%= filters.action === 'clean_temp' ? 'selected' : '' %>>清理临时文件</option>
         <option value="optimize_db" <%= filters.action === 'optimize_db' ? 'selected' : '' %>>优化数据库</option>
@@ -520,11 +520,11 @@
     <input type="text" name="username" placeholder="搜索用户名..." value="<%= filters.username || '' %>" style="width:140px;">
     <input type="text" name="keyword" placeholder="搜索详情关键词..." value="<%= filters.keyword || '' %>" style="width:160px;">
 
-    <button type="submit" class="btn-search">🔍 筛选</button>
+    <button type="submit" class="btn-search">筛选</button>
     <a href="/admin/activity-logs" class="clear-btn">✕ 清除</a>
 
     <!-- 高级筛选展开按钮 -->
-    <button type="button" class="advanced-filters-toggle" onclick="document.getElementById('advancedFilters').classList.toggle('show');this.textContent=this.textContent==='📂 高级筛选'?'📂 收起高级筛选':'📂 高级筛选'">📂 高级筛选</button>
+    <button type="button" class="advanced-filters-toggle" onclick="document.getElementById('advancedFilters').classList.toggle('show');this.textContent=this.textContent===' 高级筛选'?' 收起高级筛选':' 高级筛选'">高级筛选</button>
 
     <!-- 高级筛选区域 -->
     <div class="advanced-filters" id="advancedFilters">
@@ -651,7 +651,7 @@
     </div>
     <% } else { %>
     <div class="activity-no-data">
-      <p style="font-size: 32px; margin-bottom: 12px;">📭</p>
+      <p style="font-size: 32px; margin-bottom: 12px;">空</p>
       <p>暂无匹配的操作日志记录</p>
       <p style="font-size: 12px; margin-top: 8px; color: var(--gray-300);">尝试调整筛选条件或 <a href="/admin/activity-logs" style="color: var(--primary);">清除筛选</a></p>
     </div>

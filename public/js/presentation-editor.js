@@ -968,7 +968,7 @@
         });
         openMenu(anchor, items);
       } },
-      { label: '🖼 图片', onClick: function () { pickImage(function (src, size) { insertImage(src, { width: size && size.w, height: size && size.h }); }); }, id: 'btnPptInsertImage' },
+      { label: '图片', onClick: function () { pickImage(function (src, size) { insertImage(src, { width: size && size.w, height: size && size.h }); }); }, id: 'btnPptInsertImage' },
       { label: '— 线条', onClick: function () { insertShape('line'); } },
       { label: '# 页码', onClick: insertPageNumber }
     ] },
@@ -984,22 +984,22 @@
       { label: '◎ 隐藏页', onClick: function () { toggleHideSlide(); } }
     ] },
     { group: '排列', items: [
-      { label: '⬅ 左', onClick: function () { alignSelected('left'); } },
+      { label: '左', onClick: function () { alignSelected('left'); } },
       { label: '⬌ 居中', onClick: function () { alignSelected('hcenter'); } },
-      { label: '➡ 右', onClick: function () { alignSelected('right'); } },
-      { label: '⬆ 上', onClick: function () { alignSelected('top'); } },
+      { label: '右', onClick: function () { alignSelected('right'); } },
+      { label: '上', onClick: function () { alignSelected('top'); } },
       { label: '⬍ 垂直', onClick: function () { alignSelected('vcenter'); } },
-      { label: '⬇ 下', onClick: function () { alignSelected('bottom'); } }
+      { label: '下', onClick: function () { alignSelected('bottom'); } }
     ] },
     { group: '剪贴', items: [
       { label: '⧉ 复制', key: 'Ctrl+D', onClick: duplicateSelected },
-      { label: '🗑 删除', key: 'Del', onClick: deleteSelected }
+      { label: '删除', key: 'Del', onClick: deleteSelected }
     ] },
     { group: '放映', items: [
-      { label: '▶ 从当前页', key: 'F5', onClick: function () { startShowFrom(state.idx); } },
-      { label: '▶ 从头放映', onClick: function () { startShowFrom(0); } },
-      { label: '🗣 演讲者视图', key: 'Shift+F5', onClick: function () { startShowFrom(state.idx, { presenter: true }); } },
-      { label: '🎗 排练计时', onClick: function () { startShowFrom(0, { rehearse: true }); } }
+      { label: '从当前页', key: 'F5', onClick: function () { startShowFrom(state.idx); } },
+      { label: '从头放映', onClick: function () { startShowFrom(0); } },
+      { label: '演讲者视图', key: 'Shift+F5', onClick: function () { startShowFrom(state.idx, { presenter: true }); } },
+      { label: '排练计时', onClick: function () { startShowFrom(0, { rehearse: true }); } }
     ] }
   ];
 
@@ -1492,7 +1492,7 @@
   function openVersionModal() {
     csrfFetch(API.versions).then(function (json) {
       var versions = (json.data && json.data.versions) || [];
-      var bodyHtml = canEdit() ? '<div style="margin-bottom:12px"><button class="ss-btn ss-btn-primary" id="btnCreateVersion">📸 创建当前版本快照</button></div>' : '';
+      var bodyHtml = canEdit() ? '<div style="margin-bottom:12px"><button class="ss-btn ss-btn-primary"id="btnCreateVersion"> 创建当前版本快照</button></div>' : '';
       if (!versions.length) {
         bodyHtml += '<div class="ss-comment-empty">暂无历史版本</div>';
       } else {
@@ -1506,7 +1506,7 @@
             + (canEdit() && !isCurrent ? '<button class="ss-btn" data-restore-ver="' + v.version + '">恢复</button>' : '') + '</div></div>';
         }).join('');
       }
-      var modal = openModal({ title: '🕘 历史版本', large: true, body: bodyHtml });
+      var modal = openModal({ title: '历史版本', large: true, body: bodyHtml });
       var createBtn = modal.body.querySelector('#btnCreateVersion');
       if (createBtn) createBtn.addEventListener('click', function () {
         csrfFetch(API.versions, { method: 'POST', body: JSON.stringify({ changeDesc: '手动创建版本快照' }) })
@@ -1537,7 +1537,7 @@
 
   function openShareModal() {
     OC.openShareDialog({
-      title: '🔗 分享演示文稿',
+      title: '分享演示文稿',
       apiShare: API.share,
       embedHeight: 600,
       enabledHint: '获得链接的人无需登录即可在线放映（含键盘翻页与全屏），分享页不提供下载。',
@@ -1557,7 +1557,7 @@
         });
         bodyHtml += '</tbody></table>';
       } else { bodyHtml += '<p class="ss-hint">暂无授权用户</p>'; }
-      var modal = openModal({ title: '🔐 权限管理', large: true, body: bodyHtml });
+      var modal = openModal({ title: '权限管理', large: true, body: bodyHtml });
       modal.body.querySelector('#permPublicRead').addEventListener('change', function (e) {
         csrfFetch(API.publicRead, { method: 'POST', body: JSON.stringify({ publicRead: e.target.checked }) })
           .then(function () { state.publicRead = e.target.checked; showToast('已更新', 'success'); })
@@ -1613,7 +1613,7 @@
       });
       body.appendChild(b);
     });
-    var modal = openModal({ title: '⬇️ 导出演示文稿', body: body });
+    var modal = openModal({ title: '导出演示文稿', body: body });
   }
 
   /** 打印：临时渲染每页 960x540 的静态页，交给浏览器打印（每页一图，可存 PDF） */

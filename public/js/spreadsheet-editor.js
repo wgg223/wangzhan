@@ -537,7 +537,7 @@
     var box = document.createElement('div');
     box.className = 'ss-link-warn';
     box.innerHTML =
-      '<div class="ss-link-warn-icon" aria-hidden="true">⚠</div>' +
+      '<div class="ss-link-warn-icon" aria-hidden="true"></div>' +
       '<p class="ss-link-warn-text">这是外部链接，可能存在安全风险，是否继续访问？</p>' +
       (host ? '<p class="ss-link-warn-host">目标域名：<b>' + escapeHtml(host) + '</b></p>' : '') +
       '<p class="ss-link-warn-url">' + escapeHtml(url) + '</p>';
@@ -918,7 +918,7 @@
     if (c.assignedTo && c.taskStatus && c.taskStatus !== 'none') {
       var done = c.taskStatus === 'done';
       taskBadge = '<span class="ss-task-badge ' + (done ? 'task-done' : 'task-open') + '">' +
-        (done ? '✓ 任务已完成' : '任务 · ' + escapeHtml(c.assigneeName || '待处理')) + '</span>';
+        (done ? ' 任务已完成' : '任务 · ' + escapeHtml(c.assigneeName || '待处理')) + '</span>';
     }
     var body = escapeHtml(c.content).replace(/@([\w\u4e00-\u9fa5.-]+)/g, '<span class="mention">@$1</span>');
     var mine = c.userId === CFG.user.id;
@@ -1128,7 +1128,7 @@
   function openVersions() {
     var body = document.createElement('div');
     body.innerHTML = '<div class="ss-inline-loading">加载版本列表…</div>';
-    var modal = openModal({ title: '🕘 历史版本', large: true, body: body });
+    var modal = openModal({ title: ' 历史版本', large: true, body: body });
     csrfFetch(API.versions).then(function (json) {
       renderVersionList(body, (json.data && json.data.versions) || [],
         (json.data && json.data.currentVersion) || 0, modal);
@@ -1144,7 +1144,7 @@
       var snapshotBtn = document.createElement('button');
       snapshotBtn.type = 'button';
       snapshotBtn.className = 'ss-btn ss-btn-primary';
-      snapshotBtn.textContent = '📌 保存当前版本';
+      snapshotBtn.textContent = ' 保存当前版本';
       snapshotBtn.addEventListener('click', function () {
         openModal({
           title: '保存版本快照',
@@ -1290,7 +1290,7 @@
     var body = document.createElement('div');
     body.innerHTML = '<div class="ss-inline-loading">加载图表…</div>';
     chartModal = openModal({
-      title: '📈 图表看板',
+      title: ' 图表看板',
       large: true,
       body: body,
       onClose: function () {
@@ -1324,13 +1324,13 @@
       var fromSel = document.createElement('button');
       fromSel.type = 'button';
       fromSel.className = 'ss-btn ss-btn-primary';
-      fromSel.textContent = '📊 从当前选区创建图表';
+      fromSel.textContent = ' 从当前选区创建图表';
       fromSel.addEventListener('click', buildChartFromSelection);
       bar.appendChild(fromSel);
       var aiBtn = document.createElement('button');
       aiBtn.type = 'button';
       aiBtn.className = 'ss-btn';
-      aiBtn.textContent = '✨ AI 智能推荐图表';
+      aiBtn.textContent = ' AI 智能推荐图表';
       aiBtn.addEventListener('click', aiChart);
       bar.appendChild(aiBtn);
     }
@@ -1550,7 +1550,7 @@
     if (!chartModal) {
       state.chartsOpen = true;
       chartModal = openModal({
-        title: '✨ AI 智能图表',
+        title: ' AI 智能图表',
         large: true,
         body: document.createElement('div'),
         onClose: function () {
@@ -1568,7 +1568,7 @@
         var data = json.data || {};
         var config = data.config || {};
         body.innerHTML =
-          '<p style="margin:0 0 10px;">✨ <b>' + escapeHtml(data.name || 'AI 推荐图表') + '</b>（' + escapeHtml(data.chartType || '') + '）</p>' +
+          '<p style="margin:0 0 10px;"> <b>' + escapeHtml(data.name || 'AI 推荐图表') + '</b>（' + escapeHtml(data.chartType || '') + '）</p>' +
           '<p style="margin:0 0 12px;color:#64748b;font-size:13px;">' + escapeHtml(data.reason || '') + '</p>';
         var canvas = document.createElement('div');
         canvas.style.height = '300px';
@@ -1618,18 +1618,18 @@
   // ============ AI 助手面板 ============
 
   var AI_TABS = [
-    { key: 'formula', label: '🧮 公式', minPerm: 2 },
-    { key: 'generate', label: '📋 生成表格', minPerm: 3 },
-    { key: 'clean', label: '🧹 数据清洗', minPerm: 2 },
-    { key: 'report', label: '📄 分析报告', minPerm: 2 },
-    { key: 'chart', label: '✨ 智能图表', minPerm: 2 }
+    { key: 'formula', label: ' 公式', minPerm: 2 },
+    { key: 'generate', label: ' 生成表格', minPerm: 3 },
+    { key: 'clean', label: ' 数据清洗', minPerm: 2 },
+    { key: 'report', label: ' 分析报告', minPerm: 2 },
+    { key: 'chart', label: ' 智能图表', minPerm: 2 }
   ];
 
   function openAi() {
     var body = document.createElement('div');
     if (CFG.permLevel < 2) {
-      body.innerHTML = '<p style="margin:0;">AI 助手至少需要「评论」权限。您当前为只读用户，可通过工具栏「🔓 申请权限」提交申请。</p>';
-      openModal({ title: '🤖 AI 助手', body: body });
+      body.innerHTML = '<p style="margin:0;">AI 助手至少需要「评论」权限。您当前为只读用户，可通过工具栏「 申请权限」提交申请。</p>';
+      openModal({ title: ' AI 助手', body: body });
       return;
     }
     var tabs = AI_TABS.filter(function (t) { return CFG.permLevel >= t.minPerm; });
@@ -1638,7 +1638,7 @@
     }).join('');
     body.innerHTML = '<div class="ss-tabs">' + tabsHtml + '</div><div class="ss-tab-body"></div>';
     var content = body.querySelector('.ss-tab-body');
-    openModal({ title: '🤖 AI 助手', large: true, body: body });
+    openModal({ title: ' AI 助手', large: true, body: body });
     body.querySelectorAll('.ss-tab').forEach(function (btn) {
       btn.addEventListener('click', function () {
         body.querySelectorAll('.ss-tab').forEach(function (b) { b.classList.remove('is-active'); });
@@ -1816,7 +1816,7 @@
   function renderChartTab(content) {
     content.innerHTML =
       '<p style="margin:0 0 12px;">AI 将自动分析当前工作表数据，推荐最合适的图表类型、命名并说明推荐理由，可直接预览与保存。</p>' +
-      '<button type="button" id="ssAiChartGo" class="ss-btn ss-btn-primary">✨ 生成 AI 推荐图表</button>';
+      '<button type="button" id="ssAiChartGo" class="ss-btn ss-btn-primary">生成 AI 推荐图表</button>';
     content.querySelector('#ssAiChartGo').addEventListener('click', function () { aiChart(); });
   }
 
@@ -2127,7 +2127,7 @@
   function openShare() {
     var body = document.createElement('div');
     body.innerHTML = '<div class="ss-inline-loading">加载分享状态…</div>';
-    openModal({ title: '🔗 分享链接', body: body });
+    openModal({ title: ' 分享链接', body: body });
     csrfFetch(API.share).then(function (json) {
       renderShare(body, json.data || {});
     }).catch(function (err) {
@@ -2209,7 +2209,7 @@
   function openPerms() {
     var body = document.createElement('div');
     body.innerHTML = '<div class="ss-inline-loading">加载权限…</div>';
-    openModal({ title: '🔒 权限管理', large: true, body: body });
+    openModal({ title: ' 权限管理', large: true, body: body });
     loadPerms(body);
   }
 
@@ -2254,7 +2254,7 @@
     var pubLine = document.createElement('div');
     pubLine.className = 'ss-perm-lock';
     pubLine.innerHTML = '<label><input type="checkbox" id="ssPublicReadToggle"' + (publicRead ? ' checked' : '') + '>' +
-      '<span>🌐 公开只读（所有登录用户可查看，无需逐个授权）</span></label>';
+      '<span>公开只读（所有登录用户可查看，无需逐个授权）</span></label>';
     pubLine.querySelector('#ssPublicReadToggle').addEventListener('change', function () {
       var to = this.checked;
       var cb = this;
@@ -2451,7 +2451,7 @@
       '<div class="ss-field"><label>申请理由</label>' +
       '<textarea id="ssApplyReason" class="ss-input" rows="3" maxlength="500" placeholder="说明您需要该权限的原因"></textarea></div>';
     openModal({
-      title: '🔓 申请更高权限',
+      title: ' 申请更高权限',
       body: body,
       actions: [
         { label: '提交申请', className: 'ss-btn-primary', onClick: function (ctx) {
@@ -2484,12 +2484,12 @@
     var xlsxBtn = document.createElement('button');
     xlsxBtn.type = 'button';
     xlsxBtn.className = 'ss-btn ss-btn-primary';
-    xlsxBtn.textContent = '⬇️ Excel（.xlsx · 全部工作表）';
+    xlsxBtn.textContent = ' Excel（.xlsx · 全部工作表）';
     xlsxBtn.addEventListener('click', function () { doExport('?format=xlsx'); });
     var csvBtn = document.createElement('button');
     csvBtn.type = 'button';
     csvBtn.className = 'ss-btn';
-    csvBtn.textContent = '⬇️ CSV（当前工作表）';
+    csvBtn.textContent = ' CSV（当前工作表）';
     csvBtn.addEventListener('click', function () {
       doExport('?format=csv&sheetId=' + encodeURIComponent(activeSheetId()));
     });
@@ -2500,7 +2500,7 @@
     tip.className = 'ss-hint';
     tip.textContent = '未保存的修改会先自动保存，随后开始下载。';
     body.appendChild(tip);
-    openModal({ title: '⬇️ 导出', body: body });
+    openModal({ title: ' 导出', body: body });
   }
 
   function doExport(query) {
@@ -2524,7 +2524,7 @@
       '<div class="ss-field"><label>描述</label>' +
       '<textarea id="ssMetaDesc" class="ss-input" rows="3" maxlength="500">' + escapeHtml(CFG.description || '') + '</textarea></div>';
     openModal({
-      title: '📝 表格信息',
+      title: ' 表格信息',
       body: body,
       actions: [
         { label: '保存', className: 'ss-btn-primary', onClick: function (ctx) {

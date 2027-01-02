@@ -314,7 +314,7 @@
       opWrap.appendChild(unifyBtn);
       body.appendChild(row('控件透明度', opWrap));
 
-      layoutEditBtn = el('button', 'acui-btn', '🧩 开启自由布局编辑');
+      layoutEditBtn = el('button', 'acui-btn', ' 开启自由布局编辑');
       layoutEditBtn.type = 'button';
       layoutEditBtn.id = 'acLayoutEditBtn';
       layoutEditBtn.title = '开启或关闭自由布局编辑 (Alt+L)';
@@ -378,7 +378,7 @@
         ? window.AiChatLayout.isEditing()
         : document.body.classList.contains('ac-layout-editing'));
     btn.classList.toggle('active', active);
-    btn.textContent = active ? '✓ 关闭布局编辑（并保存）' : '🧩 开启自由布局编辑';
+    btn.textContent = active ? ' 关闭布局编辑（并保存）' : ' 开启自由布局编辑';
   }
 
   function makeToggle(key, label) {
@@ -441,7 +441,7 @@
   }
 
   function buildFab() {
-    var fab = el('button', 'acui-fab', '🎨');
+    var fab = el('button', 'acui-fab', '');
     fab.type = 'button';
     fab.title = '外观设置';
     fab.setAttribute('aria-label', '外观设置');

@@ -92,7 +92,7 @@
 
   function showAlert(message, type) {
     if (!elements.alert || !elements.alertMessage) return;
-    var icon = type === 'error' ? '⚠️' : '✅';
+    var icon = type === 'error' ? '' : '';
     elements.alert.className = 'alert alert-' + type;
     elements.alertMessage.innerHTML = icon + ' ' + escapeHtml(message);
     elements.alert.style.display = 'flex';
@@ -463,7 +463,7 @@
 
     if (!fileInput.files || !fileInput.files[0]) {
       status.style.display = 'block';
-      status.innerHTML = '<div class="alert alert-error"><span class="alert-icon">⚠️</span><span>请选择数据库文件</span></div>';
+      status.innerHTML = '<div class="alert alert-error"><span class="alert-icon"></span><span>请选择数据库文件</span></div>';
       return;
     }
 
@@ -474,7 +474,7 @@
     btnText.style.display = 'none';
     btnLoading.style.display = 'inline';
     status.style.display = 'block';
-    status.innerHTML = '<div class="alert"><span class="alert-icon">⏳</span><span>正在上传并恢复数据库...</span></div>';
+    status.innerHTML = '<div class="alert"><span class="alert-icon"></span><span>正在上传并恢复数据库...</span></div>';
 
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/setup/restore', true);
@@ -490,12 +490,12 @@
           var data;
           try { data = JSON.parse(xhr.responseText); } catch (e) { data = {}; }
           if (data.success) {
-            status.innerHTML = '<div class="alert alert-success"><span class="alert-icon">✅</span><span>数据库恢复成功，正在跳转...</span></div>';
+            status.innerHTML = '<div class="alert alert-success"><span class="alert-icon"></span><span>数据库恢复成功，正在跳转...</span></div>';
             setTimeout(function () {
               window.location.href = data.redirect || '/admin';
             }, 1500);
           } else {
-            status.innerHTML = '<div class="alert alert-error"><span class="alert-icon">⚠️</span><span>' + escapeHtml(data.message || '恢复失败') + '</span></div>';
+            status.innerHTML = '<div class="alert alert-error"><span class="alert-icon"></span><span>' + escapeHtml(data.message || '恢复失败') + '</span></div>';
             btn.disabled = false;
             btnText.style.display = 'inline';
             btnLoading.style.display = 'none';
@@ -506,7 +506,7 @@
             var errData = JSON.parse(xhr.responseText);
             if (errData.message) errMsg = errData.message;
           } catch (e) { /* ignore */ }
-          status.innerHTML = '<div class="alert alert-error"><span class="alert-icon">⚠️</span><span>' + escapeHtml(errMsg) + '</span></div>';
+          status.innerHTML = '<div class="alert alert-error"><span class="alert-icon"></span><span>' + escapeHtml(errMsg) + '</span></div>';
           btn.disabled = false;
           btnText.style.display = 'inline';
           btnLoading.style.display = 'none';
@@ -515,7 +515,7 @@
     };
 
     xhr.onerror = function () {
-      status.innerHTML = '<div class="alert alert-error"><span class="alert-icon">⚠️</span><span>网络错误，请检查连接后重试</span></div>';
+      status.innerHTML = '<div class="alert alert-error"><span class="alert-icon"></span><span>网络错误，请检查连接后重试</span></div>';
       btn.disabled = false;
       btnText.style.display = 'inline';
       btnLoading.style.display = 'none';

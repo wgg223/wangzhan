@@ -87,7 +87,7 @@
   <div class="page-header">
     <h1>AI生图管理</h1>
     <div class="actions">
-      <a href="/ai-image" target="_blank" rel="noopener" class="btn btn-small">👀 查看前台页面</a>
+      <a href="/ai-image" target="_blank" rel="noopener" class="btn btn-small">查看前台页面</a>
       <button type="button" class="btn btn-small btn-primary" id="aiimgAddPlatform">＋ 新增平台</button>
     </div>
   </div>
@@ -117,7 +117,7 @@
       <label class="aiimg-toggle"><input type="checkbox" id="aiimgFallback" <%= fallbackEnabled ? 'checked' : '' %>> 启用</label>
     </div>
     <div style="flex:1;min-width:260px;">
-      <div style="font-size:13px;font-weight:600;margin-bottom:8px;">✨ 提示词优化 LLM（免费接口无需填 Key）</div>
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px;">提示词优化 LLM（免费接口无需填 Key）</div>
       <div class="aiimg-llm-row">
         <input type="text" id="aiimgEnhBase" value="<%= enhanceBase %>" placeholder="API Base（OpenAI 兼容）" style="flex:2;padding:7px 9px;border:1px solid var(--border-color);border-radius:6px;font-size:13px;">
         <input type="text" id="aiimgEnhModel" value="<%= enhanceModel %>" placeholder="模型" style="flex:1;padding:7px 9px;border:1px solid var(--border-color);border-radius:6px;font-size:13px;">
@@ -205,16 +205,16 @@
           </label>
         </div>
         <div class="aiimg-provider-foot">
-          <button type="button" class="btn btn-small btn-primary aiimg-provider-save">💾 保存</button>
-          <button type="button" class="btn btn-small aiimg-provider-fetch">🔄 获取模型</button>
+          <button type="button" class="btn btn-small btn-primary aiimg-provider-save">保存</button>
+          <button type="button" class="btn btn-small aiimg-provider-fetch">获取模型</button>
           <% if (p.supports_verify) { %>
-          <button type="button" class="btn btn-small aiimg-provider-verify">✓ 验证连接与配置</button>
+          <button type="button" class="btn btn-small aiimg-provider-verify">验证连接与配置</button>
           <% } %>
           <% if (p.supports_balance) { %>
-          <button type="button" class="btn btn-small aiimg-provider-balance">💰 查余额</button>
+          <button type="button" class="btn btn-small aiimg-provider-balance">查余额</button>
           <% } %>
           <% if (p.is_instance) { %>
-          <button type="button" class="btn btn-small btn-danger aiimg-provider-delete">🗑 删除</button>
+          <button type="button" class="btn btn-small btn-danger aiimg-provider-delete">删除</button>
           <% } %>
         </div>
         <div class="aiimg-fetch-hint aiimg-fetch-msg"></div>
@@ -432,7 +432,7 @@ document.addEventListener('DOMContentLoaded', function() {
         body: JSON.stringify(payload)
       }, 60000).then(function(json) {
         btn.disabled = false;
-        btn.textContent = '💾 保存';
+        btn.textContent = ' 保存';
         if (json.success) {
           showToast(json.message + (json.modelsFetched ? '，已同步当前 Key 的可用模型' : '')
             + (json.balance && json.balance.label ? '，余额 ' + json.balance.label : ''), 'success');
@@ -452,7 +452,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
       }).catch(function() {
         btn.disabled = false;
-        btn.textContent = '💾 保存';
+        btn.textContent = ' 保存';
         showToast('保存请求失败', 'error');
       });
     });
@@ -762,8 +762,8 @@ document.addEventListener('DOMContentLoaded', function() {
     if (info.time) metaParts.push(info.time);
     document.getElementById('aiimgLbMeta').textContent = metaParts.join(' · ');
     document.getElementById('aiimgLbActions').innerHTML =
-      '<a href="' + escapeHtml(imgUrl) + '" download target="_blank" rel="noopener">⬇️ 下载原图</a>' +
-      '<a href="' + escapeHtml(imgUrl) + '" target="_blank" rel="noopener">🔗 新窗口打开</a>';
+      '<a href="' + escapeHtml(imgUrl) + '" download target="_blank" rel="noopener">下载原图</a>' +
+      '<a href="' + escapeHtml(imgUrl) + '" target="_blank" rel="noopener">新窗口打开</a>';
     document.getElementById('aiimgLbMask').style.display = 'flex';
     document.body.style.overflow = 'hidden';
   }

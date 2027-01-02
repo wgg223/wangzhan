@@ -91,19 +91,19 @@
     <% if (!embed) { %>
     <div class="wrap">
       <div class="card head-card wrap-hide">
-        <h1><%= sheet.name || '演示文稿' %> <span class="badge-readonly">🔒 只读</span></h1>
+        <h1><%= sheet.name || '演示文稿' %> <span class="badge-readonly">只读</span></h1>
         <div class="meta">
-          <span>👤 <%= ownerName %></span>
+          <span>用户<%= ownerName %></span>
           <% if (stats) { %>
-          <span>🔖 v<%= stats.version || 0 %></span>
-          <span>🕘 更新于 <%= fmtTime(stats.updatedAt) %></span>
-          <span>👁 <%= stats.viewCount || 0 %> 次查看</span>
+          <span>v<%= stats.version || 0 %></span>
+          <span>更新于<%= fmtTime(stats.updatedAt) %></span>
+          <span>查看<%= stats.viewCount || 0 %> 次查看</span>
           <% } %>
         </div>
         <% if (sheet.description) { %><p class="desc"><%= sheet.description %></p><% } %>
         <div class="actions">
-          <button type="button" class="btn" id="btnShareCopy">🔗 复制链接</button>
-          <button type="button" class="btn" id="btnShow">▶ 放映</button>
+          <button type="button" class="btn" id="btnShareCopy">复制链接</button>
+          <button type="button" class="btn" id="btnShow">放映</button>
         </div>
       </div>
 
@@ -125,7 +125,7 @@
           <p style="font-size:13px;color:#888;">正在加载演示文稿…</p>
         </div>
         <div class="sheet-error" id="shareError" hidden>
-          <p>⚠️ 演示文稿加载失败</p>
+          <p>演示文稿加载失败</p>
           <p id="shareErrorMsg">请稍后刷新重试</p>
         </div>
       </div>
@@ -144,14 +144,14 @@
       <button type="button" class="nav-btn" id="btnPrev">‹</button>
       <span class="counter" id="pptCounter">- / -</span>
       <button type="button" class="nav-btn" id="btnNext">›</button>
-      <button type="button" class="nav-btn" id="btnShow" title="全屏放映（F）">▶ 放映</button>
+      <button type="button" class="nav-btn" id="btnShow" title="全屏放映（F）">放映</button>
     </div>
     <div id="shareLoading">
       <div class="spin"></div>
       <p style="font-size:13px;color:#bbb;">正在加载演示文稿…</p>
     </div>
     <div id="shareError" hidden>
-      <p style="font-size:13px;color:#fca5a5;">⚠️ 演示文稿加载失败</p>
+      <p style="font-size:13px;color:#fca5a5;">演示文稿加载失败</p>
     </div>
     <% } %>
 

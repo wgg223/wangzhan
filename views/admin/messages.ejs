@@ -45,8 +45,8 @@
               </td>
               <td><%= msg.from_username || '系统' %></td>
               <td><%= msg.to_username || '用户已删除' %></td>
-              <td><%= msg.is_popup ? '✅' : '—' %></td>
-              <td><%= msg.is_read ? '✅' : '📩' %></td>
+              <td><%= msg.is_popup ? '' : '—' %></td>
+              <td><%= msg.is_read ? '' : '' %></td>
               <td><%= new Date(msg.created_at + 'Z').toLocaleString('zh-CN') %></td>
               <td>
                 <form action="/admin/messages/delete/<%= msg.id %>" method="POST" style="display:inline;" onsubmit="return confirm('确定要删除这条站内信吗？')">

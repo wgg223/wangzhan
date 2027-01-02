@@ -2,6 +2,25 @@
 
 > 详细版本历史见 [README.md](./README.md)「近期版本历史」章节。
 
+## v2027.01.02-2 (2027-01-02)
+
+**界面优化：全站大厂极简风格 CSS 升级、极致纯文字 UI 化、删除常驻冗余说明并改为按需 Toast 反馈**
+
+- **全局 CSS 基座升级（`public/css/`）**：
+  - `admin.css` 移除 `.sidebar-header h2` 粉紫渐变、`.section-card.accent-*` 4px 彩色粗左边框、`.section-header.bg-gradient-*` 彩虹渐变表头及强渐变登录背景/进度条；统一为纯色表面 + `1px solid var(--border-color)` 细线边框与扁平徽章；隐藏 `.nav-ico` 适配纯文字侧边栏，新增 `.status-dot` 语义色点。
+  - `style.css` 将 `.hero-section h1`、`.avatar-icon`、`.gradient-text` 强渐变收口为纯色主色调。
+  - `smooth-controls.css` 新增全局极简 Toast 组件样式（`.ui-toast-stack` / `.ui-toast` / `.ui-toast--{info,success,warning,error}`）。
+- **公共布局纯文字化与核心页面去冗余说明**：
+  - `views/admin/layout.ejs`、`public/js/admin.js` 与 `views/frontend/layout.ejs` 移除侧边栏、常用收藏、`Ctrl+K` 命令面板、角色头像（改为首字母圆标）与顶栏按钮中的装饰性 Emoji。
+  - `views/frontend/permission-apply.ejs` 删除顶部常驻 `.superior-notice`、`.subtitle`、`.section-tip`、`.section-desc` 与 `.perm-flow-hint`；新增 `showPermToast()`，仅在尝试申请超管专属权限或提交校验失败时按需弹出克制 Toast 提示。
+  - `views/frontend/no-permission.ejs` 改为主题变量驱动的亮/暗自适应极简 403 卡片并精简冗余段落。
+  - `views/admin/{permissions,my-approvals,users,projects,shares}.ejs` 删除常驻 `.alert-info` / `.alert-warning` / `.modal-tip-note` 与 `bg-gradient-*` / `accent-*` 类名。
+- **全站装饰性 Emoji 清理**：
+  - `views/` 装饰性 Emoji 由 **1,063 → 0**（108 / 108 个 EJS 模板编译通过）；
+  - `public/js/` 装饰性 Emoji 由 **361 → 15**（仅保留 `music-player.js` 播放控制符与 `ai-chat-ui-cards.js` 卡片解析符）；
+  - 残余 `bg-gradient-*`：**9 → 0**。
+- **质量门禁**：`npm test` 170/170 通过（30 个测试文件）、ESLint 0 Errors、严格服务端/脚手架 `no-unused-vars` & `no-undef` 0 Errors。
+
 ## v2027.01.02-1 (2027-01-02)
 
 **权限管理优化：系统设置与运维权限（`settings.manage` / `data.manage` / `projects.deploy`）严格收口为仅超级管理员默认拥有，禁止申请与授予非超管**

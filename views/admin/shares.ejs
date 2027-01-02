@@ -2,7 +2,7 @@
 <%# 说明：后台-分享管理页：查询全部用户的分享链接，停用/启用/取消分享（EJS 服务端模板，由 Express 渲染） %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>🔗 分享管理</h1>
+    <h1>分享管理</h1>
     <div class="actions">
       <span class="badge badge-primary"><%= total %> 条分享</span>
     </div>
@@ -26,7 +26,7 @@
             <option value="1" <%= filters.status === '1' ? 'selected' : '' %>>生效中</option>
             <option value="0" <%= filters.status === '0' ? 'selected' : '' %>>已停用</option>
           </select>
-          <button type="submit" class="btn btn-primary">🔍 搜索</button>
+          <button type="submit" class="btn btn-primary">搜索</button>
           <a href="/admin/shares" class="btn">重置</a>
         </div>
       </form>
@@ -34,8 +34,8 @@
   </div>
 
   <!-- 列表 -->
-  <div class="section-card accent-primary">
-    <div class="section-header bg-gradient-primary">
+  <div class="section-card">
+    <div class="section-header">
       <h2>全部用户的分享 <span class="badge badge-primary"><%= total %></span></h2>
     </div>
     <div class="section-body" style="padding:0;">
@@ -102,8 +102,8 @@
                     <% } %>
                   </td>
                   <td>
-                    <span class="share-stat">👁 <%= s.view_count %></span>
-                    <span class="share-stat">⬇ <%= s.download_count %></span>
+                    <span class="share-stat">查看<%= s.view_count %></span>
+                    <span class="share-stat"> <%= s.download_count %></span>
                   </td>
                   <td class="share-time"><%= new Date(s.created_at).toLocaleString('zh-CN') %></td>
                   <td class="actions-cell">

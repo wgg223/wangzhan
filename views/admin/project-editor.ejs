@@ -3,7 +3,7 @@
 <% var active = 'projects' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1><%= project ? '✏️ 编辑项目' : '➕ 创建新项目' %></h1>
+    <h1><%= project ? ' 编辑项目' : ' 创建新项目' %></h1>
     <div class="actions">
       <a href="/admin/projects" class="btn">← 返回项目列表</a>
     </div>
@@ -29,9 +29,9 @@
           <label for="project-icon">图标</label>
           <div style="display: flex; gap: 10px; align-items: center;">
             <input type="text" id="project-icon" name="icon" 
-                   value="<%= project ? project.icon : '📦' %>" 
-                   placeholder="📦" style="max-width: 80px; text-align: center; font-size: 20px;">
-            <span id="icon-preview" style="font-size: 32px;"><%= project ? project.icon : '📦' %></span>
+                   value="<%= project ? project.icon : '' %>" 
+                   placeholder="" style="max-width: 80px; text-align: center; font-size: 20px;">
+            <span id="icon-preview" style="font-size: 32px;"><%= project ? project.icon : '' %></span>
           </div>
         </div>
       </div>
@@ -79,7 +79,7 @@
 
       <% var _sc = (typeof sysConfig !== 'undefined' && sysConfig) ? sysConfig : {}; %>
       <div style="margin: 18px 0; padding: 16px; border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px; background: var(--gray-50, #f8fafc);">
-        <h3 style="margin: 0 0 12px; font-size: 15px;">🚀 访问入口与运行托管配置</h3>
+        <h3 style="margin: 0 0 12px; font-size: 15px;">访问入口与运行托管配置</h3>
         <div class="form-group">
           <label for="sys-entry-url">自定义项目访问入口 URL <small style="color: var(--gray-400);">(可选；留空则 GitHub 模块自动使用 <code>/projects/sys/&lt;项目ID&gt;/</code>，内置模块使用原生入口)</small></label>
           <input type="text" id="sys-entry-url" value="<%= _sc.custom_entry_url || '' %>" placeholder="<%= (project && project.entryUrl) ? ('当前默认：' + project.entryUrl) : '例如：/projects/sys/demo/ 或 https://example.com' %>">
@@ -117,9 +117,9 @@
           <div class="form-group">
             <label for="sys-access-level">访问权限（作用于 <code>/projects/sys/&lt;ID&gt;/</code>）</label>
             <select id="sys-access-level">
-              <option value="public" <%= (_sc.access_level || 'public') === 'public' ? 'selected' : '' %>>🌐 公开体验（游客可直接访问）</option>
-              <option value="login" <%= _sc.access_level === 'login' ? 'selected' : '' %>>🔑 仅登录用户</option>
-              <option value="admin" <%= _sc.access_level === 'admin' ? 'selected' : '' %>>🛡️ 仅管理员</option>
+              <option value="public" <%= (_sc.access_level || 'public') === 'public' ? 'selected' : '' %>>公开体验（游客可直接访问）</option>
+              <option value="login" <%= _sc.access_level === 'login' ? 'selected' : '' %>>仅登录用户</option>
+              <option value="admin" <%= _sc.access_level === 'admin' ? 'selected' : '' %>>仅管理员</option>
             </select>
           </div>
           <div class="form-group" style="display:flex;gap:18px;flex-wrap:wrap;padding-top:18px;">
@@ -135,7 +135,7 @@
 
       <div class="form-actions">
         <button type="button" class="btn btn-primary" id="save-btn" onclick="saveProject()">
-          <%= project ? '💾 保存修改' : '➕ 创建项目' %>
+          <%= project ? ' 保存修改' : ' 创建项目' %>
         </button>
         <a href="/admin/projects" class="btn">取消</a>
       </div>
@@ -161,7 +161,7 @@
     </div>
 
     <div style="margin-top: 20px;">
-      <h3 style="color: var(--danger-dark); font-size: 15px; margin-bottom: 12px;">🗑️ 删除项目</h3>
+      <h3 style="color: var(--danger-dark); font-size: 15px; margin-bottom: 12px;">删除项目</h3>
       <p style="color: var(--danger-dark); font-size: 13px; margin-bottom: 12px;">
         删除项目仅移除项目定义，不会清除项目关联的数据。如需清除数据，请先使用重置功能。
       </p>
@@ -208,7 +208,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var iconPreview = document.getElementById('icon-preview');
   if (iconInput && iconPreview) {
     iconInput.addEventListener('input', function() {
-      iconPreview.textContent = iconInput.value || '📦';
+      iconPreview.textContent = iconInput.value || '';
     });
   }
 
@@ -224,10 +224,10 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       var pattern = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\/)?(\.git)?$/;
       if (pattern.test(url)) {
-        githubUrlStatus.textContent = '✅';
+        githubUrlStatus.textContent = '';
         githubUrlStatus.style.color = 'var(--success)';
       } else {
-        githubUrlStatus.textContent = '❌';
+        githubUrlStatus.textContent = '';
         githubUrlStatus.style.color = 'var(--danger)';
       }
     });
@@ -243,7 +243,7 @@ function saveProject() {
   var githubUrl = document.getElementById('project-github-url').value.trim();
 
   if (!name) {
-    alert('⚠️ 请输入项目名称');
+    alert(' 请输入项目名称');
     document.getElementById('project-name').focus();
     return;
   }
@@ -287,27 +287,27 @@ function saveProject() {
     .then(function(response) { return response.json(); })
     .then(function(data) {
       if (data.success) {
-        alert('✅ ' + (data.message || '项目更新成功'));
+        alert(' ' + (data.message || '项目更新成功'));
         window.location.href = '/admin/projects';
       } else {
-        alert('❌ ' + (data.error || '更新失败'));
+        alert(' ' + (data.error || '更新失败'));
         btn.disabled = false;
-        btn.textContent = '💾 保存修改';
+        btn.textContent = ' 保存修改';
       }
     })
     .catch(function(err) {
-      alert('❌ 网络错误: ' + err.message);
+      alert(' 网络错误: ' + err.message);
       btn.disabled = false;
-      btn.textContent = '💾 保存修改';
+      btn.textContent = ' 保存修改';
     });
   } else {
     // 创建项目
     var id = document.getElementById('project-id').value.trim();
     if (!id) {
-      alert('⚠️ 请输入项目ID');
+      alert(' 请输入项目ID');
       document.getElementById('project-id').focus();
       btn.disabled = false;
-      btn.textContent = '➕ 创建项目';
+      btn.textContent = ' 创建项目';
       return;
     }
 
@@ -324,18 +324,18 @@ function saveProject() {
     .then(function(response) { return response.json(); })
     .then(function(data) {
       if (data.success) {
-        alert('✅ ' + (data.message || '项目创建成功'));
+        alert(' ' + (data.message || '项目创建成功'));
         window.location.href = '/admin/projects';
       } else {
-        alert('❌ ' + (data.error || '创建失败'));
+        alert(' ' + (data.error || '创建失败'));
         btn.disabled = false;
-        btn.textContent = '➕ 创建项目';
+        btn.textContent = ' 创建项目';
       }
     })
     .catch(function(err) {
-      alert('❌ 网络错误: ' + err.message);
+      alert(' 网络错误: ' + err.message);
       btn.disabled = false;
-      btn.textContent = '➕ 创建项目';
+      btn.textContent = ' 创建项目';
     });
   }
 }
@@ -355,14 +355,14 @@ function deleteProject() {
   .then(function(response) { return response.json(); })
   .then(function(data) {
     if (data.success) {
-      alert('✅ ' + (data.message || '项目已删除'));
+      alert(' ' + (data.message || '项目已删除'));
       window.location.href = '/admin/projects';
     } else {
-      alert('❌ ' + (data.error || '删除失败'));
+      alert(' ' + (data.error || '删除失败'));
     }
   })
   .catch(function(err) {
-    alert('❌ 网络错误: ' + err.message);
+    alert(' 网络错误: ' + err.message);
   });
 }
 </script>

@@ -102,14 +102,14 @@
         <% } %>
       <% } else if (typeof deniedFilterPerm !== 'undefined' && deniedFilterPerm) { %>
         <div class="empty-state">
-          <div class="empty-icon">🔒</div>
+          <div class="empty-icon">锁定</div>
           <h3>无权查看或预览「<%= deniedFilterPerm.label %>」内容</h3>
           <p>您尚未获得对应的访问权限，无法查看或预览该子功能的动态</p>
           <a href="/permissions/apply?perm=<%= encodeURIComponent(deniedFilterPerm.permKey) %>" class="btn btn-primary">前往申请权限</a>
         </div>
       <% } else { %>
         <div class="empty-state">
-          <div class="empty-icon">📱</div>
+          <div class="empty-icon">移动</div>
           <h3>暂无内容</h3>
           <p>还没有发布的内容，快来第一个分享吧！</p>
           <% if (canPublish) { %>
@@ -134,7 +134,7 @@
       <div class="char-counter"><span id="charCount">0</span>/2000</div>
       <div class="image-upload-area">
         <label for="imageInput" class="upload-label">
-          <span class="upload-icon">📷</span>
+          <span class="upload-icon">拍照</span>
           <span>添加图片（最多9张）</span>
         </label>
         <input type="file" id="imageInput" accept="image/jpeg,image/png,image/gif,image/webp" multiple style="display:none;">

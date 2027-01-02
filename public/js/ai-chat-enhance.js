@@ -239,7 +239,7 @@
           fldBtn.type = 'button';
           fldBtn.className = 'ac-conv-act-btn ac-conv-folder';
           fldBtn.title = '移动到文件夹';
-          fldBtn.textContent = '📁';
+          fldBtn.textContent = '';
           fldBtn.addEventListener('click', function (e) {
             e.stopPropagation();
             cb.onFolder(c);

@@ -6,7 +6,7 @@
  */
 (function() {
   var FONTS = [
-    { key: 'default', label: '🅰️ 默认', family: '' },
+    { key: 'default', label: '🅰 默认', family: '' },
     { key: 'zysdmycy', label: '子燕是动漫二次元', family: "'子燕是动漫二次元', 'PingFang SC', 'Microsoft YaHei', sans-serif" },
     { key: 'bcmhtt', label: '宝灿谋会停手写体2.0', family: "'宝灿谋会停手写体2.0', 'PingFang SC', 'Microsoft YaHei', sans-serif" },
     { key: 'pingfang', label: '苹方（现代无衬线）', family: "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif" },

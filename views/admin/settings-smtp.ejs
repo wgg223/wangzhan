@@ -134,15 +134,15 @@ function testSmtpConnection() {
     btn.disabled = false;
     btn.textContent = '测试 SMTP 连接';
     if (data.success) {
-      result.innerHTML = '<span style="color:green;">✓ ' + data.message + '</span>';
+      result.innerHTML = '<span style="color:green;"> ' + data.message + '</span>';
     } else {
-      result.innerHTML = '<span style="color:red;">✗ ' + (data.error || '测试失败') + '</span>';
+      result.innerHTML = '<span style="color:red;"> ' + (data.error || '测试失败') + '</span>';
     }
   })
   .catch(err => {
     btn.disabled = false;
     btn.textContent = '测试 SMTP 连接';
-    result.innerHTML = '<span style="color:red;">✗ 连接失败，请检查配置</span>';
+    result.innerHTML = '<span style="color:red;">连接失败，请检查配置</span>';
   });
 }
 </script>

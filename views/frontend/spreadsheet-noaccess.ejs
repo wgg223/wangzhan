@@ -7,18 +7,18 @@
 %>
 <div class="container">
   <div class="noaccess-card">
-    <div class="noaccess-icon">🔒</div>
+    <div class="noaccess-icon">锁定</div>
     <h1>无权访问该<%= typeName %></h1>
     <p class="noaccess-desc">「<%= sheet.name %>」尚未对您开放，可向创建者或管理员申请访问权限。</p>
     <div class="noaccess-meta">
-      <span>👤 创建者：<%= ownerName %></span>
-      <span>📄 类型：<%= typeName %></span>
-      <% if (sheet.description) { %><span>📝 <%= sheet.description %></span><% } %>
+      <span>创建者：<%= ownerName %></span>
+      <span>类型：<%= typeName %></span>
+      <% if (sheet.description) { %><span>笔记<%= sheet.description %></span><% } %>
     </div>
 
     <% if (pendingApp) { %>
     <div class="noaccess-pending">
-      <span class="noaccess-pending-badge">⏳ 权限申请待审批</span>
+      <span class="noaccess-pending-badge">权限申请待审批</span>
       <p>您已提交「<%= permNames[pendingApp.perm_type] || '查看' %>」申请（<%= pendingApp.created_at ? new Date(pendingApp.created_at).toLocaleString('zh-CN') : '' %>），
         请等待创建者或管理员审批，审批结果将通过站内通知告知。</p>
       <% if (pendingApp.reason) { %><p class="noaccess-pending-reason">申请理由：<%= pendingApp.reason %></p><% } %>
@@ -27,13 +27,13 @@
     <div class="noaccess-form">
       <label>申请权限</label>
       <div class="noaccess-opts" id="applyOpts">
-        <label class="noaccess-opt"><input type="radio" name="applyPerm" value="view" checked><span>👁 查看</span><em>只读浏览内容</em></label>
-        <label class="noaccess-opt"><input type="radio" name="applyPerm" value="comment"><span>💬 评论</span><em>可查看并批注</em></label>
-        <label class="noaccess-opt"><input type="radio" name="applyPerm" value="edit"><span>✏️ 编辑</span><em>可修改并保存</em></label>
+        <label class="noaccess-opt"><input type="radio" name="applyPerm" value="view" checked><span>查看</span><em>只读浏览内容</em></label>
+        <label class="noaccess-opt"><input type="radio" name="applyPerm" value="comment"><span>评论</span><em>可查看并批注</em></label>
+        <label class="noaccess-opt"><input type="radio" name="applyPerm" value="edit"><span>编辑</span><em>可修改并保存</em></label>
       </div>
       <label for="applyReason">申请理由（选填，将展示给审批人）</label>
       <input type="text" id="applyReason" maxlength="500" placeholder="请说明您需要访问此<%= typeName %>的原因…">
-      <button type="button" class="btn btn-primary" id="btnApplyView">📩 提交申请</button>
+      <button type="button" class="btn btn-primary" id="btnApplyView">提交申请</button>
     </div>
     <% } %>
 
@@ -84,7 +84,7 @@
         var input = el.querySelector('input');
         el.classList.toggle('active', !!(input && input.checked));
       });
-      btn.textContent = '📩 申请' + (labelMap[currentPerm()] || '查看') + '权限';
+      btn.textContent = ' 申请' + (labelMap[currentPerm()] || '查看') + '权限';
     }
     if (box) box.addEventListener('change', syncActive);
     syncActive();

@@ -100,16 +100,16 @@
         <div class="head">
           <h1><%= title %></h1>
           <div class="meta">
-            <span>👤 <%= ownerName %></span>
-            <span>👁 <%= share.view_count %> 次查看</span>
-            <span>🎭 <%= roleName %></span>
-            <span>💬 <%= messages.length %> 条消息</span>
+            <span>用户<%= ownerName %></span>
+            <span>查看<%= share.view_count %> 次查看</span>
+            <span>角色<%= roleName %></span>
+            <span>评论<%= messages.length %> 条消息</span>
           </div>
         </div>
         <% if (messages.length) { %>
           <% messages.forEach(function(m) { %>
           <div class="msg <%= m.role === 'user' ? 'user' : '' %>">
-            <div class="avatar"><%= m.role === 'user' ? '🧑' : '🤖' %></div>
+            <div class="avatar"><%= m.role === 'user' ? '' : '' %></div>
             <div class="msg-body">
               <div class="msg-head">
                 <span class="msg-name"><%= m.role === 'user' ? '我' : roleName %><% if (m.status === 'stopped') { %>（已停止）<% } %></span>
@@ -117,7 +117,7 @@
               </div>
               <% if (m.reasoningText) { %>
                 <details class="chat-reasoning">
-                  <summary>💭 思考过程（点击展开）</summary>
+                  <summary>思考过程（点击展开）</summary>
                   <div class="chat-reasoning-body"><%= m.reasoningText %></div>
                 </details>
               <% } %>
@@ -184,7 +184,7 @@
     <% } else { %>
       <div class="card">
         <div style="padding:60px 20px;text-align:center;">
-          <div style="font-size:46px;color:#ccc;margin-bottom:14px;">🔒</div>
+          <div style="font-size:46px;color:#ccc;margin-bottom:14px;">锁定</div>
           <h2 style="font-size:18px;color:#666;margin-bottom:8px;">内容已下架或链接失效</h2>
           <p style="font-size:13px;color:#999;">该分享链接不存在、已被停用，或内容已删除</p>
         </div>

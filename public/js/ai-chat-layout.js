@@ -954,7 +954,7 @@
       hideBtn.type = 'button';
       hideBtn.className = 'ac-lh-btn';
       hideBtn.title = '显示 / 隐藏此控件';
-      hideBtn.textContent = '👁';
+      hideBtn.textContent = '';
       hideBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         var cfg = state.widgets[meta.id] || (state.widgets[meta.id] = {});

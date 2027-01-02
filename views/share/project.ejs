@@ -45,7 +45,7 @@
     <% if (data.milestones && data.milestones.length) { %>
     <div class="milestones">
       <% data.milestones.forEach(function (ms) { %>
-        <div class="ms-chip">🚩 <strong><%= ms.title %></strong><% if (ms.due_date) { %> <span style="color:var(--muted);">· <%= ms.due_date %></span><% } %></div>
+        <div class="ms-chip">标记<strong><%= ms.title %></strong><% if (ms.due_date) { %> <span style="color:var(--muted);">· <%= ms.due_date %></span><% } %></div>
       <% }) %>
     </div>
     <% } %>

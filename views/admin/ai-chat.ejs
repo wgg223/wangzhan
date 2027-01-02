@@ -1,7 +1,7 @@
 <%# ===== 页面模板：admin/ai-chat.ejs =====%>
 <%# 说明：后台-AI聊天管理页：会话记录、额度、开关（EJS 服务端模板，由 Express 渲染，变量与部分逻辑见对应路由） %>
 <div class="page-header">
-  <h1>🤖 AI聊天管理</h1>
+  <h1>AI聊天管理</h1>
   <p class="text-muted">模型 / 角色 / 设置 / 知识库 / 配额统计</p>
 </div>
 
@@ -164,9 +164,9 @@
       <option value="">全部分类</option>
       <% roleCategories.forEach(c => { %><option value="<%= c %>"><%= c %></option><% }) %>
     </select>
-    <button type="button" class="btn" onclick="document.getElementById('roleImportFile').click()">📥 导入角色卡（PNG/JSON/WebP/CHARX/BYAF）</button>
+    <button type="button" class="btn" onclick="document.getElementById('roleImportFile').click()">导入角色卡（PNG/JSON/WebP/CHARX/BYAF）</button>
     <input type="file" id="roleImportFile" accept=".json,.png,.webp,.charx,.byaf" multiple style="display:none;" onchange="importRoles(this.files)">
-    <button type="button" class="btn" onclick="location.href='/admin/ai-chat/roles/export'">📦 导出全部 JSON</button>
+    <button type="button" class="btn" onclick="location.href='/admin/ai-chat/roles/export'">导出全部 JSON</button>
     <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;"><input type="checkbox" id="roleSelectAll" onchange="toggleSelectAllRoles(this.checked)" style="width:auto;margin:0;"> 全选</label>
     <span id="roleBatchBar" style="display:none;">
       <button type="button" class="btn" onclick="batchCategoryRoles()">批量改分类</button>
@@ -182,7 +182,7 @@
     <div class="ai-chat-role-card" data-role-id="<%= r.id %>" data-category="<%= r.category || 'default' %>" data-name="<%= r.name %>">
       <div style="display:flex;align-items:center;gap:8px;">
         <input type="checkbox" class="role-select" value="<%= r.id %>" onchange="updateBatchBtn()" style="width:auto;margin:0;">
-        <% if (r.avatar) { %><img src="<%= r.avatar %>" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;"><% } else { %><span style="font-size:22px;">🎭</span><% } %>
+        <% if (r.avatar) { %><img src="<%= r.avatar %>" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;"><% } else { %><span style="font-size:22px;">角色</span><% } %>
         <h3 style="margin:0;"><%= r.name %> <span style="font-size:12px; color:var(--gray-500);">#<%= r.category || 'default' %></span></h3>
       </div>
       <p><%= r.excerpt %></p>
@@ -195,8 +195,8 @@
         <button type="button" class="btn btn-sm" onclick="location.href='/admin/ai-chat/roles/export-png?id=<%= r.id %>'">导出 PNG</button>
         <button type="button" class="btn btn-sm btn-danger" onclick="deleteRole(<%= r.id %>)">删除</button>
         <span style="font-size:11px;color:var(--gray-500);">
-          <% if (r.book_entries) { %>📖 <%= r.book_entries %> 条世界书 · <% } %>
-          <% if (r.alternate_count) { %>💬 <%= r.alternate_count %> 条备选开场白 · <% } %>
+          <% if (r.book_entries) { %>阅读<%= r.book_entries %> 条世界书 · <% } %>
+          <% if (r.alternate_count) { %>评论<%= r.alternate_count %> 条备选开场白 · <% } %>
           <% if (r.creator) { %>作者 <%= r.creator %> · <% } %>
           <% if (r.license) { %><%= r.license %> · <% } %>
           导入 <%= r.import_count %> / 浏览 <%= r.view_count %>
@@ -369,7 +369,7 @@
     </tbody>
   </table>
   <button type="button" class="btn btn-primary" onclick="editDefaultWorldBook(0)" style="margin-top:8px;">＋ 新增条目</button>
-  <button type="button" class="btn" onclick="document.getElementById('dwbImportFile').click()" style="margin-top:8px;">📥 导入世界书</button>
+  <button type="button" class="btn" onclick="document.getElementById('dwbImportFile').click()" style="margin-top:8px;">导入世界书</button>
   <input type="file" id="dwbImportFile" accept=".json,.md,.markdown" multiple style="display:none;" onchange="importDefaultWorldBook(this.files)">
   <span class="ai-chat-msg" id="dwbImportMsg" style="margin-left:10px;"></span>
   <div id="dwbFormWrap" style="display:none; margin-top:16px; padding:16px; border:1px solid var(--border-color); border-radius:10px; background: var(--bg-card);">
@@ -841,15 +841,15 @@
       .then(function (json) {
         if (json.success) {
           var ms = json.data && json.data.latencyMs != null ? json.data.latencyMs : null;
-          if (lat) { lat.textContent = ms != null ? ('✓ ' + ms + 'ms') : '✓ 可用'; lat.style.color = '#059669'; }
+          if (lat) { lat.textContent = ms != null ? (' ' + ms + 'ms') : ' 可用'; lat.style.color = '#059669'; }
           aiToast('模型 #' + id + ' 连接成功' + (ms != null ? '（' + ms + 'ms）' : ''), 'success');
         } else {
-          if (lat) { lat.textContent = '✗ 失败'; lat.style.color = '#dc2626'; }
+          if (lat) { lat.textContent = ' 失败'; lat.style.color = '#dc2626'; }
           aiToast(json.error || '测试失败', 'error');
         }
       })
       .catch(function (err) {
-        if (lat) { lat.textContent = '✗ 失败'; lat.style.color = '#dc2626'; }
+        if (lat) { lat.textContent = ' 失败'; lat.style.color = '#dc2626'; }
         aiToast((err && err.message) || '测试失败', 'error');
       })
       .then(function () { if (btn) { btn.disabled = false; btn.textContent = '测试'; } });
@@ -1822,7 +1822,7 @@
               if (r.is_shared) actions += ' <button type="button" class="btn btn-sm" onclick="hubUnshare(' + r.id + ')">强制下架</button>';
               actions += ' <button type="button" class="btn btn-sm btn-danger" onclick="hubDelete(' + r.id + ')">删除</button>';
               var blockedCell = r.is_blocked
-                ? '<span style="color:var(--danger);" title="' + hubEsc(r.block_reason || '') + '">⛔ 已屏蔽</span>'
+                ? '<span style="color:var(--danger);" title="' + hubEsc(r.block_reason || '') + '">已屏蔽</span>'
                 : '<span style="color:var(--gray-500);">—</span>';
               return '<tr>' +
                 '<td><input type="checkbox" class="hub-select" value="' + r.id + '" onchange="hubUpdateBatchBar()" style="width:auto;margin:0;"></td>' +
@@ -1833,7 +1833,7 @@
                 '<td>' + hubEsc(r.category || 'default') + '</td>' +
                 '<td>' + shared + '</td>' +
                 '<td>' + blockedCell + '</td>' +
-                '<td>' + (r.has_book ? '📖 ' + (r.world_book_length || 0) + ' 字符' : '—') + '</td>' +
+                '<td>' + (r.has_book ? ' ' + (r.world_book_length || 0) + ' 字符' : '—') + '</td>' +
                 '<td>' + (r.import_count || 0) + ' / ' + (r.view_count || 0) + '</td>' +
                 '<td>' + hubEsc((r.updated_at || r.created_at || '').slice(0, 16)) + '</td>' +
                 '<td style="white-space:nowrap;">' + actions + '</td>' +

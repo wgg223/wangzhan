@@ -392,7 +392,7 @@
 
       var status = document.createElement('span');
       status.className = 'ac-model-line-status' + (m.has_key ? ' ok' : '');
-      status.textContent = m.has_key ? '✓ 已配置' : '未配置';
+      status.textContent = m.has_key ? '已配置' : '未配置';
 
       var ep = document.createElement('input');
       ep.type = 'text';
@@ -436,7 +436,7 @@
       var profileBtn = document.createElement('button');
       profileBtn.type = 'button';
       profileBtn.className = 'ac-btn ac-btn-sm';
-      profileBtn.textContent = '⚙️ 画像';
+      profileBtn.textContent = '画像';
       profileBtn.title = '配置上下文窗口、最大输出与思考支持';
       profileBtn.addEventListener('click', function () {
         if (window.__acOpenModelProfile) window.__acOpenModelProfile(m);
@@ -559,7 +559,7 @@
       var suffix = ms != null ? '（' + ms + 'ms）' : '';
       showToast('连接成功' + suffix + '：' + String((json.data && json.data.reply) || '').slice(0, 50), 'success');
       var row = document.querySelector('.ac-model-line[data-model-id="' + id + '"] .ac-model-line-status');
-      if (row && ms != null) { row.textContent = '✓ ' + ms + 'ms'; row.classList.add('ok'); }
+      if (row && ms != null) { row.textContent = ' ' + ms + 'ms'; row.classList.add('ok'); }
     }).catch(function (err) {
       showToast(err.message || '测试失败', 'error');
     }).then(function () {
@@ -851,7 +851,7 @@
     list.forEach(function (c) {
       var item = document.createElement('div');
       item.className = 'ac-conv-item' + (state.currentConv && state.currentConv.id === c.id ? ' active' : '');
-      item.textContent = (c.is_group ? '👥 ' : '') + (c.title || '新对话');
+      item.textContent = (c.is_group ? ' ' : '') + (c.title || '新对话');
       item.addEventListener('click', function () { selectConversation(c.id); });
       els.acConvList.appendChild(item);
     });
@@ -1346,7 +1346,7 @@
     if (total > 0) {
       if (totalInput > 0 || totalOutput > 0) {
         var label = '↑' + formatCompactTokens(totalInput) + ' ↓' + formatCompactTokens(totalOutput);
-        if (totalCached > 0) label += ' · ⚡' + formatCompactTokens(totalCached);
+        if (totalCached > 0) label += ' · ' + formatCompactTokens(totalCached);
         els.acConvTokens.textContent = label;
         els.acConvTokens.title = '本会话输入 ' + totalInput + ' + 输出 ' + totalOutput + ' = ' + total + ' tokens' +
           (totalCached > 0 ? '（缓存命中 ' + totalCached + '）' : '') + ' · 点击查看详情';
@@ -1397,7 +1397,7 @@
       var chip = document.createElement('button');
       chip.className = 'ac-btn ac-btn-sm';
       chip.style.cssText = 'margin:4px;';
-      chip.textContent = '🎭 ' + r.name;
+      chip.textContent = ' ' + r.name;
       chip.addEventListener('click', function () { startWithRole(r.id); });
       hint.appendChild(chip);
     });
@@ -1534,7 +1534,7 @@
     if (m.role === 'assistant' && mCached > 0) {
       var ctag = document.createElement('span');
       ctag.className = 'ac-msg-cache-tag';
-      ctag.textContent = '⚡缓存 ' + formatCompactTokens(mCached);
+      ctag.textContent = '缓存 ' + formatCompactTokens(mCached);
       ctag.title = 'Prompt 缓存命中 ' + mCached + ' tokens';
       meta.appendChild(ctag);
     }
@@ -1613,7 +1613,7 @@
           var chip = document.createElement('span');
           chip.className = 'ac-msg-attach-file';
           var sz = (window.AiChatEnhance && att.size) ? (' · ' + AiChatEnhance.formatSize(att.size)) : '';
-          chip.textContent = '📄 ' + att.name + sz;
+          chip.textContent = ' ' + att.name + sz;
           fWrap.appendChild(chip);
         });
         body.appendChild(fWrap);
@@ -1636,7 +1636,7 @@
       var det = document.createElement('details');
       det.className = 'ac-card-interaction-bubble';
       var sum = document.createElement('summary');
-      sum.textContent = '⚡ 触发了卡片交互（点击查看指令）';
+      sum.textContent = '触发了卡片交互（点击查看指令）';
       var raw = document.createElement('div');
       raw.className = 'ac-card-interaction-raw';
       raw.textContent = displayBodyText;
@@ -1660,7 +1660,7 @@
       if (m.imagePrompt) {
         var caption = document.createElement('div');
         caption.style.cssText = 'font-size:12px;color:var(--text-muted);margin-top:6px;';
-        caption.textContent = '🎨 ' + m.imagePrompt;
+        caption.textContent = ' ' + m.imagePrompt;
         content.appendChild(caption);
       }
     } else if (m.isImage && m.status === 'generating') {
@@ -1745,16 +1745,16 @@
         truncBar.className = 'ac-msg-truncated-bar';
         var truncTip = document.createElement('span');
         if (gi && gi.continue_error) {
-          truncTip.textContent = '⚠️ 自动续写遇阻（已保留已生成内容）：' + String(gi.continue_error).slice(0, 80);
+          truncTip.textContent = '自动续写遇阻（已保留已生成内容）：' + String(gi.continue_error).slice(0, 80);
         } else if (m.status === 'stopped') {
-          truncTip.textContent = '⏹ 回复已手动中止，可从断点继续生成';
+          truncTip.textContent = '回复已手动中止，可从断点继续生成';
         } else {
-          truncTip.textContent = '⚠️ 回复达到单次输出上限，可能尚未说完';
+          truncTip.textContent = '回复达到单次输出上限，可能尚未说完';
         }
         var contBtn = document.createElement('button');
         contBtn.type = 'button';
         contBtn.className = 'ac-btn ac-btn-xs ac-btn-primary';
-        contBtn.textContent = '✍️ 继续生成';
+        contBtn.textContent = '继续生成';
         contBtn.addEventListener('click', function () { continueLatestAssistant(); });
         truncBar.appendChild(truncTip);
         truncBar.appendChild(contBtn);
@@ -1962,7 +1962,7 @@
         var ttsBtn = document.createElement('button');
         ttsBtn.type = 'button';
         ttsBtn.className = 'ac-tts-btn';
-        ttsBtn.textContent = '🔊';
+        ttsBtn.textContent = '';
         ttsBtn.title = '朗读消息';
         ttsBtn.dataset.msgId = m.id;
         ttsBtn.addEventListener('click', function (e) {
@@ -2170,12 +2170,12 @@
         var swipe = document.createElement('span');
         swipe.className = 'ac-msg-swipe';
         var prev = document.createElement('button');
-        prev.textContent = '◀';
+        prev.textContent = '';
         var count = document.createElement('span');
         count.className = 'ac-swipe-count';
         count.textContent = (activeIdx + 1) + '/' + alts.length;
         var next = document.createElement('button');
-        next.textContent = '▶';
+        next.textContent = '';
         var regen = document.createElement('button');
         regen.textContent = '＋';
         regen.title = '生成新备选';
@@ -2321,7 +2321,7 @@
         body.appendChild(tip);
       }
       var progress = max ? ('第 ' + pass + '/' + max + ' 次') : ('第 ' + pass + ' 次');
-      tip.textContent = '✍️ 回复较长，正在无缝自动续写（' + progress + '）…';
+      tip.textContent = '回复较长，正在无缝自动续写（' + progress + '）…';
       scrollToBottom();
     }
 
@@ -2551,7 +2551,7 @@
         var img = document.createElement('img');
         img.src = role.avatar;
         img.alt = '';
-        img.onerror = function () { chip.textContent = '🎭 ' + role.name; };
+        img.onerror = function () { chip.textContent = ' ' + role.name; };
         chip.appendChild(img);
       }
       chip.appendChild(document.createTextNode(role.name));
@@ -2559,7 +2559,7 @@
       var muteBtn = document.createElement('button');
       muteBtn.type = 'button';
       muteBtn.className = 'ac-group-mute-btn';
-      muteBtn.textContent = isMuted ? '🔇' : '🔊';
+      muteBtn.textContent = isMuted ? '' : '';
       muteBtn.title = isMuted ? '取消静音' : '静音该成员（自然/轮流模式跳过）';
       muteBtn.addEventListener('click', function (e) {
         e.stopPropagation();
@@ -2614,7 +2614,7 @@
       cb.value = r.id;
       cb.checked = selected.indexOf(r.id) !== -1;
       label.appendChild(cb);
-      label.appendChild(document.createTextNode((r.is_official ? '🎭 ' : '👤 ') + r.name));
+      label.appendChild(document.createTextNode((r.is_official ? ' ' : ' ') + r.name));
       els.acGroupMemberList.appendChild(label);
     });
     showModal('acGroupModal');
@@ -2791,7 +2791,7 @@
       var favBtn = document.createElement('button');
       favBtn.type = 'button';
       favBtn.className = 'ac-role-fav' + (isFav ? ' active' : '');
-      favBtn.textContent = isFav ? '⭐' : '☆';
+      favBtn.textContent = isFav ? '' : '☆';
       favBtn.title = isFav ? '取消收藏' : '收藏角色';
       favBtn.addEventListener('click', function (e) {
         e.stopPropagation();
@@ -2808,10 +2808,10 @@
         var img = document.createElement('img');
         img.src = r.avatar;
         img.alt = r.name;
-        img.onerror = function () { this.style.display = 'none'; this.parentNode.textContent = '🎭'; };
+        img.onerror = function () { this.style.display = 'none'; this.parentNode.textContent = ''; };
         avatar.appendChild(img);
       } else {
-        avatar.textContent = r.is_official ? '🎭' : '⭐';
+        avatar.textContent = r.is_official ? '' : '';
       }
       var h = document.createElement('h3');
       h.textContent = r.name;
@@ -2844,7 +2844,7 @@
       if (r.book_count) {
         var bk = document.createElement('span');
         bk.className = 'ac-role-tag ac-role-tag-greeting';
-        bk.textContent = '📖 ' + (r.book_name || '世界书') + ' ×' + r.book_count;
+        bk.textContent = ' ' + (r.book_name || '世界书') + ' ×' + r.book_count;
         bk.title = '该角色卡内嵌世界书，新建会话时会弹窗让你勾选注入';
         foot.appendChild(bk);
       }
@@ -2862,7 +2862,7 @@
           var shareBtn = document.createElement('button');
           shareBtn.type = 'button';
           shareBtn.className = 'ac-role-tag';
-          shareBtn.textContent = r.is_shared ? '🔗' : '📤';
+          shareBtn.textContent = r.is_shared ? '' : '';
           shareBtn.title = r.is_shared ? '复制分享链接 / 取消分享' : '分享到角色卡广场';
           shareBtn.addEventListener('click', function (e) { e.stopPropagation(); openRoleShare(r); });
           actions.appendChild(shareBtn);
@@ -2871,7 +2871,7 @@
           var expBtn = document.createElement('button');
           expBtn.type = 'button';
           expBtn.className = 'ac-role-tag';
-          expBtn.textContent = '⤴';
+          expBtn.textContent = '';
           expBtn.title = '导出角色卡（chara_card_v2 JSON）';
           expBtn.addEventListener('click', function (e) { e.stopPropagation(); exportRole(r); });
           actions.appendChild(expBtn);
@@ -2978,7 +2978,7 @@
 
   function openBookModal(book) {
     pendingBook = book;
-    els.acBookTitle.textContent = '📖 ' + (book.book_name || (book.role_name + ' 的世界书'));
+    els.acBookTitle.textContent = ' ' + (book.book_name || (book.role_name + '的世界书'));
     els.acBookDesc.textContent = book.book_description ||
       ('角色「' + book.role_name + '」自带 ' + book.total + ' 条世界书设定，勾选后注入本会话（可随时在世界书面板修改）。');
     renderBookList();
@@ -3516,10 +3516,10 @@
       var img = document.createElement('img');
       img.src = src;
       img.alt = '头像预览';
-      img.onerror = function () { preview.textContent = '🎭'; };
+      img.onerror = function () { preview.textContent = ''; };
       preview.appendChild(img);
     } else {
-      preview.textContent = '🎭';
+      preview.textContent = '';
     }
   }
 
@@ -3790,7 +3790,7 @@
       var copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'ac-btn ac-btn-xs';
-      copyBtn.textContent = '📋 复制正文';
+      copyBtn.textContent = '复制正文';
       copyBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         if (navigator.clipboard && w.content) {
@@ -3805,7 +3805,7 @@
         var cloneBtn = document.createElement('button');
         cloneBtn.type = 'button';
         cloneBtn.className = 'ac-btn ac-btn-xs ac-btn-primary';
-        cloneBtn.textContent = '📝 复制到会话编辑';
+        cloneBtn.textContent = '复制到会话编辑';
         cloneBtn.addEventListener('click', function (e) {
           e.stopPropagation();
           openWorldEdit({
@@ -3827,7 +3827,7 @@
         var editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'ac-btn ac-btn-xs ac-btn-primary';
-        editBtn.textContent = '✏️ 编辑条目';
+        editBtn.textContent = '编辑条目';
         editBtn.addEventListener('click', function (e) {
           e.stopPropagation();
           openWorldEdit(w);
@@ -4074,7 +4074,7 @@
     }
     if (!parts.length) { box.hidden = true; box.textContent = ''; return; }
     box.hidden = false;
-    box.textContent = '🤖 ' + parts.join('；');
+    box.textContent = ' ' + parts.join('；');
   }
 
   // 依据「位置」联动显示深度输入。
@@ -4334,7 +4334,7 @@
       if (els.acBackfillBar) els.acBackfillBar.style.width = '100%';
       return;
     }
-    els.acBackfillPhase.textContent = (job.waiting ? '⏳ 等待当前回复结束… ' : '▶ ') + phaseName;
+    els.acBackfillPhase.textContent = (job.waiting ? '等待当前回复结束… ' : ' ') + phaseName;
     var meta = job.done + ' / ' + job.total + '（' + pct + '%）';
     if (!job.waiting) meta += ' · 预计剩余 ' + fmtEta(job.etaMs);
     els.acBackfillMeta.textContent = meta;
@@ -4447,7 +4447,7 @@
     if (!state.currentConv || !state.messages) return;
     var threshold = els.acCompressKeep ? (parseInt(els.acCompressKeep.value, 10) || 10) * 3 : 30;
     if (state.messages.length > threshold) {
-      showToast('对话较长（' + state.messages.length + ' 条），建议点击 📦 压缩历史消息', 'info', 5000);
+      showToast('对话较长（' + state.messages.length + '条），建议点击 压缩历史消息', 'info', 5000);
     }
   }
 
@@ -4465,7 +4465,7 @@
     var placeholder = {
       id: 'img_' + Date.now(),
       role: 'system',
-      content: '🎨 正在生成场景图片…',
+      content: '正在生成场景图片…',
       status: 'generating',
       isImage: true
     };
@@ -4572,10 +4572,10 @@
       placeholder.status = 'done';
       placeholder.imageUrl = imageUrl;
       placeholder.imagePrompt = promptOrError;
-      placeholder.content = '🎨 ' + (promptOrError || '场景图片');
+      placeholder.content = ' ' + (promptOrError || '场景图片');
     } else {
       placeholder.status = 'error';
-      placeholder.content = '❌ ' + (promptOrError || '图片生成失败');
+      placeholder.content = ' ' + (promptOrError || '图片生成失败');
       placeholder.isImage = false;
     }
 
@@ -4595,7 +4595,7 @@
           if (promptOrError) {
             var caption = document.createElement('div');
             caption.style.cssText = 'font-size:12px;color:var(--text-muted);margin-top:6px;';
-            caption.textContent = '🎨 ' + promptOrError;
+            caption.textContent = ' ' + promptOrError;
             content.appendChild(caption);
           }
         } else {
@@ -5217,7 +5217,7 @@
     var app = els.acApp || document.getElementById('acApp');
     if (!app) return;
     app.classList.toggle('fullscreen', fullscreenState);
-    els.acFullscreenBtn.innerHTML = fullscreenState ? '⛶ <span>退出</span>' : '⛶ <span>全屏</span>';
+    els.acFullscreenBtn.innerHTML = fullscreenState ? ' <span>退出</span>' : ' <span>全屏</span>';
     els.acFullscreenBtn.title = fullscreenState ? '退出全屏' : '全屏聊天';
     try { localStorage.setItem('ac_fullscreen', fullscreenState ? '1' : '0'); } catch (e) { /* ignore */ }
     if (fullscreenState) {
@@ -5315,7 +5315,7 @@
     if (!list || !list.length) { els.acSuggestions.hidden = true; return; }
     var label = document.createElement('span');
     label.className = 'ac-suggestions-label';
-    label.textContent = '💡 你可能想说';
+    label.textContent = '你可能想说';
     els.acSuggestions.appendChild(label);
     list.forEach(function (text) {
       var chip = document.createElement('button');
@@ -5551,7 +5551,7 @@
     var btn = document.querySelector('.ac-tts-btn[data-msg-id="' + msgId + '"]');
     if (btn) {
       btn.classList.toggle('speaking', speaking);
-      btn.textContent = speaking ? '⏹' : '🔊';
+      btn.textContent = speaking ? '' : '';
       btn.title = speaking ? '停止朗读' : '朗读消息';
     }
   }
@@ -5585,7 +5585,7 @@
       }
       toggleTtsEnabled();
       els.acTtsToggle.classList.toggle('active', tts.enabled);
-      els.acTtsToggle.innerHTML = tts.enabled ? '🔊 <span>朗读中</span>' : '🔊 <span>朗读</span>';
+      els.acTtsToggle.innerHTML = tts.enabled ? ' <span>朗读中</span>' : ' <span>朗读</span>';
       // 重新渲染消息以显示/隐藏 TTS 按钮
       if (state.messages.length) {
         renderMessages();
@@ -5595,7 +5595,7 @@
     // 恢复 TTS 按钮状态
     if (tts.enabled) {
       els.acTtsToggle.classList.add('active');
-      els.acTtsToggle.innerHTML = '🔊 <span>朗读中</span>';
+      els.acTtsToggle.innerHTML = ' <span>朗读中</span>';
     }
   }
 
@@ -5664,7 +5664,7 @@
       if (role && role.avatar) {
         els.acPanelRoleAvatar.innerHTML = '<img src="' + escapeHtml(role.avatar) + '" alt="">';
       } else {
-        els.acPanelRoleAvatar.textContent = '🎭';
+        els.acPanelRoleAvatar.textContent = '';
       }
     }
     // 生成参数
@@ -5791,7 +5791,7 @@
     state.presets.forEach(function (p) {
       var opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = (p.is_global ? '🌐 ' : '') + p.name + (p.is_default ? ' ★' : '');
+      opt.textContent = (p.is_global ? ' ' : '') + p.name + (p.is_default ? ' ★' : '');
       els.acPresetSelect.appendChild(opt);
     });
     if (cur) els.acPresetSelect.value = cur;
@@ -5874,7 +5874,7 @@
     state.promptTemplates.forEach(function (t) {
       var opt = document.createElement('option');
       opt.value = t.id;
-      opt.textContent = (t.is_global ? '🌐 ' : '') + t.name;
+      opt.textContent = (t.is_global ? ' ' : '') + t.name;
       els.acPromptTemplate.appendChild(opt);
     });
     if (cur) els.acPromptTemplate.value = cur;
@@ -5893,7 +5893,7 @@
       item.style.cssText = 'display:flex;align-items:center;gap:8px;';
       var info = document.createElement('div');
       info.style.flex = '1';
-      info.innerHTML = '<div class="ac-prompt-item-title">' + escapeHtml(t.name) + (t.is_global ? ' 🌐' : '') + '</div>' +
+      info.innerHTML = '<div class="ac-prompt-item-title">' + escapeHtml(t.name) + (t.is_global ? ' ' : '') + '</div>' +
         '<div class="ac-prompt-item-excerpt">' + escapeHtml((t.content || '').slice(0, 100)) + '</div>';
       item.appendChild(info);
       if (!t.is_global) {
@@ -6116,10 +6116,10 @@
       api('/ai-chat/api/regex/test', payload).then(function (json) {
         if (!json.success) throw new Error(json.error || '测试失败');
         var d = json.data || {};
-        els.acRegexTestResult.textContent = (d.changed ? '✓ 已命中并替换：\n\n' : '○ 未命中（无变化）：\n\n') + (d.output || '(空)');
+        els.acRegexTestResult.textContent = (d.changed ? '已命中并替换：\n\n' : '○ 未命中（无变化）：\n\n') + (d.output || '(空)');
         els.acRegexTestResult.classList.toggle('changed', !!d.changed);
       }).catch(function (err) {
-        els.acRegexTestResult.textContent = '✗ ' + err.message;
+        els.acRegexTestResult.textContent = ' ' + err.message;
         els.acRegexTestResult.classList.remove('changed');
       });
     });
@@ -6567,12 +6567,12 @@
           var mod = dm[3] ? parseInt(dm[3], 10) : 0;
           var rolls = []; var sum = 0;
           for (var ri = 0; ri < cnt; ri++) { var rv = 1 + Math.floor(Math.random() * sides); rolls.push(rv); sum += rv; }
-          showToast('🎲 ' + expr + ' = [' + rolls.join(', ') + ']' + (mod ? (mod > 0 ? ' + ' + mod : ' - ' + Math.abs(mod)) : '') + ' = ' + (sum + mod), 'info');
+          showToast(' ' + expr + ' = [' + rolls.join(', ') + ']' + (mod ? (mod > 0 ? ' + ' + mod : ' - ' + Math.abs(mod)) : '') + ' = ' + (sum + mod), 'info');
         }
         else if (action === 'pickRandom') {
           var opts = args.split(/[,，|]/).map(function (x) { return x.trim(); }).filter(Boolean);
           if (!opts.length) { showToast('格式示例：/pick 选项A,选项B,选项C', 'warning'); return; }
-          showToast('🎯 随机抽中：' + opts[Math.floor(Math.random() * opts.length)], 'info');
+          showToast('随机抽中：' + opts[Math.floor(Math.random() * opts.length)], 'info');
         }
         else if (action === 'openIllust') { openPanelTab('advanced'); var ib = document.getElementById('acOpenAutoIllustFromPanel'); if (ib) ib.focus(); showToast('可在高级面板或模型弹窗内配置段间自动插图', 'info'); }
         else if (action === 'openTts') openPanelTab('memory');
@@ -6670,7 +6670,7 @@
         (data.providers || []).forEach(function (p) {
           var opt = document.createElement('option');
           opt.value = p.provider_key;
-          opt.textContent = p.name + (userKeySet[p.provider_key] ? ' ✓已存Key' : '');
+          opt.textContent = p.name + (userKeySet[p.provider_key] ? '已存Key' : '');
           kSel.appendChild(opt);
         });
         var pickKey = prefs.provider_key || data.defaultProvider || ((data.providers && data.providers[0] && data.providers[0].provider_key) || '');
@@ -6704,7 +6704,7 @@
           keys.forEach(function (k) {
             var ch = document.createElement('span');
             ch.className = 'ac-img-key-chip';
-            ch.textContent = '✓ ' + k;
+            ch.textContent = ' ' + k;
             chips.appendChild(ch);
           });
         }
@@ -6953,7 +6953,7 @@
           var degSlot = document.querySelector('.ac-msg-row[data-id="' + messageId + '"] .ac-illust-slot[data-illust-idx="' + anc.index + '"]');
           if (degSlot) {
             degSlot.className = 'ac-illust-slot is-degraded';
-            degSlot.innerHTML = '<div class="ac-illust-msg">⚡ 今日免费生图配额已满</div><button type="button" class="ac-btn ac-btn-xs ac-illust-retry">配置自有 Key 或重试</button>';
+            degSlot.innerHTML = '<div class="ac-illust-msg"> 今日免费生图配额已满</div><button type="button"class="ac-btn ac-btn-xs ac-illust-retry">配置自有 Key 或重试</button>';
           }
           return;
         }
@@ -7577,7 +7577,7 @@
             det.hidden = false;
             var html = '<strong>' + escH(p.name) + ' — Prompt 块明细</strong>';
             (p.prompts || []).forEach(function (it) {
-              html += '<div class="ac-cw-sim-item"><span>' + (it.enabled ? '✅' : '⬜') + ' ' + escH(it.name || it.identifier) + '</span><span>' + escH(it.role || 'system') + ' · ' + ((it.content || '').length) + ' 字</span></div>';
+              html += '<div class="ac-cw-sim-item"><span>' + (it.enabled ? '' : '') + ' ' + escH(it.name || it.identifier) + '</span><span>' + escH(it.role || 'system') + ' · ' + ((it.content || '').length) + '字</span></div>';
             });
             det.innerHTML = html;
           });

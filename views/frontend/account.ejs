@@ -283,7 +283,7 @@
                   <div class="aiimg-key-info">
                     <strong><%= p.name %></strong>
                     <span class="aiimg-key-status" id="keyStatus-<%= p.provider_key %>">
-                      <% if (aiUserKeys.indexOf(p.provider_key) !== -1) { %>✓ 已配置我的 Key（优先使用）<% } else { %>未配置（使用全局 Key）<% } %>
+                      <% if (aiUserKeys.indexOf(p.provider_key) !== -1) { %>已配置我的 Key（优先使用）<% } else { %>未配置（使用全局 Key）<% } %>
                     </span>
                   </div>
                   <div class="aiimg-key-action">
@@ -970,7 +970,7 @@ function saveAiKey(providerKey) {
     if (json.success) {
       showToast(json.message, 'success');
       input.value = '';
-      document.getElementById('keyStatus-' + providerKey).textContent = '✓ 已配置我的 Key（优先使用）';
+      document.getElementById('keyStatus-' + providerKey).textContent = ' 已配置我的 Key（优先使用）';
       document.getElementById('keyClear-' + providerKey).style.display = '';
     } else {
       showToast(json.error || '保存失败', 'error');

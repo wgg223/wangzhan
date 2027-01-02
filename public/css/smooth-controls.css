@@ -154,7 +154,53 @@ textarea,
   opacity: 0.45;
 }
 
-/* 6. 无障碍减弱动态效果 */
+/* 6. 全局极简 Toast 反馈（仅在尝试操作时按需弹出） */
+.ui-toast-stack {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ui-toast {
+  pointer-events: auto;
+  min-width: 220px;
+  max-width: 380px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-color, #e2e8f0);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-primary, #0f172a);
+  box-shadow: var(--shadow-md, 0 4px 12px rgba(15, 23, 42, 0.08));
+  font-size: 13px;
+  line-height: 1.45;
+  animation: scSmoothDropIn 0.18s var(--ease-smooth, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.ui-toast--error {
+  border-color: var(--danger-border, rgba(239, 68, 68, 0.28));
+  color: #b91c1c;
+}
+
+.ui-toast--warning {
+  border-color: var(--warning-border, rgba(245, 158, 11, 0.32));
+  color: #92400e;
+}
+
+.ui-toast--success {
+  border-color: var(--success-border, rgba(16, 185, 129, 0.32));
+  color: #047857;
+}
+
+[data-theme="dark"] .ui-toast--error { color: #fca5a5; }
+[data-theme="dark"] .ui-toast--warning { color: #fcd34d; }
+[data-theme="dark"] .ui-toast--success { color: #6ee7b7; }
+
+/* 7. 无障碍减弱动态效果 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

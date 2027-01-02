@@ -3,15 +3,15 @@
 <% var active = 'reset' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>🔥 恢复出厂设置</h1>
+    <h1>恢复出厂设置</h1>
   </div>
 
   <div class="alert alert-danger">
-    <strong>☠️ 极度危险操作：</strong>此操作将<strong>删除整个数据库文件</strong>，<strong>彻底清空所有数据</strong>（包括超级管理员账户、网站设置、所有用户、文章、页面、评论、媒体、小说等全部数据），系统将恢复至<strong>全新安装状态</strong>。此操作不可撤销！
+    <strong>极度危险操作：</strong>此操作将<strong>删除整个数据库文件</strong>，<strong>彻底清空所有数据</strong>（包括超级管理员账户、网站设置、所有用户、文章、页面、评论、媒体、小说等全部数据），系统将恢复至<strong>全新安装状态</strong>。此操作不可撤销！
   </div>
 
   <div class="card" style="border-color: var(--danger-bg); background: var(--danger-bg); margin-bottom: 20px;">
-    <h2 style="color: var(--danger-dark);">⚠️ 完全恢复出厂设置说明</h2>
+    <h2 style="color: var(--danger-dark);">完全恢复出厂设置说明</h2>
     <p style="margin-bottom: 16px; color: var(--danger-dark);">
       与"重置服务器"不同，"恢复出厂设置"将执行以下操作：
     </p>
@@ -29,7 +29,7 @@
   </div>
 
   <div class="card">
-    <h2>📊 当前数据统计（即将全部丢失）</h2>
+    <h2>当前数据统计（即将全部丢失）</h2>
     <p style="margin-bottom: 16px; color: var(--gray-500);">以下所有数据都将在恢复出厂设置后被彻底删除，总计 <strong style="color: var(--danger-dark);"><%= totalRecords %></strong> 条记录：</p>
     
     <% projectStats.forEach(function(project) { %>
@@ -53,51 +53,51 @@
 
     <!-- 全局数据统计 -->
     <div class="project-stat-block">
-      <h3 style="margin-bottom: 8px; font-size: 16px;">🌐 全局数据</h3>
+      <h3 style="margin-bottom: 8px; font-size: 16px;">全局数据</h3>
       <p style="margin-bottom: 8px; color: var(--gray-500); font-size: 13px;">用户、媒体、活动日志等跨模块数据</p>
       <div class="reset-stats">
         <div class="reset-stat-item">
-          <span class="reset-stat-label">👤 所有用户</span>
+          <span class="reset-stat-label">所有用户</span>
           <span class="reset-stat-value"><%= totalUsers %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🖼️ 媒体文件</span>
+          <span class="reset-stat-label">媒体文件</span>
           <span class="reset-stat-value"><%= globalStats.media %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📋 活动日志</span>
+          <span class="reset-stat-label">活动日志</span>
           <span class="reset-stat-value"><%= globalStats.activity_logs %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📬 站内信</span>
+          <span class="reset-stat-label">站内信</span>
           <span class="reset-stat-value"><%= globalStats.internal_messages %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🔔 通知</span>
+          <span class="reset-stat-label">通知</span>
           <span class="reset-stat-value"><%= globalStats.notifications %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">❤️ 点赞</span>
+          <span class="reset-stat-label">点赞</span>
           <span class="reset-stat-value"><%= globalStats.content_likes %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">👥 用户关注</span>
+          <span class="reset-stat-label">用户关注</span>
           <span class="reset-stat-value"><%= globalStats.user_follows %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🏷️ 标签</span>
+          <span class="reset-stat-label">标签</span>
           <span class="reset-stat-value"><%= globalStats.tags %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">🔗 标签关联</span>
+          <span class="reset-stat-label">标签关联</span>
           <span class="reset-stat-value"><%= globalStats.content_tags %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📝 内容版本</span>
+          <span class="reset-stat-label">内容版本</span>
           <span class="reset-stat-value"><%= globalStats.content_versions %></span>
         </div>
         <div class="reset-stat-item">
-          <span class="reset-stat-label">📄 文章草稿</span>
+          <span class="reset-stat-label">文章草稿</span>
           <span class="reset-stat-value"><%= globalStats.article_drafts %></span>
         </div>
       </div>
@@ -105,7 +105,7 @@
   </div>
 
   <div class="card" style="border-color: var(--danger-dark); background: var(--danger-bg); border-width: 2px;">
-    <h2 style="color: var(--danger-dark);">🔐 最后确认</h2>
+    <h2 style="color: var(--danger-dark);">最后确认</h2>
     <p style="margin-bottom: 16px; color: var(--danger-dark); font-weight: 600;">
       请输入以下信息以确认执行恢复出厂设置：
     </p>
@@ -117,13 +117,13 @@
     </div>
     <div class="form-group">
       <label for="admin-password" style="color: var(--danger-dark); font-weight: 600;">
-        🔑 请输入当前管理员密码以确认身份：
+         请输入当前管理员密码以确认身份：
       </label>
       <input type="password" id="admin-password" placeholder="请输入管理员密码" style="border-color: var(--danger-bg); max-width: 400px;">
     </div>
     <div id="factory-reset-status" class="factory-inline-status" style="display:none;"></div>
     <div class="form-actions">
-      <button type="button" class="btn btn-danger btn-large" id="reset-btn" onclick="executeFactoryReset()">🔥 执行恢复出厂设置</button>
+      <button type="button" class="btn btn-danger btn-large" id="reset-btn" onclick="executeFactoryReset()">执行恢复出厂设置</button>
       <a href="/admin/reset" class="btn">返回普通重置</a>
       <a href="/admin" class="btn">取消</a>
     </div>
@@ -133,18 +133,18 @@
 <div id="reset-progress-overlay" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.25); z-index:9999; align-items:center; justify-content:center;">
   <div style="background:var(--bg-card); padding:40px; border-radius:16px; text-align:center; max-width:450px; box-shadow:0 25px 50px rgba(0,0,0,0.3);">
     <div class="spinner" style="width:48px; height:48px; border:4px solid var(--gray-200); border-top-color:var(--danger); border-radius:50%; animation:spin 0.8s linear infinite; margin:0 auto 20px;"></div>
-    <h3 style="margin-bottom:8px; color:var(--gray-900);">🔥 正在恢复出厂设置...</h3>
+    <h3 style="margin-bottom:8px; color:var(--gray-900);">正在恢复出厂设置...</h3>
     <p style="color:var(--text-muted); font-size:14px;">正在删除数据库文件和媒体文件，请勿关闭页面...</p>
   </div>
 </div>
 
 <div id="reboot-overlay" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.35); z-index:10000; align-items:center; justify-content:center;">
   <div style="background:var(--bg-card); padding:40px; border-radius:16px; text-align:center; max-width:500px; box-shadow:0 25px 50px rgba(0,0,0,0.3);">
-    <div style="font-size:48px; margin-bottom:16px;">✅</div>
+    <div style="font-size:48px; margin-bottom:16px;">完成</div>
     <h3 style="margin-bottom:12px; color:var(--gray-900);">恢复出厂设置成功！</h3>
     <p style="color:var(--text-muted); font-size:14px; line-height:1.8; margin-bottom:20px;" id="reboot-message"></p>
     <p style="color:var(--danger-dark); font-size:14px; font-weight:600; margin-bottom:20px; padding:12px; background:var(--danger-bg); border-radius:8px;">
-      ⚠️ 服务器已没有数据库文件，需要手动重启服务器才能重新使用！
+       服务器已没有数据库文件，需要手动重启服务器才能重新使用！
     </p>
     <p style="color:var(--text-muted); font-size:13px; margin-bottom:20px;">
       重启服务器后，系统将自动创建全新的默认管理员账户：<strong>admin / admin123</strong>
@@ -263,7 +263,7 @@ function disarmFactoryReset() {
     factoryResetTimer = null;
   }
   var btn = document.getElementById('reset-btn');
-  if (btn && !btn.dataset.busy) btn.textContent = '🔥 执行恢复出厂设置';
+  if (btn && !btn.dataset.busy) btn.textContent = ' 执行恢复出厂设置';
 }
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -321,8 +321,8 @@ function executeFactoryReset() {
 
   if (!factoryResetArmed) {
     factoryResetArmed = true;
-    setFactoryStatus('☠️ 即将删除数据库文件并清空全部数据！请在 8 秒内再次点击按钮确认彻底恢复出厂设置。', 'warning');
-    if (resetBtn) resetBtn.textContent = '⚠️ 再次点击确认彻底恢复出厂设置';
+    setFactoryStatus(' 即将删除数据库文件并清空全部数据！请在 8 秒内再次点击按钮确认彻底恢复出厂设置。', 'warning');
+    if (resetBtn) resetBtn.textContent = ' 再次点击确认彻底恢复出厂设置';
     if (factoryResetTimer) clearTimeout(factoryResetTimer);
     factoryResetTimer = setTimeout(function() {
       disarmFactoryReset();
@@ -339,7 +339,7 @@ function executeFactoryReset() {
     resetBtn.dataset.busy = '1';
     resetBtn.textContent = '恢复出厂设置中...';
   }
-  setFactoryStatus('⏳ 正在删除数据库文件与媒体文件，请勿关闭页面...', 'info');
+  setFactoryStatus(' 正在删除数据库文件与媒体文件，请勿关闭页面...', 'info');
 
   fetch('/admin/reset/factory-execute', {
     method: 'POST',
@@ -359,7 +359,7 @@ function executeFactoryReset() {
     if (resetBtn) {
       delete resetBtn.dataset.busy;
       resetBtn.disabled = false;
-      resetBtn.textContent = '🔥 执行恢复出厂设置';
+      resetBtn.textContent = ' 执行恢复出厂设置';
     }
     if (data.success) {
       if (overlay) overlay.style.display = 'none';
@@ -371,7 +371,7 @@ function executeFactoryReset() {
       }
     } else {
       if (overlay) overlay.style.display = 'none';
-      setFactoryStatus('❌ 恢复出厂设置失败：' + (data.error || '未知错误'), 'error');
+      setFactoryStatus(' 恢复出厂设置失败：' + (data.error || '未知错误'), 'error');
     }
   })
   .catch(function(err) {
@@ -379,9 +379,9 @@ function executeFactoryReset() {
     if (resetBtn) {
       delete resetBtn.dataset.busy;
       resetBtn.disabled = false;
-      resetBtn.textContent = '🔥 执行恢复出厂设置';
+      resetBtn.textContent = ' 执行恢复出厂设置';
     }
-    setFactoryStatus('❌ 网络错误：' + err.message, 'error');
+    setFactoryStatus(' 网络错误：' + err.message, 'error');
   });
 }
 </script>

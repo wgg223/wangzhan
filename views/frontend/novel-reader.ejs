@@ -284,14 +284,14 @@
         <ul class="nav-main" id="navMain">
           <li><a href="/home">首页</a></li>
           <li><a href="/articles">文章</a></li>
-          <li><a href="/novels" class="active">📚 小说</a></li>
+          <li><a href="/novels" class="active">小说</a></li>
           <li><a href="/image-share">图片</a></li>
           <li><a href="/about">关于</a></li>
           <li><a href="/contact">联系</a></li>
         </ul>
       </div>
       <div class="nav-right">
-        <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="菜单">☰</button>
+        <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="菜单"></button>
         <% if (typeof user !== 'undefined' && user) { %>
           <div class="user-menu">
             <button class="user-menu-btn" type="button">
@@ -300,17 +300,17 @@
               <span class="dropdown-arrow">▾</span>
             </button>
             <div class="dropdown-menu">
-              <a href="/account">⚙️ 账号管理</a>
-              <a href="/auth/change-password">🔑 修改密码</a>
+              <a href="/account">账号管理</a>
+              <a href="/auth/change-password">修改密码</a>
               <% if (user.role === 'admin' || user.role === 'super_admin' || user.role === 'editor') { %>
                 <div class="dropdown-divider"></div>
-                <a href="/admin">🔧 后台管理</a>
+                <a href="/admin">后台管理</a>
               <% } %>
               <div class="dropdown-divider"></div>
               <%# 登出为 POST + CSRF（防跨站 GET 触发会话销毁），按钮样式沿用 .dropdown-menu a %>
               <form method="POST" action="/auth/logout" style="margin:0;">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                <button type="submit" class="danger" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;font-size:14px;background:none;border:none;border-radius:8px;cursor:pointer;font-family:inherit;text-align:left;">🚪 退出登录</button>
+                <button type="submit" class="danger" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;font-size:14px;background:none;border:none;border-radius:8px;cursor:pointer;font-family:inherit;text-align:left;">退出登录</button>
               </form>
             </div>
           </div>
@@ -326,7 +326,7 @@
     <!-- 工具箱 -->
     <div class="reader-toolbar">
       <div class="toolbar-group">
-        <label>📏 字号</label>
+        <label>字号</label>
         <select id="fontSizeSelect" onchange="changeFontSize(this.value)">
           <option value="14">14px</option>
           <option value="16">16px</option>
@@ -350,7 +350,7 @@
       </div>
 
       <div class="toolbar-group">
-        <label>🎨 主题</label>
+        <label>主题</label>
         <button class="theme-btn white active" onclick="changeTheme('white', '#fff', '#334155')" title="白色"></button>
         <button class="theme-btn cream" onclick="changeTheme('cream', '#f5f0e8', '#5c4b3a')" title="护眼米黄"></button>
         <button class="theme-btn gray" onclick="changeTheme('gray', '#e8e8e8', '#333')" title="灰色"></button>
@@ -361,7 +361,7 @@
           宋体
         </label>
 
-        <label style="margin-left:12px;">🎨 字体颜色</label>
+        <label style="margin-left:12px;">字体颜色</label>
         <input type="color" id="fontColorPicker" value="#334155" onchange="changeFontColor(this.value)" title="点击选择字体颜色"
                style="width:32px;height:28px;padding:0;border:1px solid var(--gray-200);border-radius:6px;cursor:pointer;background:none;">
       </div>
@@ -372,7 +372,7 @@
       <div class="novel-header">
         <h1><%= novel.title %></h1>
         <div class="novel-meta">
-          ✍️ <%= novel.author || '未知作者' %> &nbsp;|&nbsp; 📄 <%= chapters.length %> 章
+           <%= novel.author || '未知作者' %> &nbsp;|&nbsp; <%= chapters.length %>章
         </div>
         <% if (novel.description) { %>
           <p style="color:var(--gray-500);font-size:14px;margin-top:8px;"><%= novel.description %></p>
@@ -383,7 +383,7 @@
         <!-- 章节选择面板 -->
         <div class="chapter-list-panel" id="chapterPanel">
           <div class="chapter-list-header" onclick="toggleChapterList()">
-            <span>📑 目录 (<%= chapters.length %> 章)</span>
+            <span>目录 (<%= chapters.length %>章)</span>
             <span id="chapterToggleIcon">▼</span>
           </div>
           <div class="chapter-list-body" id="chapterListBody" style="display:none;">
@@ -422,14 +422,14 @@
         <% } else { %>
           <!-- 未选择章节时显示开始阅读按钮 -->
           <div style="text-align:center;padding:60px 20px;">
-            <p style="font-size:48px;margin-bottom:20px;">📖</p>
+            <p style="font-size:48px;margin-bottom:20px;">阅读</p>
             <p style="color:var(--gray-500);margin-bottom:24px;">选择章节开始阅读</p>
             <a href="/novels/<%= novel.id %>/chapter/<%= chapters[0].id %>" class="btn btn-primary btn-large">开始阅读</a>
           </div>
         <% } %>
       <% } else { %>
         <div style="text-align:center;padding:80px 20px;color:var(--gray-400);">
-          <p style="font-size:64px;margin-bottom:16px;">📝</p>
+          <p style="font-size:64px;margin-bottom:16px;">笔记</p>
           <p style="font-size:18px;">暂无章节内容</p>
         </div>
       <% } %>
@@ -452,7 +452,7 @@
       if (mobileMenuBtn && navMain) {
         mobileMenuBtn.addEventListener('click', function() {
           navMain.classList.toggle('open');
-          this.textContent = navMain.classList.contains('open') ? '✕' : '☰';
+          this.textContent = navMain.classList.contains('open') ? '✕' : '';
         });
       }
     });

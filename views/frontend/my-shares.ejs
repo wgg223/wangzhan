@@ -76,8 +76,8 @@
                     <% } %>
                   </td>
                   <td>
-                    <span class="share-stat">👁 <%= s.view_count %></span>
-                    <span class="share-stat">⬇ <%= s.download_count %></span>
+                    <span class="share-stat">查看<%= s.view_count %></span>
+                    <span class="share-stat"> <%= s.download_count %></span>
                   </td>
                   <td class="share-time"><%= new Date(s.created_at).toLocaleString('zh-CN') %></td>
                   <td>

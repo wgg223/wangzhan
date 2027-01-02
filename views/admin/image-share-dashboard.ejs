@@ -1,6 +1,6 @@
 <%# ===== 页面模板：admin/image-share-dashboard.ejs =====%>
 <%# 说明：后台-图片分享统计页（EJS 服务端模板，由 Express 渲染，变量与部分逻辑见对应路由） %>
-<h2 style="margin-bottom: 20px;">🖼️ 图片分享管理</h2>
+<h2 style="margin-bottom: 20px;">图片分享管理</h2>
 
 <div class="stats" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; margin-bottom: 20px;">
   <div class="stat-card" style="background: var(--bg-card); border-radius: 10px; padding: 20px; text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
@@ -31,36 +31,36 @@
 
 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
   <a href="/admin/image-share/images?status=0" style="display: block; text-align: center; cursor: pointer; border-left: 4px solid var(--warning); background: var(--bg-card); border-radius: 8px; padding: 20px; text-decoration: none; color: inherit; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,0.12)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.06)'">
-    <div style="font-size: 24px; color: var(--warning);">🕐</div>
+    <div style="font-size: 24px; color: var(--warning);">最近</div>
     <h3 style="margin-top: 10px; font-size: 16px;">审核图片</h3>
   </a>
   <a href="/admin/image-share/images" style="display: block; text-align: center; cursor: pointer; border-left: 4px solid var(--primary); background: var(--bg-card); border-radius: 8px; padding: 20px; text-decoration: none; color: inherit; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,0.12)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.06)'">
-    <div style="font-size: 24px; color: var(--primary);">🖼️</div>
+    <div style="font-size: 24px; color: var(--primary);">图片</div>
     <h3 style="margin-top: 10px; font-size: 16px;">图片管理</h3>
   </a>
   <a href="/admin/image-share/categories" style="display: block; text-align: center; cursor: pointer; border-left: 4px solid var(--success); background: var(--bg-card); border-radius: 8px; padding: 20px; text-decoration: none; color: inherit; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,0.12)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.06)'">
-    <div style="font-size: 24px; color: var(--success);">📁</div>
+    <div style="font-size: 24px; color: var(--success);">目录</div>
     <h3 style="margin-top: 10px; font-size: 16px;">分类管理</h3>
   </a>
   <a href="/admin/image-share/settings" style="display: block; text-align: center; cursor: pointer; border-left: 4px solid var(--info); background: var(--bg-card); border-radius: 8px; padding: 20px; text-decoration: none; color: inherit; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,0.12)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.06)'">
-    <div style="font-size: 24px; color: var(--info);">⚙️</div>
+    <div style="font-size: 24px; color: var(--info);">设置</div>
     <h3 style="margin-top: 10px; font-size: 16px;">网站设置</h3>
   </a>
 </div>
 
 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
   <a href="/admin/image-share/trusted-users" style="display: block; text-align: center; cursor: pointer; border-left: 4px solid var(--danger); background: var(--bg-card); border-radius: 8px; padding: 20px; text-decoration: none; color: inherit; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,0.12)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.06)'">
-    <div style="font-size: 24px; color: var(--danger);">👤</div>
+    <div style="font-size: 24px; color: var(--danger);">用户</div>
     <h3 style="margin-top: 10px; font-size: 16px;">免审核用户</h3>
   </a>
   <a href="/admin/image-share/comments" style="display: block; text-align: center; cursor: pointer; border-left: 4px solid var(--warning); background: var(--bg-card); border-radius: 8px; padding: 20px; text-decoration: none; color: inherit; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: all 0.3s;" onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,0.12)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.06)'">
-    <div style="font-size: 24px; color: var(--warning);">💬</div>
+    <div style="font-size: 24px; color: var(--warning);">评论</div>
     <h3 style="margin-top: 10px; font-size: 16px;">图片评论</h3>
   </a>
 </div>
 
 <div class="card" style="background: var(--bg-card); border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.06);">
-  <h3 style="margin-bottom: 15px;">📋 最近操作日志</h3>
+  <h3 style="margin-bottom: 15px;">最近操作日志</h3>
   <% if (recentLogs.length > 0) { %>
     <table>
       <thead>

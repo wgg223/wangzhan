@@ -23,7 +23,7 @@
       <p class="page-desc">配置站点基本信息、工信部/公安联网备案公示与安全验证策略</p>
     </div>
     <div class="actions">
-      <a href="/admin/settings/appearance" class="btn btn-small">🎨 外观与主题工坊</a>
+      <a href="/admin/settings/appearance" class="btn btn-small">外观与主题工坊</a>
       <a href="/" target="_blank" rel="noopener" class="btn btn-small">↗ 前台预览</a>
     </div>
   </div>
@@ -31,7 +31,7 @@
   <%- include('./_settings-tabs', { activeTab: 'basic' }) %>
 
   <% if (typeof success !== 'undefined' && success) { %>
-    <div class="alert alert-success" role="status">✓ 基础设置已保存并立即生效</div>
+    <div class="alert alert-success" role="status">基础设置已保存并立即生效</div>
   <% } %>
 
   <form action="/admin/settings/basic" method="POST" class="admin-form settings-basic-form" id="settingsBasicForm">
@@ -39,7 +39,7 @@
 
     <div class="settings-card">
       <div class="settings-card-head">
-        <h2>📝 网站信息</h2>
+        <h2>网站信息</h2>
         <span class="settings-card-tag">SEO 与基础识别</span>
       </div>
 
@@ -73,7 +73,7 @@
 
     <div class="settings-card">
       <div class="settings-card-head">
-        <h2>🛡️ 备案信息（对齐工信部 / 公安部公示规范）</h2>
+        <h2>备案信息（对齐工信部 / 公安部公示规范）</h2>
         <span class="settings-card-tag">支持规范校验与点击自动跳转</span>
       </div>
       <div class="beian-rule-tip">
@@ -180,7 +180,7 @@
 
     <div class="settings-card">
       <div class="settings-card-head">
-        <h2>🔐 安全验证与限流策略</h2>
+        <h2>安全验证与限流策略</h2>
         <span class="settings-card-tag">限流平滑验证 · 多元防刷</span>
       </div>
 
@@ -233,7 +233,7 @@
 
     <div class="settings-card">
       <div class="settings-card-head">
-        <h2>🎨 外观设置</h2>
+        <h2>外观设置</h2>
         <span class="settings-card-tag">Logo / 背景 / 主题</span>
       </div>
 
@@ -296,7 +296,7 @@
 
     <div class="settings-card">
       <div class="settings-card-head">
-        <h2>⚙️ 功能与地区设置</h2>
+        <h2>功能与地区设置</h2>
         <span class="settings-card-tag">站点开关 · 审核 · 国际化</span>
       </div>
 
@@ -374,7 +374,7 @@
     </div>
 
     <div class="form-actions sticky-save-bar">
-      <button type="submit" class="btn btn-primary" id="saveBasicBtn">💾 保存全部设置</button>
+      <button type="submit" class="btn btn-primary" id="saveBasicBtn">保存全部设置</button>
     </div>
   </form>
 </div>
@@ -421,10 +421,10 @@
       icpBadge.textContent = '未填写';
       icpBadge.className = 'beian-badge is-neutral';
     } else if (icpRegex.test(icpVal)) {
-      icpBadge.textContent = '✓ 符合工信部规范';
+      icpBadge.textContent = ' 符合工信部规范';
       icpBadge.className = 'beian-badge is-valid';
     } else {
-      icpBadge.textContent = '⚠ 建议格式：省简称+ICP备+8~10位数字+号';
+      icpBadge.textContent = ' 建议格式：省简称+ICP备+8~10位数字+号';
       icpBadge.className = 'beian-badge is-warn';
     }
 
@@ -438,10 +438,10 @@
       policeBadge.textContent = '未填写';
       policeBadge.className = 'beian-badge is-neutral';
     } else if (policeRegex.test(pVal)) {
-      policeBadge.textContent = '✓ 符合公安联网备案规范';
+      policeBadge.textContent = ' 符合公安联网备案规范';
       policeBadge.className = 'beian-badge is-valid';
     } else {
-      policeBadge.textContent = '⚠ 建议格式：省简称+公网安备 14位数字+号';
+      policeBadge.textContent = ' 建议格式：省简称+公网安备 14位数字+号';
       policeBadge.className = 'beian-badge is-warn';
     }
 

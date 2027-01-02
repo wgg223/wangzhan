@@ -36,10 +36,10 @@
       <!-- 互动区 -->
       <div class="post-actions">
         <button class="like-btn <%= isLiked ? 'liked' : '' %>" id="likeBtn" onclick="toggleLike()">
-          <span class="like-icon"><%= isLiked ? '❤️' : '🤍' %></span>
+          <span class="like-icon"><%= isLiked ? '' : '' %></span>
           <span id="likeCount"><%= post.like_count || 0 %></span>
         </button>
-        <span class="comment-count">💬 <%= post.comment_count || 0 %> 评论</span>
+        <span class="comment-count">评论<%= post.comment_count || 0 %> 评论</span>
       </div>
     </div>
 
@@ -393,10 +393,10 @@ function toggleLike() {
         var countEl = document.getElementById('likeCount');
         if (data.data.liked) {
           btn.classList.add('liked');
-          btn.querySelector('.like-icon').textContent = '❤️';
+          btn.querySelector('.like-icon').textContent = '';
         } else {
           btn.classList.remove('liked');
-          btn.querySelector('.like-icon').textContent = '🤍';
+          btn.querySelector('.like-icon').textContent = '';
         }
         countEl.textContent = data.data.like_count;
       }

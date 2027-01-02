@@ -3,7 +3,7 @@
 <% var active = 'maintenance' %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>🔧 服务器维护</h1>
+    <h1>服务器维护</h1>
     <p class="page-desc">管理服务器维护模式和系统工具</p>
   </div>
 
@@ -11,7 +11,7 @@
     <h2>维护状态</h2>
     <div class="card">
       <div class="maintenance-status" id="statusDisplay">
-        <div class="status-icon" id="statusIcon">🟢</div>
+        <div class="status-icon" id="statusIcon">正常</div>
         <div class="status-info">
           <h3 id="statusTitle">当前状态：正常运行</h3>
           <p id="statusDesc" class="text-muted">网站可正常访问</p>
@@ -66,7 +66,7 @@
     <div class="tools-grid">
       <div class="tool-card">
         <div class="tool-header">
-          <span class="tool-icon">🗑️</span>
+          <span class="tool-icon">删除</span>
           <div>
             <h3>清除缓存</h3>
             <p>清除所有内存缓存（设置/查询/页面）</p>
@@ -80,7 +80,7 @@
 
       <div class="tool-card">
         <div class="tool-header">
-          <span class="tool-icon">📁</span>
+          <span class="tool-icon">目录</span>
           <div>
             <h3>清理临时文件</h3>
             <p>清理临时目录和过期日志文件</p>
@@ -94,7 +94,7 @@
 
       <div class="tool-card">
         <div class="tool-header">
-          <span class="tool-icon">📊</span>
+          <span class="tool-icon">统计</span>
           <div>
             <h3>优化数据库</h3>
             <p>运行 VACUUM 命令压缩数据库文件</p>
@@ -108,7 +108,7 @@
 
       <div class="tool-card">
         <div class="tool-header">
-          <span class="tool-icon">📋</span>
+          <span class="tool-icon">复制</span>
           <div>
             <h3>清理活动日志</h3>
             <p>清理指定天数前的日志记录</p>
@@ -130,7 +130,7 @@
 
       <div class="tool-card">
         <div class="tool-header">
-          <span class="tool-icon">🧹</span>
+          <span class="tool-icon">清理</span>
           <div>
             <h3>数据库去重</h3>
             <p>扫描并安全清理全库重复数据并重建唯一索引</p>
@@ -146,7 +146,7 @@
   </div>
 
   <div class="settings-section" id="dedupSection">
-    <h2>🧹 数据库去重与防重校验</h2>
+    <h2>数据库去重与防重校验</h2>
     <div class="card">
       <div class="dedup-toolbar">
         <div class="dedup-controls">
@@ -161,14 +161,14 @@
         </div>
         <div class="dedup-actions">
           <button type="button" class="btn btn-info btn-sm" id="scanDedupBtn" onclick="scanDedup(this)">
-            <span class="btn-text">🔍 立即扫描</span>
+            <span class="btn-text">立即扫描</span>
             <span class="btn-loading" style="display: none;">扫描中...</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="selectDedupGroup('relation')">仅选低风险关联/配置表</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="selectDedupGroup('affected')">全选有重复表</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="selectDedupGroup('none')">清空选择</button>
           <button type="button" class="btn btn-danger btn-sm" id="execDedupBtn" onclick="executeDedup(this)">
-            <span class="btn-text">🧹 执行去重</span>
+            <span class="btn-text">执行去重</span>
             <span class="btn-loading" style="display: none;">执行中...</span>
           </button>
         </div>
@@ -518,7 +518,7 @@ function updateStatusDisplay(enabled) {
 
   if (enabled) {
     display.className = 'maintenance-status active';
-    icon.textContent = '🔴';
+    icon.textContent = '';
     title.textContent = '当前状态：维护中';
     desc.textContent = '前端页面显示维护页面，仅管理员可访问后台';
     badge.textContent = '维护中';
@@ -526,7 +526,7 @@ function updateStatusDisplay(enabled) {
     toggleBtnText.textContent = '关闭维护模式';
   } else {
     display.className = 'maintenance-status inactive';
-    icon.textContent = '🟢';
+    icon.textContent = '';
     title.textContent = '当前状态：正常运行';
     desc.textContent = '网站可正常访问';
     badge.textContent = '运行中';

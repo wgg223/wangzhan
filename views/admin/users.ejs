@@ -5,10 +5,10 @@
 <% var isSuper = user && user.role === 'super_admin'; %>
 <div class="admin-page">
   <div class="page-header">
-    <h1>👥 用户管理</h1>
+    <h1>用户管理</h1>
     <div class="actions">
       <% if (isSuper) { %>
-      <button type="button" class="btn btn-info" onclick="openImportModal()">📥 批量导入</button>
+      <button type="button" class="btn btn-info" onclick="openImportModal()">批量导入</button>
       <% } %>
       <% if (!readOnly) { %>
       <button type="button" class="btn btn-primary" onclick="openCreateUserModal()">+ 添加用户</button>
@@ -18,7 +18,7 @@
 
   <% if (readOnly) { %>
   <div class="alert alert-info read-only-banner">
-    <span>👁️</span> 当前为只读模式：您仅可查看自己及下级（直接 / 再下级）用户，无法查看同级、上级或其他分支用户；添加、禁用、删除、修改角色等操作仅超级管理员可用。如需操作权限，请前往 <a href="/permissions/apply">🔑 权限申请</a> 页面申请。
+    当前为只读模式，仅可查看本人及下级用户。
   </div>
   <% } %>
 
@@ -29,9 +29,9 @@
   <% } %>
 
   <!-- 过滤与搜索栏 -->
-  <div class="section-card accent-info">
-    <div class="section-header bg-gradient-info">
-      <h2>🔍 筛选用户</h2>
+  <div class="section-card">
+    <div class="section-header">
+      <h2>筛选用户</h2>
     </div>
     <div class="section-body">
       <form method="GET" action="/admin/users" class="users-filter-form">
@@ -59,7 +59,7 @@
           </select>
         </div>
         <div class="filter-actions">
-          <button type="submit" class="btn btn-primary">🔍 筛选</button>
+          <button type="submit" class="btn btn-primary">筛选</button>
           <a href="/admin/users" class="btn">重置</a>
         </div>
       </form>
@@ -70,8 +70,8 @@
   </div>
 
   <!-- 用户列表 -->
-  <div class="section-card accent-primary">
-    <div class="section-header bg-gradient-primary">
+  <div class="section-card">
+    <div class="section-header">
       <h2>用户列表 <span class="badge badge-primary"><%= pagination.total %></span></h2>
     </div>
     <div class="section-body" style="padding:0;">
@@ -79,7 +79,7 @@
       <!-- 批量操作工具栏（仅超管可见） -->
       <div class="batch-toolbar">
         <span class="batch-count" id="batch-count">已选 <strong>0</strong> 个</span>
-        <button type="button" class="btn btn-small btn-success" onclick="runBatchAction('approve')">✓ 批量通过/启用</button>
+        <button type="button" class="btn btn-small btn-success" onclick="runBatchAction('approve')">批量通过/启用</button>
         <button type="button" class="btn btn-small btn-warning" onclick="runBatchAction('disable')">批量禁用</button>
         <button type="button" class="btn btn-small btn-danger" onclick="runBatchAction('delete')">批量删除</button>
         <span class="batch-op">
@@ -126,15 +126,15 @@
                 <td><span style="color:var(--gray-400);font-family:var(--font-mono);font-size:var(--text-sm);"><%= u.uid || '#' + u.id %></span></td>
                 <td>
                   <strong><%= u.username %></strong>
-                  <a href="/admin/permissions?user=<%= u.id %>" class="link-perms" title="查看该用户权限">🔐 权限</a>
+                  <a href="/admin/permissions?user=<%= u.id %>" class="link-perms" title="查看该用户权限">权限</a>
                 </td>
                 <td><%= u.email || '未填写' %></td>
                 <td>
                   <span class="role-badge role-<%= u.role %>">
-                    <% if (u.role === 'super_admin') { %>👑 超级管理员<% } %>
-                    <% if (u.role === 'admin') { %>🛡️ 管理员<% } %>
-                    <% if (u.role === 'user') { %>👤 用户<% } %>
-                    <% if (u.role === 'visitor') { %>👁️ 访客<% } %>
+                    <% if (u.role === 'super_admin') { %>超级管理员<% } %>
+                    <% if (u.role === 'admin') { %>管理员<% } %>
+                    <% if (u.role === 'user') { %>用户<% } %>
+                    <% if (u.role === 'visitor') { %>访客<% } %>
                   </span>
                   <% if (!readOnly && u.role !== 'super_admin') { %>
                     <form action="/admin/users/role/<%= u.id %>" method="POST" class="inline-form" style="margin-left:6px;">
@@ -156,15 +156,15 @@
                   <% if (isSuper) { %>
                     <button type="button" class="btn btn-small btn-default btn-set-superior"
                       data-user-id="<%= u.id %>" data-username="<%= u.username %>" data-superior-id="<%= u.superior_id || 0 %>"
-                      onclick="openSetSuperiorModal(this)">⚙️</button>
+                      onclick="openSetSuperiorModal(this)">设置</button>
                   <% } %>
                 </td>
                 <td>
                   <span class="status-badge status-<%= u.status %>">
-                    <% if (u.deactivated_at) { %>❌ 已注销<% } %>
-                    <% if (!u.deactivated_at && u.status === 'active') { %>✅ 已激活<% } %>
-                    <% if (!u.deactivated_at && u.status === 'pending') { %>⏳ 待审核<% } %>
-                    <% if (!u.deactivated_at && u.status === 'disabled') { %>🚫 已禁用<% } %>
+                    <% if (u.deactivated_at) { %>已注销<% } %>
+                    <% if (!u.deactivated_at && u.status === 'active') { %>已激活<% } %>
+                    <% if (!u.deactivated_at && u.status === 'pending') { %>待审核<% } %>
+                    <% if (!u.deactivated_at && u.status === 'disabled') { %>已禁用<% } %>
                   </span>
                 </td>
                 <td><%= new Date(u.created_at).toLocaleDateString('zh-CN') %></td>
@@ -175,7 +175,7 @@
                       <% if (u.status === 'pending') { %>
                         <form action="/admin/users/approve/<%= u.id %>" method="POST" class="inline-form">
                           <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-                          <button type="submit" class="btn btn-small btn-success">✓ 通过</button>
+                          <button type="submit" class="btn btn-small btn-success">通过</button>
                         </form>
                       <% } %>
                       <% if (u.status === 'active') { %>
@@ -190,7 +190,7 @@
                           <button type="submit" class="btn btn-small btn-success">启用</button>
                         </form>
                       <% } %>
-                      <button type="button" class="btn btn-small btn-info" data-user-id="<%= u.id %>" data-username="<%= u.username %>" onclick="resetPasswordFromBtn(this)">🔑 重置</button>
+                      <button type="button" class="btn btn-small btn-info" data-user-id="<%= u.id %>" data-username="<%= u.username %>" onclick="resetPasswordFromBtn(this)">重置</button>
                     <% } else { %>
                       <span class="current-user-label" style="color:var(--danger);background:var(--danger-bg);">已注销，仅可删除</span>
                     <% } %>
@@ -246,15 +246,12 @@
 
   <% if (isSuper) { %>
   <!-- 批量导入历史（仅超管） -->
-  <div class="section-card accent-warning">
-    <div class="section-header bg-gradient-warning">
-      <h2>📥 批量导入与历史 <span class="badge badge-warning"><%= importLogs.length %></span></h2>
+  <div class="section-card">
+    <div class="section-header">
+      <h2>批量导入与历史 <span class="badge badge-warning"><%= importLogs.length %></span></h2>
     </div>
     <div class="section-body">
-      <div class="alert alert-info">
-        <span>💡</span> 支持一次导入用户及其对应上级管理员：CSV / Excel（xlsx、xls）文件须包含
-        <strong>username（用户名）</strong>、<strong>password（密码）</strong> 列，可选 <strong>email（邮箱）</strong>、
-        <strong>role（角色）</strong>、<strong>superior（上级管理员用户名）</strong>、<strong>permissions（权限，可选）</strong> 列；权限列用逗号或分号分隔权限键（如 <code>articles.view, image-share.upload</code>），不存在的权限将导致该行导入失败；<strong>role=admin 的行忽略权限列</strong>，按最小权限集自动授予（基础访问 + 用户管理 + 站点统计），其余权限需自行申请。单次最多 1000 行。
+      <div style="margin-bottom:12px;font-size:13px;color:var(--text-secondary);">
         <a href="/admin/users/import-template?format=csv">下载 CSV 模板</a> ·
         <a href="/admin/users/import-template?format=xlsx">下载 Excel 模板</a>
       </div>
@@ -541,9 +538,9 @@
       <div class="form-group">
         <label for="new-role">角色 <span class="required">*</span></label>
         <select id="new-role">
-          <option value="user">👤 用户</option>
-          <option value="admin">🛡️ 管理员</option>
-          <option value="visitor">👁️ 访客</option>
+          <option value="user">用户</option>
+          <option value="admin">管理员</option>
+          <option value="visitor">访客</option>
         </select>
       </div>
     </div>
@@ -559,7 +556,7 @@
 <div id="import-modal" class="modal" style="display:none;">
   <div class="modal-content" style="width:560px;">
     <div class="modal-header">
-      <h2>📥 批量导入用户</h2>
+      <h2>批量导入用户</h2>
       <button type="button" class="modal-close" onclick="closeImportModal()">&times;</button>
     </div>
     <div class="modal-body">
@@ -567,8 +564,8 @@
       <div class="form-group">
         <label>第一步：下载模板（可选，也可自行按表头格式创建文件）</label>
         <div>
-          <a class="btn btn-small" href="/admin/users/import-template?format=csv">📄 CSV 模板</a>
-          <a class="btn btn-small" href="/admin/users/import-template?format=xlsx">📊 Excel 模板</a>
+          <a class="btn btn-small" href="/admin/users/import-template?format=csv">CSV 模板</a>
+          <a class="btn btn-small" href="/admin/users/import-template?format=xlsx">Excel 模板</a>
         </div>
       </div>
       <div class="form-group">
@@ -632,7 +629,7 @@
 <div id="role-confirm-modal" class="modal" style="display:none;">
   <div class="modal-content" style="max-width:440px;">
     <div class="modal-header">
-      <h2>🔒 高危操作二次确认</h2>
+      <h2>高危操作二次确认</h2>
       <button type="button" class="modal-close" onclick="closeRoleConfirm()">&times;</button>
     </div>
     <div class="modal-body">

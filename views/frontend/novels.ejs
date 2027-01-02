@@ -1,7 +1,7 @@
 <%# ===== 页面模板：frontend/novels.ejs =====%>
 <%# 说明：小说书架页：列表、分类（EJS 服务端模板，由 Express 渲染，变量与部分逻辑见对应路由） %>
 <div class="container">
-  <h1>📚 小说书架</h1>
+  <h1>小说书架</h1>
 
   <% if (novels && novels.length > 0) { %>
     <div class="novel-grid">
@@ -11,14 +11,14 @@
             <% if (novel.cover_image) { %>
               <img src="<%= novel.cover_image %>" alt="<%= novel.title %>">
             <% } else { %>
-              <div class="novel-placeholder">📖</div>
+              <div class="novel-placeholder">阅读</div>
             <% } %>
           </div>
           <div class="novel-info">
             <h3><%= novel.title %></h3>
             <div class="novel-meta">
-              <span>✍️ <%= novel.author || '未知作者' %></span>
-              <span>📄 <%= novel.chapter_count || 0 %> 章</span>
+              <span> <%= novel.author || '未知作者' %></span>
+              <span>文档<%= novel.chapter_count || 0 %> 章</span>
             </div>
             <% if (novel.description) { %>
               <p class="novel-desc"><%= novel.description %></p>
@@ -30,7 +30,7 @@
     </div>
   <% } else { %>
     <div style="text-align:center;padding:80px 20px;color:var(--gray-400);">
-      <div style="font-size:80px;margin-bottom:20px;">📚</div>
+      <div style="font-size:80px;margin-bottom:20px;">书库</div>
       <p style="font-size:18px;margin-bottom:8px;">还没有小说内容</p>
       <p style="font-size:14px;">请等待管理员上传</p>
     </div>

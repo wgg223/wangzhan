@@ -68,14 +68,14 @@
     'nav.characters': { zh: '角色卡广场', en: 'Character Plaza' },
     'nav.spreadsheet': { zh: '在线文档', en: 'Docs' },
     'nav.search': { zh: '搜索', en: 'Search' },
-    'menu.myProfile': { zh: '👤 我的主页', en: '👤 My Profile' },
-    'menu.account': { zh: '⚙️ 账号管理', en: '⚙️ Account' },
-    'menu.myShares': { zh: '🔗 我的分享', en: '🔗 My Shares' },
-    'menu.chat': { zh: '💬 私信', en: '💬 Messages' },
-    'menu.permission': { zh: '🔐 权限申请', en: '🔐 Permissions' },
-    'menu.admin': { zh: '🔧 后台管理', en: '🔧 Admin' },
-    'menu.changePassword': { zh: '🔑 修改密码', en: '🔑 Change Password' },
-    'menu.logout': { zh: '🚪 退出登录', en: '🚪 Logout' },
+    'menu.myProfile': { zh: ' 我的主页', en: ' My Profile' },
+    'menu.account': { zh: ' 账号管理', en: ' Account' },
+    'menu.myShares': { zh: ' 我的分享', en: ' My Shares' },
+    'menu.chat': { zh: ' 私信', en: ' Messages' },
+    'menu.permission': { zh: ' 权限申请', en: ' Permissions' },
+    'menu.admin': { zh: ' 后台管理', en: ' Admin' },
+    'menu.changePassword': { zh: ' 修改密码', en: ' Change Password' },
+    'menu.logout': { zh: ' 退出登录', en: ' Logout' },
     'menu.login': { zh: '登录', en: 'Log in' },
     'menu.register': { zh: '注册', en: 'Sign up' },
     'menu.notifications': { zh: '通知', en: 'Notifications' },
@@ -371,7 +371,7 @@
     }
     var quickToggle = document.getElementById('adminQuickThemeBtn');
     if (quickToggle) {
-      quickToggle.textContent = dark ? '☀️' : '🌙';
+      quickToggle.textContent = dark ? '' : '';
       quickToggle.title = dark ? '切换为浅色模式' : '切换为深色模式';
     }
     var fontSels = document.querySelectorAll('.site-font-select');
@@ -414,7 +414,7 @@
         if (data && data.success) {
           var boot = getBoot();
           boot.user = data.user || boot.user;
-          setDrawerStatus('✓ 已同步到云端', 'is-synced');
+          setDrawerStatus(' 已同步到云端', 'is-synced');
           if (onDone) onDone(true, data.user);
         } else {
           setDrawerStatus((data && data.error) ? data.error : '云端同步失败', 'is-error');
@@ -482,12 +482,12 @@
         .then(function(data) {
           if (data && data.success) {
             boot.user = data.user || boot.user;
-            setDrawerStatus('✓ 已恢复站点默认', 'is-synced');
+            setDrawerStatus(' 已恢复站点默认', 'is-synced');
           }
         })
         .catch(function() { setDrawerStatus('已重置本地', ''); });
     } else {
-      setDrawerStatus('✓ 已恢复站点默认', 'is-synced');
+      setDrawerStatus(' 已恢复站点默认', 'is-synced');
     }
   }
 
@@ -604,7 +604,7 @@
     var html = [];
     html.push('<div class="theme-drawer-header">');
     html.push('  <div class="theme-drawer-title-wrap">');
-    html.push('    <div class="theme-drawer-title">🎨 外观与设置</div>');
+    html.push(' <div class="theme-drawer-title">外观与设置</div>');
     html.push('    <div class="theme-drawer-status" id="siteThemeStatus">' + (isLoggedIn() ? '已连接云端同步' : '本地保存（登录可同步）') + '</div>');
     html.push('  </div>');
     html.push('  <button type="button" class="theme-drawer-close" id="siteThemeClose" aria-label="关闭">×</button>');

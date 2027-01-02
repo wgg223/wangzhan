@@ -941,7 +941,7 @@ async function checkUpdate(forceRefresh) {
 async function startUpdateTask(force) {
   const versionLabel = updateData && updateData.latestVersion ? formatVersionLabel(updateData.latestVersion) : '最新版';
   const msg = force
-    ? `⚠️ 将强制下载并覆盖安装 ${versionLabel}（同版本也会重新安装，但仍禁止降级）。\n\n更新前会自动备份，是否继续？`
+    ? ` 将强制下载并覆盖安装 ${versionLabel}（同版本也会重新安装，但仍禁止降级）。\n\n更新前会自动备份，是否继续？`
     : `确定要下载并安装版本 ${versionLabel} 吗？\n\n更新前会自动备份当前项目。`;
 
   if (!confirm(msg)) return;

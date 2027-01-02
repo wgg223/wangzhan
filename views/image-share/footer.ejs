@@ -2,7 +2,7 @@
 <%# 说明：图片分享-公共页脚（EJS 服务端模板，由 Express 渲染，变量与部分逻辑见对应路由） %>
   </div>
   <footer class="footer">
-    <p style="margin-bottom: 8px;"><a href="/" style="color: #fff; text-decoration: underline;">🏠 返回主站</a></p>
+    <p style="margin-bottom: 8px;"><a href="/" style="color: #fff; text-decoration: underline;">返回主站</a></p>
     <%
       var _imgBeian = {
         icpNumber: (typeof config !== 'undefined' && config && (config.icp_beian || config.icp_number)) || (typeof beian !== 'undefined' && beian ? beian.icpNumber : ''),

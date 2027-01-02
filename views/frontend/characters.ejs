@@ -26,20 +26,20 @@
   <header class="ch-topbar">
     <div class="ch-topbar-inner">
       <a class="ch-brand" href="/characters" title="角色卡广场">
-        <span class="ch-brand-logo">🎭</span>
+        <span class="ch-brand-logo">角色</span>
         <span class="ch-brand-text">角色卡广场</span>
       </a>
       <div class="ch-search">
         <input type="search" id="chSearch" placeholder="搜索角色名 / 简介 / 作者 / 标签…" autocomplete="off" spellcheck="false">
       </div>
       <div class="ch-topbar-actions">
-        <a class="ch-btn ch-home-link" href="<%= (typeof mainSiteUrl !== 'undefined' && mainSiteUrl) ? mainSiteUrl : '/' %>" title="返回主站">🏠 主站</a>
+        <a class="ch-btn ch-home-link" href="<%= (typeof mainSiteUrl !== 'undefined' && mainSiteUrl) ? mainSiteUrl : '/' %>" title="返回主站">主站</a>
         <% if (!isGuest && canImport) { %>
-          <a class="ch-btn ch-btn-ghost" href="/ai-chat?view=card-workshop" title="使用 AI 角色卡工坊一句话生卡与 Diff 改卡">🛠️ AI 工坊</a>
+          <a class="ch-btn ch-btn-ghost" href="/ai-chat?view=card-workshop" title="使用 AI 角色卡工坊一句话生卡与 Diff 改卡">AI 工坊</a>
           <button type="button" class="ch-btn ch-btn-ghost" id="chCreateBtn" title="在 AI 聊天页创建一张新角色卡">＋ 创建</button>
-          <button type="button" class="ch-btn ch-btn-primary" id="chUploadBtn" title="上传角色卡文件（.json / .png）">⬆ 上传</button>
+          <button type="button" class="ch-btn ch-btn-primary" id="chUploadBtn" title="上传角色卡文件（.json / .png）">上传</button>
         <% } %>
-        <a class="ch-btn ch-btn-ghost" href="/ai-chat">💬 进入聊天</a>
+        <a class="ch-btn ch-btn-ghost" href="/ai-chat">进入聊天</a>
         <% if (isGuest) { %>
           <a class="ch-btn ch-btn-primary" href="/auth/frontend/login?returnTo=<%= encodeURIComponent('/characters') %>">登录 / 注册</a>
         <% } else { %>
@@ -59,12 +59,12 @@
 
   <div class="ch-body">
     <nav class="ch-scope-tabs" id="chScopeTabs">
-      <button type="button" class="ch-scope-tab active" data-scope="public">🌐 广场</button>
-      <button type="button" class="ch-scope-tab" data-scope="official">⭐ 官方</button>
+      <button type="button" class="ch-scope-tab active" data-scope="public">广场</button>
+      <button type="button" class="ch-scope-tab" data-scope="official">官方</button>
       <% if (!isGuest) { %>
-        <button type="button" class="ch-scope-tab" data-scope="mine">📁 我的</button>
-        <button type="button" class="ch-scope-tab" data-scope="shared">🔗 已分享</button>
-        <button type="button" class="ch-scope-tab" data-scope="imported">⬇️ 已导入</button>
+        <button type="button" class="ch-scope-tab" data-scope="mine">我的</button>
+        <button type="button" class="ch-scope-tab" data-scope="shared">已分享</button>
+        <button type="button" class="ch-scope-tab" data-scope="imported">已导入</button>
       <% } %>
     </nav>
 
@@ -80,10 +80,10 @@
       <div class="ch-filter-row">
         <label class="ch-filter-label">排序</label>
         <div class="ch-cat-chips" id="chSortChips">
-          <button type="button" class="ch-chip active" data-sort="hot">🔥 最热</button>
+          <button type="button" class="ch-chip active" data-sort="hot">最热</button>
           <button type="button" class="ch-chip" data-sort="new">🆕 最新</button>
-          <button type="button" class="ch-chip" data-sort="views">👀 浏览</button>
-          <button type="button" class="ch-chip" data-sort="name">🔤 名称</button>
+          <button type="button" class="ch-chip" data-sort="views">浏览</button>
+          <button type="button" class="ch-chip" data-sort="name">名称</button>
         </div>
       </div>
     </div>
@@ -91,13 +91,13 @@
     <div class="ch-result-bar">
       <span id="chResultCount">加载中…</span>
       <% if (isGuest) { %><span class="ch-hint">登录后可导入与分享角色卡</span>
-      <% } else if (canManage) { %><span class="ch-hint">🛡️ 管理员：点开任意卡片可屏蔽 / 下架 / 删除</span>
+      <% } else if (canManage) { %><span class="ch-hint">管理员：点开任意卡片可屏蔽 / 下架 / 删除</span>
       <% } else { %><span class="ch-hint">上传的卡默认私有，可在详情里分享到广场</span><% } %>
     </div>
 
     <div class="ch-grid" id="chGrid"></div>
     <div class="ch-empty" id="chEmpty" hidden>
-      <div class="ch-empty-icon">🗂️</div>
+      <div class="ch-empty-icon">分类</div>
       <p>没有找到符合条件的角色卡</p>
     </div>
 
@@ -110,7 +110,7 @@
 
   <footer class="ch-footer">
     <p>从广场导入的角色卡仅支持站内使用，不支持导出外溢。请尊重原作者的许可声明。</p>
-    <p class="ch-footer-links"><% if (!isGuest && canImport) { %><a href="/ai-chat?help=plaza">❓ 广场使用指南</a><span>·</span><% } %><a href="/ai-chat">💬 进入 AI 聊天</a></p>
+    <p class="ch-footer-links"><% if (!isGuest && canImport) { %><a href="/ai-chat?help=plaza">广场使用指南</a><span>·</span><% } %><a href="/ai-chat">进入 AI 聊天</a></p>
   </footer>
 </div>
 
@@ -130,14 +130,13 @@
 <div class="ac-modal-overlay" id="chUploadModal" hidden>
   <div class="ac-modal">
     <div class="ac-modal-head">
-      <h2>⬆ 上传角色卡</h2>
+      <h2>上传角色卡</h2>
       <button class="ac-modal-close" data-ch-close="chUploadModal">×</button>
     </div>
     <div class="ac-modal-body">
       <p class="ch-upload-hint" id="chUploadHint"></p>
       <label class="ch-upload-drop" id="chUploadDrop">
         <input type="file" id="chUploadInput" accept=".json,.png,.webp,.charx,.byaf" multiple hidden>
-        <span class="ch-upload-icon">📂</span>
         <span class="ch-upload-text">点击选择角色卡文件（.json / .png / .webp / .charx / .byaf）</span>
         <span class="ch-upload-sub" id="chUploadSub">支持 SillyTavern / RP-Hub V1/V2/V3，单卡最高保留 2000 条世界书、表情差分与互动开场</span>
       </label>

@@ -3,57 +3,14 @@
 <div class="container">
   <div class="permission-apply-page">
     <div class="perm-page-header">
-      <div>
-        <h1>权限申请</h1>
-        <p class="subtitle">推荐按功能权限组整组申请，避免单项缺失导致功能不可用；高危权限须填写申请时长</p>
-      </div>
+      <h1>权限申请</h1>
     </div>
-
-    <div class="superior-notice">
-      <% if (mySuperiorName) { %>
-        <span class="superior-icon">🧑‍💼</span>
-        <span>您的对应管理员：<strong><%= mySuperiorName %></strong>。基础权限经其批准后系统自动确认生效；高危权限（🔴）需填写申请时长并经二级审批；超高危权限（☣）需三级审批：对应管理员 → 上级管理员 → 超级管理员终审。</span>
-      <% } else { %>
-        <span class="superior-icon">ℹ️</span>
-        <span>您尚未被指定对应管理员，权限申请将由<strong>超级管理员</strong>直接审批。高危/超高危权限申请同样须填写申请时长，审批人可按需调整最终给予时长。</span>
-      <% } %>
-    </div>
-
-    <div class="superior-notice">
-      <span class="superior-icon">👑</span>
-      <span>系统设置、数据备份与项目部署运维等核心权限仅<strong>超级管理员</strong>默认拥有，不支持申请。</span>
-    </div>
-
-    <% if (typeof focusBlockedPerm !== 'undefined' && focusBlockedPerm) { %>
-      <div class="rate-limit-notice" role="alert">
-        <span class="rate-limit-icon">⛔</span>
-        <span>「<strong><%= focusBlockedPerm.perm_name %></strong>」（<code><%= focusBlockedPerm.perm_key %></code>）属于系统设置与运维专属权限，仅超级管理员默认拥有，不支持申请。</span>
-      </div>
-    <% } %>
-
-    <% if (typeof returnPath !== 'undefined' && returnPath) { %>
-      <div class="superior-notice return-notice">
-        <span>🔗</span>
-        <span>您从受限页面跳转至此，获批后可返回：<a href="<%= returnPath %>"><%= returnPath %></a></span>
-      </div>
-    <% } %>
-
-    <% if (rateLimitInfo && rateLimitInfo.remaining <= 2) { %>
-      <div class="rate-limit-notice">
-        <span class="rate-limit-icon">⏰</span>
-        <span>本小时还可申请 <strong><%= rateLimitInfo.remaining %></strong> 次权限</span>
-        <% if (rateLimitInfo.resetAt) { %>
-          <span class="reset-time">（<%= new Date(rateLimitInfo.resetAt).toLocaleTimeString('zh-CN') %> 重置）</span>
-        <% } %>
-      </div>
-    <% } %>
 
     <!-- 推荐功能权限组（一键成组申请） -->
     <% if (typeof permissionBundles !== 'undefined' && permissionBundles.length > 0) { %>
       <div class="bundles-section">
         <div class="section-header-row">
-          <h2>📦 推荐功能权限组（一键成组申请）</h2>
-          <span class="section-tip">相关联权限打包申请，一次审批即可完整使用对应功能</span>
+          <h2>功能权限组</h2>
         </div>
         <div class="bundles-grid">
           <% permissionBundles.forEach(function(bundle) { %>
@@ -73,7 +30,7 @@
               <div class="bundle-chips">
                 <% bundle.items.forEach(function(it) { %>
                   <span class="bundle-chip <%= it.isOwned || it.isCovered ? 'chip-owned' : (it.isPending ? 'chip-pending' : (it.high_risk ? 'chip-high' : 'chip-avail')) %>" title="<%= it.perm_key %>">
-                    <%= it.perm_name %><% if (it.ultra_high_risk) { %> ☣<% } else if (it.high_risk) { %> ●<% } %>
+                    <%= it.perm_name %><% if (it.ultra_high_risk) { %>超高危<% } else if (it.high_risk) { %> ●<% } %>
                   </span>
                 <% }); %>
               </div>
@@ -93,7 +50,7 @@
                   <span class="status-badge pending">剩余项审核中</span>
                 <% } else { %>
                   <button type="button" class="btn btn-small <%= bundle.hasHighRisk ? 'btn-high-risk' : 'btn-primary' %>" onclick="openBundleApplyModal('<%= bundle.key %>')">
-                    ✨ 一键整组申请（<%= bundle.applicableKeys.length %> 项）
+                    整组申请（<%= bundle.applicableKeys.length %> 项）
                   </button>
                 <% } %>
               </div>
@@ -105,7 +62,7 @@
 
     <!-- 快捷搜索、筛选工具栏 -->
     <div class="perm-toolbar">
-      <input type="text" id="permSearchInput" class="perm-search-input" placeholder="🔍 搜索权限名称、权限键 (perm_key) 或说明...">
+      <input type="text" id="permSearchInput" class="perm-search-input" placeholder="搜索权限名称、权限键或说明">
       <select id="permCatFilter" class="perm-filter-select">
         <option value="all">全部分类</option>
         <% Object.entries(permissionsByCategory).forEach(function([catKey, category]) { %>
@@ -114,14 +71,14 @@
       </select>
       <select id="permRiskFilter" class="perm-filter-select">
         <option value="all">全部等级</option>
-        <option value="basic">🟢 基础权限</option>
-        <option value="high">🔴 高危权限</option>
-        <option value="ultra">☣ 超高危权限</option>
+        <option value="basic">基础权限</option>
+        <option value="high">高危权限</option>
+        <option value="ultra">超高危权限</option>
       </select>
       <select id="permStatusFilter" class="perm-filter-select">
         <option value="all">全部状态</option>
         <option value="available">可申请</option>
-        <option value="owned">已拥有/已覆盖</option>
+        <option value="owned">已拥有</option>
         <option value="pending">审核中</option>
       </select>
     </div>
@@ -144,7 +101,7 @@
               <div class="perm-card-badges">
                 <span class="status-badge owned">已拥有</span>
                 <% if (expInfo && expInfo.local) { %>
-                  <span class="expiry-badge" title="到期后系统将自动回收并发送站内信/邮件通知">⏱ 到期：<%= expInfo.local %></span>
+                  <span class="expiry-badge" title="到期后系统将自动回收并发送站内信/邮件通知">到期：<%= expInfo.local %></span>
                 <% } %>
               </div>
             </div>
@@ -157,13 +114,7 @@
 
     <% Object.entries(permissionsByCategory).forEach(function([catKey, category]) { %>
       <div class="apply-section" data-cat-section="<%= catKey %>">
-        <h2>
-          <%
-            var CAT_ICONS = { basic: '📌', content: '📝', community: '💬', image: '🖼️', media: '🖼️', ai: '🤖', spreadsheet: '📊', admin: '⚙️', system: '⚙️' };
-          %>
-          <%= CAT_ICONS[catKey] || '📦' %> <%= category.name %>
-        </h2>
-        <p class="section-desc"><%= category.description %></p>
+        <h2><%= category.name %></h2>
         <div class="perms-grid">
           <% category.permissions.forEach(function(perm) { %>
             <%- renderPermCard(perm, catKey) %>
@@ -182,7 +133,7 @@
     </div>
 
     <div class="history-section">
-      <h2>📋 申请记录</h2>
+      <h2>申请记录</h2>
       <% if (applications.length > 0) { %>
         <div class="history-table-wrap">
           <table class="history-table">
@@ -277,7 +228,7 @@
        data-status="<%= statusKind %>">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
       <span class="perm-name"><%= perm.perm_name %>
-        <% if (perm.isSuperAdminOnly) { %><span class="risk-tag risk-ultra" title="仅超级管理员默认拥有，禁止申请">👑 超管专属</span><% } else if (perm.ultra_high_risk == 1) { %><span class="risk-tag risk-ultra" title="超高危权限：须填写申请时长，三级审批">☣ 超高危</span><% } else if (perm.isHighRiskEffective || perm.high_risk == 1) { %><span class="risk-tag" title="高危权限：须填写申请时长，二级审批">🔴 高危</span><% } %>
+        <% if (perm.isSuperAdminOnly) { %><span class="risk-tag risk-ultra" title="仅超级管理员默认拥有，禁止申请">超管专属</span><% } else if (perm.ultra_high_risk == 1) { %><span class="risk-tag risk-ultra" title="超高危权限：须填写申请时长，三级审批">超高危</span><% } else if (perm.isHighRiskEffective || perm.high_risk == 1) { %><span class="risk-tag" title="高危权限：须填写申请时长，二级审批">高危</span><% } %>
       </span>
       <% if (!perm.isSuperAdminOnly && !perm.isOwned && !perm.isCovered && !perm.isPending) { %>
         <label class="batch-check-label" title="勾选加入批量申请">
@@ -289,10 +240,9 @@
       <span class="perm-desc"><%= perm.description %></span>
     <% } %>
     <span class="perm-key"><%= perm.perm_key %></span>
-    <span class="perm-flow-hint"><%= perm.approvalFlowLabel %><% if (!perm.isSuperAdminOnly && riskKind !== 'basic') { %> · 必填时长<% } %></span>
     <% if (perm.isSuperAdminOnly) { %>
       <div class="perm-card-badges">
-        <span class="status-badge owned">👑 超管默认拥有（禁止申请）</span>
+        <span class="status-badge owned">超管专属</span>
       </div>
     <% } else if (perm.isOwned) { %>
       <div class="perm-card-badges">
@@ -1273,7 +1223,7 @@ function updateDurationPreview(mode) {
   }
   var n = parseInt(val, 10);
   if (!Number.isFinite(n) || n < 1 || n > 8760) {
-    preview.textContent = '⚠ 需在 1 小时 ~ 365 天（8760 小时）内';
+    preview.textContent = ' 需在 1 小时 ~ 365 天（8760 小时）内';
     return;
   }
   preview.textContent = '当前：' + formatHoursLabel(n) + '（' + n + ' 小时）';
@@ -1334,10 +1284,10 @@ function showApplyModal(permKey, permName) {
       return '<span class="warn-chip">' + escapeHtmlLocal(m.perm_name) + '</span>';
     }).join('');
     warnBox.innerHTML =
-      '<div class="warn-title">⚠️ 功能完整性提醒：推荐与「' + escapeHtmlLocal(topRec.bundle.name) + '」一起申请</div>' +
+      '<div class="warn-title">功能完整性提醒：推荐与「' + escapeHtmlLocal(topRec.bundle.name) + '」一起申请</div>' +
       '<div>' + escapeHtmlLocal(topRec.bundle.warningTip || '单独申请时可能无法完整使用相关功能，推荐补齐同组权限。') + '</div>' +
       '<div class="warn-missing-list">尚缺配套权限：' + chipsHtml + '</div>' +
-      '<button type="button" class="btn btn-small btn-primary" id="switchToBundleBtn">✨ 推荐：一键补齐整组申请（共 ' + unionKeys.length + ' 项）</button>';
+      '<button type="button" class="btn btn-small btn-primary" id="switchToBundleBtn">推荐：一键补齐整组申请（共 ' + unionKeys.length + ' 项）</button>';
     warnBox.style.display = 'block';
     document.getElementById('switchToBundleBtn').onclick = function() {
       closeApplyModal();
@@ -1580,10 +1530,10 @@ function openBatchModalWithKeys(keys, bundleKey, titlePrefix) {
       return '<span class="warn-chip">' + escapeHtmlLocal(m.perm_name) + '</span>';
     }).join('');
     warnBox.innerHTML =
-      '<div class="warn-title">⚠️ 检测到「' + escapeHtmlLocal(topRec.bundle.name) + '」仍有未选配套权限</div>' +
+      '<div class="warn-title">检测到「' + escapeHtmlLocal(topRec.bundle.name) + '」仍有未选配套权限</div>' +
       '<div>' + escapeHtmlLocal(topRec.bundle.warningTip || '推荐补齐同组权限以免影响功能完整性。') + '</div>' +
       '<div class="warn-missing-list">' + chipsHtml + '</div>' +
-      '<button type="button" class="btn btn-small btn-primary" id="fillBatchMissingBtn">✨ 一键补齐同组权限（共 ' + unionKeys.length + ' 项）</button>';
+      '<button type="button" class="btn btn-small btn-primary" id="fillBatchMissingBtn">一键补齐同组权限（共 ' + unionKeys.length + ' 项）</button>';
     warnBox.style.display = 'block';
     document.getElementById('fillBatchMissingBtn').onclick = function() {
       openBatchModalWithKeys(unionKeys, topRec.bundle.key, '整组补齐：' + topRec.bundle.name);
@@ -1669,8 +1619,33 @@ document.getElementById('batchApplyModal').addEventListener('click', function(e)
   if (e.target === this) closeBatchApplyModal();
 });
 
-// 来自无权限页 ?perm=... 直达聚焦并弹出申请框
+function showPermToast(message, type) {
+  if (!message) return;
+  var stack = document.getElementById('uiToastStack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'uiToastStack';
+    stack.className = 'ui-toast-stack';
+    document.body.appendChild(stack);
+  }
+  var el = document.createElement('div');
+  el.className = 'ui-toast ui-toast--' + (type || 'info');
+  el.textContent = message;
+  stack.appendChild(el);
+  setTimeout(function() {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 0.2s ease';
+    setTimeout(function() { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+  }, 3600);
+}
+
+// 来自无权限页 ?perm=... 直达聚焦并弹出申请框；超管专属权限仅在尝试时弹出克制提示
 (function() {
+  var blockedPerm = <%- jsJson(typeof focusBlockedPerm !== 'undefined' ? focusBlockedPerm : null) %>;
+  if (blockedPerm && blockedPerm.perm_key) {
+    showPermToast('「' + (blockedPerm.perm_name || blockedPerm.perm_key) + '」仅超级管理员默认拥有，不支持申请', 'warning');
+    return;
+  }
   var focusKey = <%- jsJson(typeof focusPermKey !== 'undefined' ? focusPermKey : '') %>;
   if (!focusKey) return;
   var card = document.querySelector('.perm-card[data-perm-key="' + focusKey + '"]');

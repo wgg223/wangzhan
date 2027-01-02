@@ -4,7 +4,7 @@
  * - 读取页面 JSON（#ai-image-data / #ai-canvas-data）里的 uiPrefs
  * - 同步 localStorage['ai_image_ui_prefs_v1']
  * - 若未完成首次引导（!onboarded），自动弹出双卡片选择弹窗
- * - 点击顶栏 #aiwsPrefsBtn（⚙ 默认入口）随时可重新打开修改
+ * - 点击顶栏 #aiwsPrefsBtn（ 默认入口）随时可重新打开修改
  * - 保存时调用 POST /ai-image/api/ui-prefs；切换页面固定携带 ?stay=1 防循环
  */
 (function () {
@@ -88,7 +88,7 @@
         '<div class="aiws-chooser-head">' +
           '<div>' +
             '<h2 class="aiws-chooser-title" id="aiwsChooserTitle">' +
-              (isFirstTime ? '👋 选择你的 AI 生图默认工作区' : '⚙ 默认工作区入口设置') +
+              (isFirstTime ? ' 选择你的 AI 生图默认工作区' : ' 默认工作区入口设置') +
             '</h2>' +
             '<p class="aiws-chooser-sub">我们提供「标准工作台」与「创作画布」两个独立页面，随时可在顶栏无循环切换或修改默认入口。</p>' +
           '</div>' +
@@ -96,20 +96,20 @@
         '</div>' +
         '<div class="aiws-chooser-cards">' +
           '<button type="button" class="aiws-mode-card" data-ws="standard">' +
-            '<span class="aiws-mode-check">✓</span>' +
+            '<span class="aiws-mode-check"></span>' +
             '<div class="aiws-mode-preview aiws-mode-preview--std">' +
               '<div class="aiws-mock-sidebar"></div>' +
               '<div class="aiws-mock-grid"><span></span><span></span><span></span><span></span></div>' +
             '</div>' +
             '<div class="aiws-mode-card-title">' +
-              '<span>🎨 标准生图工作台</span>' +
+              '<span>标准生图工作台</span>' +
               '<span class="aiws-mode-badge">高效出图</span>' +
             '</div>' +
             '<div class="aiws-mode-desc">经典左控右显布局，适合快速文生图、图生图、多任务队列出图与视觉画廊管理。</div>' +
             '<div class="aiws-mode-tags"><span>可视化比例</span><span>并发队列</span><span>画廊收藏</span><span>做同款</span></div>' +
           '</button>' +
           '<button type="button" class="aiws-mode-card" data-ws="canvas">' +
-            '<span class="aiws-mode-check">✓</span>' +
+            '<span class="aiws-mode-check"></span>' +
             '<div class="aiws-mode-preview aiws-mode-preview--canvas">' +
               '<span class="aiws-mock-node n1"></span>' +
               '<span class="aiws-mock-line l1"></span>' +
@@ -118,7 +118,7 @@
               '<span class="aiws-mock-node n3"></span>' +
             '</div>' +
             '<div class="aiws-mode-card-title">' +
-              '<span>🧩 AI 创作画布</span>' +
+              '<span>AI 创作画布</span>' +
               '<span class="aiws-mode-badge">深度编排</span>' +
             '</div>' +
             '<div class="aiws-mode-desc">无限节点画布，支持多参考图串联（最多 4 张）、自定义宽高、版本管理与团队协作。</div>' +

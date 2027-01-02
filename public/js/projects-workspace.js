@@ -121,13 +121,13 @@
         badge.style.display = 'inline-flex';
         if (sc.approval_status === 'approved') {
           badge.className = 'pm-status-pill is-running';
-          badge.textContent = '🏁 已完工 · 已上架首页';
+          badge.textContent = ' 已完工 · 已上架首页';
         } else if (sc.approval_status === 'rejected') {
           badge.className = 'pm-status-pill is-error';
-          badge.textContent = '🏁 展示已驳回';
+          badge.textContent = ' 展示已驳回';
         } else {
           badge.className = 'pm-status-pill';
-          badge.textContent = '🏁 已完工 · 待管理员审批';
+          badge.textContent = ' 已完工 · 待管理员审批';
         }
       } else {
         badge.style.display = 'none';
@@ -135,9 +135,9 @@
     }
     if (statusText) {
       if (!sc || p.status !== 'completed') statusText.textContent = '尚未提交完工（提交后需管理员审批才能展示在首页「网站页面」）';
-      else if (sc.approval_status === 'approved') statusText.textContent = '✅ 已通过管理员审批，当前已在首页「网站页面」公开展示';
-      else if (sc.approval_status === 'rejected') statusText.textContent = '❌ 管理员已驳回或下架，可修改后重新提交审批';
-      else statusText.textContent = '⏳ 已提交完工，等待超级管理员审批后自动展示在首页';
+      else if (sc.approval_status === 'approved') statusText.textContent = ' 已通过管理员审批，当前已在首页「网站页面」公开展示';
+      else if (sc.approval_status === 'rejected') statusText.textContent = ' 管理员已驳回或下架，可修改后重新提交审批';
+      else statusText.textContent = ' 已提交完工，等待超级管理员审批后自动展示在首页';
     }
     if (noteEl) {
       if (sc && sc.review_note) {
@@ -188,7 +188,7 @@
         card.innerHTML =
           '<div class="pm-task-top"><span>' + esc(t.issue_key) + '</span><span class="pm-prio pm-prio-' + esc(t.priority) + '">' + esc(t.priority) + '</span></div>' +
           '<div class="pm-task-title">' + esc(t.title) + '</div>' +
-          '<div class="pm-task-foot"><span>' + (cl.length ? ('☑ ' + clDone + '/' + cl.length) : '') + (t.comment_count ? (' 💬 ' + t.comment_count) : '') + (t.due_date ? (' 📅 ' + esc(t.due_date)) : '') + '</span>' +
+          '<div class="pm-task-foot"><span>' + (cl.length ? (' ' + clDone + '/' + cl.length) : '') + (t.comment_count ? (' ' + t.comment_count) : '') + (t.due_date ? (' ' + esc(t.due_date)) : '') + '</span>' +
           '<span>' + (t.labels || []).slice(0, 2).map(function (l) { return '<span class="pm-label">' + esc(l) + '</span>'; }).join(' ') + '</span></div>';
         card.addEventListener('click', function () { openTaskDrawer(t); });
         card.addEventListener('dragstart', function (e) {
@@ -283,12 +283,12 @@
   function renderSprints() {
     var ms = state.bundle.milestones || [];
     $('pmMilestonesList').innerHTML = ms.length ? ms.map(function (m) {
-      return '<div style="padding:8px 0;border-bottom:1px dashed var(--border-color);font-size:13px;">🚩 <strong>' + esc(m.title) + '</strong> <span style="color:var(--text-muted);">' + esc(m.due_date || '') + '</span></div>';
+      return '<div style="padding:8px 0;border-bottom:1px dashed var(--border-color);font-size:13px;"> <strong>' + esc(m.title) + '</strong> <span style="color:var(--text-muted);">' + esc(m.due_date || '') + '</span></div>';
     }).join('') : '<div style="color:var(--text-muted);font-size:12px;">暂无里程碑</div>';
 
     var sp = state.bundle.sprints || [];
     $('pmSprintsList').innerHTML = sp.length ? sp.map(function (s) {
-      return '<div style="padding:8px 0;border-bottom:1px dashed var(--border-color);font-size:13px;">🏃 <strong>' + esc(s.name) + '</strong> <span class="pm-label">' + esc(s.status) + '</span> <span style="color:var(--text-muted);">' + esc((s.start_date || '') + ' ~ ' + (s.end_date || '')) + '</span></div>';
+      return '<div style="padding:8px 0;border-bottom:1px dashed var(--border-color);font-size:13px;"> <strong>' + esc(s.name) + '</strong> <span class="pm-label">' + esc(s.status) + '</span> <span style="color:var(--text-muted);">' + esc((s.start_date || '') + ' ~ ' + (s.end_date || '')) + '</span></div>';
     }).join('') : '<div style="color:var(--text-muted);font-size:12px;">暂无迭代</div>';
 
     api('/projects/api/' + projectId + '/burndown').then(function (r) {
@@ -341,7 +341,7 @@
     if (!rt) return;
     var badge = $('pmRuntimeBadge');
     badge.className = 'pm-status-pill ' + (rt.status === 'running' ? 'is-running' : (rt.status === 'error' ? 'is-error' : ''));
-    badge.textContent = rt.status === 'running' ? ('🟢 运行中' + (rt.port ? ' :' + rt.port : '')) : (rt.status === 'error' ? '🔴 异常' : '⚪ 已停止');
+    badge.textContent = rt.status === 'running' ? (' 运行中' + (rt.port ? ' :' + rt.port : '')) : (rt.status === 'error' ? ' 异常' : ' 已停止');
 
     $('pmRuntimeType').value = rt.runtime_type || 'auto';
     $('pmStaticDir').value = rt.static_dir || '';
@@ -416,7 +416,7 @@
 
     if (task) {
       $('pmDepsList').innerHTML = (task.dependencies || []).map(function (d) {
-        return '<span class="pm-label" style="margin-right:6px;">' + (d.done ? '✅ ' : '⏳ ') + esc(d.issue_key) + '</span>';
+        return '<span class="pm-label" style="margin-right:6px;">' + (d.done ? ' ' : ' ') + esc(d.issue_key) + '</span>';
       }).join('') || '<span style="color:var(--text-muted);">无前置依赖</span>';
       $('pmDepSelect').innerHTML = (state.bundle.tasks || []).filter(function (x) { return x.id !== task.id; }).map(function (x) {
         return '<option value="' + x.id + '">' + esc(x.issue_key + ' ' + x.title.slice(0, 20)) + '</option>';
@@ -677,7 +677,7 @@
         }
       }).then(function (r) {
         btn.disabled = false;
-        btn.textContent = '🏁 标记完工并提交审批';
+        btn.textContent = ' 标记完工并提交审批';
         if (r && r.success) {
           toast('已标记完工并提交管理员审批');
           reloadWorkspace();
@@ -706,9 +706,9 @@
       var btn = $('pmDeleteProjectBtn');
       if (!btn.dataset.armed) {
         btn.dataset.armed = '1';
-        btn.textContent = '⚠️ 再次点击确认永久删除';
+        btn.textContent = ' 再次点击确认永久删除';
         setTimeout(function () {
-          if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '🗑️ 删除此协作项目'; }
+          if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = ' 删除此协作项目'; }
         }, 6000);
         return;
       }
@@ -721,7 +721,7 @@
           setTimeout(function () { location.href = '/projects'; }, 400);
         } else {
           btn.disabled = false;
-          btn.textContent = '🗑️ 删除此协作项目';
+          btn.textContent = ' 删除此协作项目';
           toast((r && r.error) || '删除失败');
         }
       });

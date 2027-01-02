@@ -8,7 +8,7 @@
           <img src="<%= profileUser.avatar || '/assets/images/default-avatar.png' %>" alt="<%= profileUser.username %>" class="profile-avatar" id="profileAvatar">
           <% if (typeof user !== 'undefined' && user && user.id === profileUser.id) { %>
             <div class="avatar-overlay" onclick="document.getElementById('avatarInput').click()">
-              <span>📷</span>
+              <span>拍照</span>
             </div>
             <input type="file" id="avatarInput" accept="image/*" style="display: none;" onchange="handleAvatarSelect(this)">
           <% } %>
@@ -26,7 +26,7 @@
             <p class="bio-text bio-empty" onclick="editBio()">点击添加个人简介...</p>
           <% } %>
           <% if (typeof user !== 'undefined' && user && user.id === profileUser.id) { %>
-            <button class="btn-edit-bio" onclick="editBio()" title="编辑简介">✏️</button>
+            <button class="btn-edit-bio" onclick="editBio()" title="编辑简介">编辑</button>
           <% } %>
         </div>
         
@@ -752,10 +752,10 @@ async function saveBio() {
       var bioDisplay = document.getElementById('bioDisplay');
       if (bio) {
         bioDisplay.innerHTML = '<p class="bio-text">' + escapeHtml(bio) + '</p>' +
-          '<button class="btn-edit-bio" onclick="editBio()" title="编辑简介">✏️</button>';
+          '<button class="btn-edit-bio" onclick="editBio()" title="编辑简介">编辑</button>';
       } else {
         bioDisplay.innerHTML = '<p class="bio-text bio-empty" onclick="editBio()">点击添加个人简介...</p>' +
-          '<button class="btn-edit-bio" onclick="editBio()" title="编辑简介">✏️</button>';
+          '<button class="btn-edit-bio" onclick="editBio()" title="编辑简介">编辑</button>';
       }
       cancelEditBio();
     } else {

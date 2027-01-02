@@ -6,7 +6,7 @@
   <!-- 顶部工作室导航栏 -->
   <header class="aiimg-topbar">
     <div class="aiimg-topbar-left">
-      <h1 class="aiimg-title">🎨 AI 生图工作室</h1>
+      <h1 class="aiimg-title">AI 生图工作室</h1>
       <% if (unlimited) { %>
         <span class="aiimg-badge aiimg-badge-admin">管理员 · 不限次数</span>
       <% } else { %>
@@ -15,13 +15,13 @@
     </div>
     <div class="aiimg-topbar-right">
       <nav class="aiws-switcher" aria-label="生图工作区切换">
-        <a class="aiws-switch-item is-active" href="/ai-image?stay=1" aria-current="page">🎨 标准工作台</a>
-        <a class="aiws-switch-item" href="/ai-canvas?stay=1">🧩 创作画布</a>
+        <a class="aiws-switch-item is-active" href="/ai-image?stay=1" aria-current="page">标准工作台</a>
+        <a class="aiws-switch-item" href="/ai-canvas?stay=1">创作画布</a>
       </nav>
-      <button type="button" class="aiws-prefs-btn" id="aiwsPrefsBtn" title="设置下次默认进入的生图页面">⚙ 默认入口</button>
-      <button type="button" class="aiimg-tool-btn" id="aiimgOpenPresetsBtn" title="管理我的常用生图配方模板">📦 配方模板</button>
+      <button type="button" class="aiws-prefs-btn" id="aiwsPrefsBtn" title="设置下次默认进入的生图页面">默认入口</button>
+      <button type="button" class="aiimg-tool-btn" id="aiimgOpenPresetsBtn" title="管理我的常用生图配方模板">配方模板</button>
       <button type="button" class="aiimg-tool-btn" id="aiimgOpenKeysBtn" title="管理各服务商 API Key（与 AI 聊天生图互通）">
-        🔑 API 密钥 <span class="aiimg-count-pill" id="aiimgKeysCount"><%= (userKeys || []).length %></span>
+         API 密钥<span class="aiimg-count-pill" id="aiimgKeysCount"><%= (userKeys || []).length %></span>
       </button>
     </div>
   </header>
@@ -31,8 +31,8 @@
     <!-- 左侧粘性参数栏 -->
     <aside class="aiimg-card aiimg-form-card">
       <div class="aiimg-mode-tabs" role="tablist" aria-label="生成模式">
-        <button type="button" class="aiimg-mode-tab is-active" data-mode="t2i">🖼 文生图</button>
-        <button type="button" class="aiimg-mode-tab" data-mode="i2i">🖌 图生图</button>
+        <button type="button" class="aiimg-mode-tab is-active" data-mode="t2i">文生图</button>
+        <button type="button" class="aiimg-mode-tab" data-mode="i2i">图生图</button>
       </div>
       <select id="aiimgMode" style="display:none;" aria-hidden="true">
         <option value="t2i" selected>文生图</option>
@@ -54,7 +54,7 @@
         </div>
       </div>
       <div class="aiimg-nokey-banner" id="aiimgNoKeyBanner" style="display:none;">
-        <span>⚠ 该服务商尚未填写个人 Key</span>
+        <span>该服务商尚未填写个人 Key</span>
         <button type="button" id="aiimgNoKeyJumpBtn">去配置</button>
       </div>
 
@@ -66,20 +66,20 @@
         <textarea id="aiimgPrompt" class="aiimg-textarea" rows="4" maxlength="1000"
           placeholder="描述你想生成的画面，例如：一只在月球上打伞的橘猫，电影感光影，8k（Ctrl+Enter 直接生成）"></textarea>
         <div class="aiimg-prompt-actions">
-          <button type="button" class="aiimg-chip-btn" id="aiimgEnhancePrompt" title="AI 扩写并优化提示词">✨ 优化</button>
+          <button type="button" class="aiimg-chip-btn" id="aiimgEnhancePrompt" title="AI 扩写并优化提示词">优化</button>
           <button type="button" class="aiimg-chip-btn" id="aiimgUndoEnhanceBtn" style="display:none;" title="撤回至 AI 优化前的原始描述">↩ 撤回原词</button>
-          <button type="button" class="aiimg-chip-btn" id="aiimgSurpriseBtn" title="填入一条高质量灵感提示词">🎲 灵感</button>
+          <button type="button" class="aiimg-chip-btn" id="aiimgSurpriseBtn" title="填入一条高质量灵感提示词">灵感</button>
           <% if (canPickPrompt) { %>
-            <button type="button" class="aiimg-chip-btn" id="aiimgPickPrompt">📚 词库</button>
+            <button type="button" class="aiimg-chip-btn" id="aiimgPickPrompt">词库</button>
           <% } else { %>
-            <a href="/permissions/apply" class="aiimg-chip-btn" title="申请 AI 提示词查询权限">🔒 词库</a>
+            <a href="/permissions/apply" class="aiimg-chip-btn" title="申请 AI 提示词查询权限">词库</a>
           <% } %>
-          <button type="button" class="aiimg-chip-btn" id="aiimgSavePresetQuickBtn" title="将当前参数存为配方模板">💾 存配方</button>
-          <button type="button" class="aiimg-chip-btn" id="aiimgClearPromptBtn" title="清空提示词与草稿">🧹 清空</button>
+          <button type="button" class="aiimg-chip-btn" id="aiimgSavePresetQuickBtn" title="将当前参数存为配方模板">存配方</button>
+          <button type="button" class="aiimg-chip-btn" id="aiimgClearPromptBtn" title="清空提示词与草稿">清空</button>
         </div>
 
         <details class="aiimg-tag-builder">
-          <summary>🧱 提示词积木（点击追加）</summary>
+          <summary>提示词积木（点击追加）</summary>
           <div class="aiimg-tag-groups" id="aiimgTagGroups"></div>
         </details>
       </div>
@@ -101,7 +101,7 @@
         <label class="aiimg-label">参考图（图生图必填，支持拖拽 / Ctrl+V 粘贴）</label>
         <div class="aiimg-dropzone" id="aiimgDropzone" tabindex="0">
           <input type="file" id="aiimgRef" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" style="display:none;">
-          <div class="aiimg-dropzone-text">📁 点击选择、拖拽图片到这里，或直接 <b>Ctrl+V</b> 粘贴</div>
+          <div class="aiimg-dropzone-text">点击选择、拖拽图片到这里，或直接<b>Ctrl+V</b>粘贴</div>
           <div class="aiimg-dropzone-sub">JPG / PNG / WebP · ≤100MB，也可从右侧画廊一键「设为参考图」</div>
         </div>
         <div id="aiimgRefPreview" class="aiimg-ref-preview" style="display:none;">
@@ -158,14 +158,14 @@
         <label class="aiimg-label" for="aiimgStyle">风格预设</label>
         <div class="aiimg-style-pills" id="aiimgStylePills">
           <button type="button" class="aiimg-style-pill is-active" data-style="">默认</button>
-          <button type="button" class="aiimg-style-pill" data-style="photo">📷 写实</button>
-          <button type="button" class="aiimg-style-pill" data-style="illustration">🎨 插画</button>
-          <button type="button" class="aiimg-style-pill" data-style="3d">🧊 3D</button>
-          <button type="button" class="aiimg-style-pill" data-style="guofeng">🏮 国风</button>
-          <button type="button" class="aiimg-style-pill" data-style="cyberpunk">🌃 赛博</button>
-          <button type="button" class="aiimg-style-pill" data-style="watercolor">💧 水彩</button>
-          <button type="button" class="aiimg-style-pill" data-style="anime">🌸 动漫</button>
-          <button type="button" class="aiimg-style-pill" data-style="pixel">👾 像素</button>
+          <button type="button" class="aiimg-style-pill" data-style="photo">写实</button>
+          <button type="button" class="aiimg-style-pill" data-style="illustration">插画</button>
+          <button type="button" class="aiimg-style-pill" data-style="3d">3D</button>
+          <button type="button" class="aiimg-style-pill" data-style="guofeng">国风</button>
+          <button type="button" class="aiimg-style-pill" data-style="cyberpunk">赛博</button>
+          <button type="button" class="aiimg-style-pill" data-style="watercolor">水彩</button>
+          <button type="button" class="aiimg-style-pill" data-style="anime">动漫</button>
+          <button type="button" class="aiimg-style-pill" data-style="pixel">像素</button>
         </div>
         <select id="aiimgStyle" style="display:none;" aria-hidden="true">
           <option value="" selected>无</option>
@@ -194,14 +194,14 @@
           <label class="aiimg-label" for="aiimgSeed">种子数 Seed</label>
           <div class="aiimg-seed-row">
             <input type="number" id="aiimgSeed" class="aiimg-input" min="0" max="4294967295" placeholder="留空随机">
-            <button type="button" class="aiimg-icon-btn" id="aiimgSeedLockBtn" title="锁定/解锁当前种子">🔓</button>
-            <button type="button" class="aiimg-icon-btn" id="aiimgSeedRandBtn" title="生成随机种子">🎲</button>
+            <button type="button" class="aiimg-icon-btn" id="aiimgSeedLockBtn" title="锁定/解锁当前种子">解锁</button>
+            <button type="button" class="aiimg-icon-btn" id="aiimgSeedRandBtn" title="生成随机种子">随机</button>
           </div>
         </div>
       </div>
 
       <button type="button" class="aiimg-btn aiimg-btn-primary" id="aiimgGenerate">
-        ✨ 生成图片 <span class="aiimg-kbd">Ctrl+Enter</span>
+         生成图片<span class="aiimg-kbd">Ctrl+Enter</span>
       </button>
       <div id="aiimgGenerateHint" class="aiimg-hint" style="display:none;"></div>
     </aside>
@@ -225,8 +225,8 @@
         <div class="aiimg-card-title">
           <span>我的作品画廊</span>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="aiimg-btn aiimg-btn-sm" id="aiimgBatchDownloadBtn" style="display:none;">⬇ 批量下载 (<span id="aiimgSelectedDlCount">0</span>)</button>
-            <button type="button" class="aiimg-btn aiimg-btn-sm aiimg-btn-danger" id="aiimgBatchDeleteBtn" style="display:none;">🗑 删除所选 (<span id="aiimgSelectedCount">0</span>)</button>
+            <button type="button" class="aiimg-btn aiimg-btn-sm" id="aiimgBatchDownloadBtn" style="display:none;">批量下载 (<span id="aiimgSelectedDlCount">0</span>)</button>
+            <button type="button" class="aiimg-btn aiimg-btn-sm aiimg-btn-danger" id="aiimgBatchDeleteBtn" style="display:none;">删除所选 (<span id="aiimgSelectedCount">0</span>)</button>
             <div class="aiimg-view-toggle" role="group" aria-label="视图切换">
               <button type="button" id="aiimgViewGridBtn" class="is-active" title="方形网格">⊞ 网格</button>
               <button type="button" id="aiimgViewMasonryBtn" title="原比例瀑布流（不裁切横竖构图）">◫ 瀑布流</button>
@@ -262,7 +262,7 @@
 <div class="aiimg-modal-mask" id="aiimgKeysModalMask" style="display:none;">
   <div class="aiimg-modal aiimg-modal--wide">
     <div class="aiimg-modal-head">
-      <span>🔑 我的 API Key 管理（与 AI 聊天生图互通）</span>
+      <span>我的 API Key 管理（与 AI 聊天生图互通）</span>
       <button type="button" class="aiimg-modal-close" id="aiimgKeysModalClose">✕</button>
     </div>
     <div class="aiimg-modal-body">
@@ -277,7 +277,7 @@
           <div class="aiimg-key-line" data-provider-name="<%= (p.name + ' ' + p.provider_key).toLowerCase() %>" data-configured="<%= hasKey ? '1' : '0' %>">
             <span class="aiimg-key-line-name" title="<%= p.name %>"><%= p.name %></span>
             <span class="aiimg-key-line-status" id="keyLineStatus-<%= p.provider_key %>" style="<%= hasKey ? 'color:#10b981;' : 'color:var(--text-muted);' %>">
-              <%= hasKey ? '✓ 已配置' : '未配置' %>
+              <%= hasKey ? ' 已配置' : '未配置' %>
             </span>
             <input type="password" class="aiimg-input aiimg-key-line-input" id="keyLineInput-<%= p.provider_key %>"
               placeholder="填入你的 Key（留空使用全局 Key）" autocomplete="off">
@@ -301,7 +301,7 @@
 <div class="aiimg-modal-mask" id="aiimgPresetsModalMask" style="display:none;">
   <div class="aiimg-modal">
     <div class="aiimg-modal-head">
-      <span>📦 我的生图配方模板</span>
+      <span>我的生图配方模板</span>
       <button type="button" class="aiimg-modal-close" id="aiimgPresetsModalClose">✕</button>
     </div>
     <div class="aiimg-modal-body">
@@ -318,14 +318,14 @@
 <div class="aiimg-modal-mask" id="aiimgModalMask" style="display:none;">
   <div class="aiimg-modal">
     <div class="aiimg-modal-head">
-      <span>📚 从提示词库选择</span>
+      <span>从提示词库选择</span>
       <button type="button" class="aiimg-modal-close" id="aiimgModalClose">✕</button>
     </div>
     <input type="text" id="aiimgPromptSearch" class="aiimg-input aiimg-modal-search" placeholder="搜索提示词标题…">
     <div style="padding:0 16px 8px;font-size:12px;color:var(--text-muted);" id="aiimgPromptCount"></div>
     <div class="aiimg-modal-list" id="aiimgPromptList"></div>
     <div style="padding:0 16px 16px;text-align:center;">
-      <button type="button" class="aiimg-btn aiimg-btn-sm" id="aiimgPromptMore" style="display:none;">⬇ 加载更多</button>
+      <button type="button" class="aiimg-btn aiimg-btn-sm" id="aiimgPromptMore" style="display:none;">加载更多</button>
     </div>
   </div>
 </div>
@@ -333,11 +333,11 @@
 <!-- 弹窗：等待确认（60 秒后弹出） -->
 <div class="aiimg-modal-mask" id="aiimgWaitMask" style="display:none;">
   <div class="aiimg-modal" style="max-width:420px;">
-    <div class="aiimg-modal-head"><span>⏳ 生成仍在进行</span></div>
+    <div class="aiimg-modal-head"><span>生成仍在进行</span></div>
     <div class="aiimg-modal-body" style="color:var(--text-secondary);font-size:13px;line-height:1.7;">
       当前任务已等待 <b id="aiimgWaitSec" style="color:var(--primary);">60</b> 秒。任务型服务商（RunningHub、fal、Replicate 等）可能需要 2–10 分钟。<br>继续等待，还是取消该任务？
       <div style="display:flex;gap:10px;margin-top:14px;">
-        <button type="button" class="aiimg-btn aiimg-btn-primary" style="flex:1;font-size:13px;padding:9px;" id="aiimgWaitContinue">⏳ 继续等待</button>
+        <button type="button" class="aiimg-btn aiimg-btn-primary" style="flex:1;font-size:13px;padding:9px;" id="aiimgWaitContinue">继续等待</button>
         <button type="button" class="aiimg-btn" style="flex:1;" id="aiimgWaitCancel">✕ 取消任务</button>
       </div>
     </div>
@@ -348,7 +348,7 @@
 <div class="aiimg-modal-mask" id="aiimgShareMask" style="display:none;">
   <div class="aiimg-modal" style="max-width:460px;">
     <div class="aiimg-modal-head">
-      <span>🔗 分享链接</span>
+      <span>分享链接</span>
       <button type="button" class="aiimg-modal-close" id="aiimgShareClose">✕</button>
     </div>
     <div class="aiimg-modal-body">

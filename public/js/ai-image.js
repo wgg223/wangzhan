@@ -188,7 +188,7 @@
         var status = document.getElementById('keyLineStatus-' + providerKey);
         var line = status && status.closest('.aiimg-key-line');
         if (line) line.setAttribute('data-configured', '1');
-        var statusText = '✓ 已配置';
+        var statusText = ' 已配置';
         if (json.balance && json.balance.label) statusText += ' · ' + json.balance.label;
         if (status) {
           status.textContent = statusText;
@@ -276,7 +276,7 @@
   if (els.keyOnlyConfiguredBtn) {
     els.keyOnlyConfiguredBtn.addEventListener('click', function () {
       keyOnlyConfigured = !keyOnlyConfigured;
-      els.keyOnlyConfiguredBtn.textContent = keyOnlyConfigured ? '✓ 仅看已配置' : '仅看已配置';
+      els.keyOnlyConfiguredBtn.textContent = keyOnlyConfigured ? ' 仅看已配置' : '仅看已配置';
       els.keyOnlyConfiguredBtn.style.borderColor = keyOnlyConfigured ? 'var(--primary)' : '';
       filterKeyLines();
     });
@@ -323,7 +323,7 @@
     var isI2i = els.mode && els.mode.value === 'i2i';
     if (els.refWrap) els.refWrap.style.display = isI2i ? '' : 'none';
     if (isI2i && p && !p.supports_img2img) {
-      if (els.refHint) els.refHint.textContent = '⚠ 当前服务商不支持图生图，请切换服务商或回到文生图';
+      if (els.refHint) els.refHint.textContent = ' 当前服务商不支持图生图，请切换服务商或回到文生图';
       if (els.generateHint) {
         els.generateHint.textContent = '当前服务商不支持图生图';
         els.generateHint.style.display = '';
@@ -464,7 +464,7 @@
   if (els.seedLockBtn) {
     els.seedLockBtn.addEventListener('click', function () {
       seedLocked = !seedLocked;
-      els.seedLockBtn.textContent = seedLocked ? '🔒' : '🔓';
+      els.seedLockBtn.textContent = seedLocked ? '' : '';
       els.seedLockBtn.classList.toggle('is-locked', seedLocked);
       showToast(seedLocked ? '已锁定种子，下次出图沿用当前 Seed' : '已解锁种子', 'info');
     });
@@ -595,7 +595,7 @@
       var pct = Math.min(94, 8 + Math.floor(elapsed / 900));
       html += '<div class="aiimg-queue-item" data-lid="' + t.localId + '">' +
         '<div class="aiimg-queue-body">' +
-          '<div class="aiimg-queue-title">⏳ ' + escapeHtml(t.prompt) + '</div>' +
+          '<div class="aiimg-queue-title"> ' + escapeHtml(t.prompt) + '</div>' +
           '<div class="aiimg-progress-track"><div class="aiimg-progress-fill" style="width:' + pct + '%;"></div></div>' +
           '<div class="aiimg-queue-meta">' +
             '<span>' + escapeHtml(t.message || '正在生成…') + '</span>' +
@@ -812,7 +812,7 @@
       els.results.innerHTML = '<div class="aiimg-empty">未返回图片</div>';
       return;
     }
-    var html = '<div class="aiimg-result-time">✓ 本次生成 ' + images.length + ' 张 · ' +
+    var html = '<div class="aiimg-result-time">本次生成 ' + images.length + ' 张 · ' +
       escapeHtml(d.provider || '') + (d.model ? ' · ' + escapeHtml(d.model) : '') + '</div>' +
       '<div class="aiimg-result-grid">';
     images.forEach(function (img, idx) {
@@ -823,7 +823,7 @@
         '<div class="aiimg-result-actions">' +
           '<a class="aiimg-btn" href="' + escapeHtml(url) + '" download target="_blank" rel="noopener">下载</a>' +
           '<button type="button" class="aiimg-btn aiimg-res-copyimg" data-url="' + escapeHtml(url) + '" title="复制图片到剪贴板">复制图</button>' +
-          '<button type="button" class="aiimg-btn aiimg-res-vary" data-idx="' + idx + '" title="保持参数换新种子生成变体">🎲 变体</button>' +
+          '<button type="button" class="aiimg-btn aiimg-res-vary" data-idx="' + idx + '" title="保持参数换新种子生成变体">变体</button>' +
           '<button type="button" class="aiimg-btn aiimg-res-ref" data-url="' + escapeHtml(url) + '">作参考</button>' +
           (recId ? '<a class="aiimg-btn" href="/ai-canvas?stay=1&import=' + recId + '">画布</a>' : '') +
           '<button type="button" class="aiimg-btn aiimg-res-bg" data-url="' + escapeHtml(url) + '" title="设为 AI 聊天背景">聊天背景</button>' +
@@ -1030,7 +1030,7 @@
 
   function buildHistoryCard(r, idx) {
     var isSelected = selectedIds.has(r.id);
-    var statusLabel = r.status === 'success' ? '✓ 成功' : (r.status === 'cancelled' ? '已取消' : '✗ 失败');
+    var statusLabel = r.status === 'success' ? ' 成功' : (r.status === 'cancelled' ? '已取消' : ' 失败');
     var statusColor = r.status === 'success' ? '#10b981' : '#ef4444';
     if (galleryView === 'list') {
       var thumb = r.image_path
@@ -1069,13 +1069,13 @@
         '<div class="aiimg-gcard-prompt" title="' + escapeHtml(r.prompt || '') + '">' + escapeHtml(r.prompt || '') + '</div>' +
         '<div class="aiimg-gcard-meta">' + escapeHtml(r.provider || '') + ' · ' + escapeHtml(r.size || '-') + ' · <span style="color:' + statusColor + ';">' + statusLabel + '</span></div>' +
         '<div class="aiimg-gcard-actions">' +
-          '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-remix" data-idx="' + idx + '" title="一键回填全部参数">🔁 同款</button>' +
-          (r.image_path ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-vary" data-idx="' + idx + '" title="保持参数换随机种子再出图">🎲 变体</button>' : '') +
-          (r.image_path ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-ref" data-url="' + escapeHtml(r.image_path) + '" title="设为图生图参考图">🖼 参考</button>' : '') +
-          (r.image_path ? '<a class="aiimg-btn aiimg-btn-sm" href="/ai-canvas?stay=1&import=' + r.id + '" title="发送到 AI 创作画布">🧩 画布</a>' : '') +
+          '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-remix" data-idx="' + idx + '" title="一键回填全部参数">同款</button>' +
+          (r.image_path ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-vary" data-idx="' + idx + '" title="保持参数换随机种子再出图">变体</button>' : '') +
+          (r.image_path ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-ref" data-url="' + escapeHtml(r.image_path) + '" title="设为图生图参考图">参考</button>' : '') +
+          (r.image_path ? '<a class="aiimg-btn aiimg-btn-sm" href="/ai-canvas?stay=1&import=' + r.id + '" title="发送到 AI 创作画布">画布</a>' : '') +
           (r.image_path && canShare && !r.shared ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-share" data-id="' + r.id + '">分享</button>' : '') +
-          (r.image_path && canShareLink ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-sharelink" data-id="' + r.id + '" title="生成分享链接">🔗</button>' : '') +
-          '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-btn-danger aiimg-h-del" data-id="' + r.id + '" title="删除">🗑</button>' +
+          (r.image_path && canShareLink ? '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-h-sharelink" data-id="' + r.id + '" title="生成分享链接"></button>' : '') +
+          '<button type="button" class="aiimg-btn aiimg-btn-sm aiimg-btn-danger aiimg-h-del" data-id="' + r.id + '" title="删除"></button>' +
         '</div>' +
       '</div></article>';
   }
@@ -1400,15 +1400,15 @@
     }
     var hasRef = Boolean(item.reference_image);
     var actionsHtml =
-      '<button type="button" class="aiimg-btn" id="lbCopyRecipeBtn">📋 复制配方</button>' +
-      '<button type="button" class="aiimg-btn" id="lbCopyImgBtn">🖼 复制图片</button>' +
-      '<button type="button" class="aiimg-btn" id="lbRemixBtn">🔁 做同款</button>' +
-      '<button type="button" class="aiimg-btn" id="lbVaryBtn">🎲 变体</button>' +
+      '<button type="button" class="aiimg-btn" id="lbCopyRecipeBtn">复制配方</button>' +
+      '<button type="button" class="aiimg-btn" id="lbCopyImgBtn">复制图片</button>' +
+      '<button type="button" class="aiimg-btn" id="lbRemixBtn">做同款</button>' +
+      '<button type="button" class="aiimg-btn" id="lbVaryBtn">变体</button>' +
       '<button type="button" class="aiimg-btn" id="lbSetRefBtn">作参考图</button>' +
       (hasRef ? '<button type="button" class="aiimg-btn" id="lbCompareBtn">⇆ 前后对比</button>' : '') +
-      (item.id ? '<a class="aiimg-btn" href="/ai-canvas?stay=1&import=' + item.id + '">🧩 发画布</a>' : '') +
-      '<button type="button" class="aiimg-btn" id="lbChatBgBtn">💬 设聊天背景</button>' +
-      '<a class="aiimg-btn" href="' + escapeHtml(item.image_path) + '" download target="_blank" rel="noopener">⬇ 下载</a>';
+      (item.id ? '<a class="aiimg-btn" href="/ai-canvas?stay=1&import=' + item.id + '">发画布</a>' : '') +
+      '<button type="button" class="aiimg-btn" id="lbChatBgBtn">设聊天背景</button>' +
+      '<a class="aiimg-btn" href="' + escapeHtml(item.image_path) + '" download target="_blank" rel="noopener">下载</a>';
     els.lightboxActions.innerHTML = actionsHtml;
 
     document.getElementById('lbCopyRecipeBtn').addEventListener('click', function () {
@@ -1586,7 +1586,7 @@
       if (!src) { els.prompt.focus(); return showToast('请先输入描述', 'warning'); }
       var orig = els.enhance.textContent;
       els.enhance.disabled = true;
-      els.enhance.textContent = '⏳ 优化中…';
+      els.enhance.textContent = ' 优化中…';
       csrfFetch('/ai-image/api/enhance-prompt', {
         method: 'POST',
         body: JSON.stringify({ prompt: src })

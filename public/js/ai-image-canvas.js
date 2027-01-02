@@ -225,10 +225,10 @@
   var ICONS = {
     text: 'T', image: 'I', upload: '↑', plus: '+', minus: '−', fit: '⌖',
     undo: '↶', redo: '↷', moon: '◐', more: '⋯', hand: '✥', cursor: '↖',
-    download: '↓', close: '×', copy: '▢', trash: '×', settings: '⚙', spark: '✦',
-    grid: '⊞', minimap: '▤', help: '?', lock: '🔒', left: '⊢', hcenter: '⊹',
+    download: '↓', close: '×', copy: '▢', trash: '×', settings: '', spark: '',
+    grid: '⊞', minimap: '▤', help: '?', lock: '', left: '⊢', hcenter: '⊹',
     right: '⊣', top: '⊤', vcenter: '⊕', bottom: '⊥', distH: '⇹', distV: '⇳',
-    arrange: '▦', zoomSelection: '⛶', check: '✓'
+    arrange: '▦', zoomSelection: '', check: ''
   };
 
   function iconButton(icon, title, className) {
@@ -565,7 +565,7 @@
     var addUploadButton = iconButton('upload', '上传参考图片');
     var addImageButton = iconButton('image', '添加空白 Image 节点');
     var addNoteButton = iconButton('spark', '添加评审便签（Note）');
-    addNoteButton.textContent = '✎';
+    addNoteButton.textContent = '';
     bind(addNoteButton, 'click', function () { addNode('note'); });
     var addGroupButton = iconButton('grid', '添加分组框（Group / Frame）');
     addGroupButton.textContent = '▭';
@@ -795,7 +795,7 @@
     [providerField.wrap, modelField.wrap, ratioField.wrap, qualityField.wrap, countField.wrap, generateButton].forEach(function (el) { controls.appendChild(el); });
     // 提示词优化：与基础页同一套后台 LLM（/ai-canvas/api/enhance-prompt）
     if (typeof window.aiImageEnhancePrompt === 'function') {
-      var enhanceButton = make('button', 'aic-btn', '✨ 优化');
+      var enhanceButton = make('button', 'aic-btn', '优化');
       enhanceButton.type = 'button';
       enhanceButton.title = '用后台配置的 LLM 优化当前提示词';
       bind(enhanceButton, 'click', function () {
@@ -2358,7 +2358,7 @@
 
       if (node.type === 'note') {
         var nHead = make('div', 'aic-node-head');
-        nHead.appendChild(make('span', 'aic-node-title', '✎ ' + (node.name || '评审便签')));
+        nHead.appendChild(make('span', 'aic-node-title', ' ' + (node.name || '评审便签')));
         var nDots = make('div', 'aic-color-dots');
         NOTE_COLORS.forEach(function (c) {
           var dot = make('button', 'aic-color-dot' + ((node.color || 'amber') === c ? ' is-active' : ''));
@@ -3738,10 +3738,10 @@
       }, false, generating);
       if (node.type === 'image' && node.prompt) addMenuButton('按此参数重新生成', function () { regenerate(node); }, false, generating);
       if (node.type === 'image' && hasImage(node)) {
-        addMenuButton('✨ 生成 2 个变体', function () {
+        addMenuButton('生成 2 个变体', function () {
           window.dispatchEvent(new CustomEvent('aic-spawn-variations', { detail: { node: node } }));
         }, false, generating);
-        addMenuButton('🎨 4 风格对比矩阵', function () {
+        addMenuButton('4 风格对比矩阵', function () {
           window.dispatchEvent(new CustomEvent('aic-spawn-style-matrix', { detail: { node: node } }));
         }, false, generating);
         addMenuButton('↗ 发到标准工作台做同款', function () {
@@ -3751,7 +3751,7 @@
             window.location.href = '/ai-image?stay=1&prompt=' + encodeURIComponent(node.prompt || '');
           }
         }, false, false);
-        addMenuButton('💬 设为 AI 聊天背景', function () {
+        addMenuButton('设为 AI 聊天背景', function () {
           if (typeof window.aiCanvasSetChatBg === 'function') {
             window.aiCanvasSetChatBg(node.path || node.url);
           } else {

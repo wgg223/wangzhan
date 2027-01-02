@@ -114,7 +114,7 @@
     <!-- TXT智能拆分上传 -->
     <div style="margin-bottom:20px;padding:20px;background:var(--gray-50);border-radius:var(--border-radius-sm);border:1px solid var(--gray-100);">
       <h3 style="margin-top:0;margin-bottom:16px;display:flex;align-items:center;gap:8px;">
-        <span style="font-size:20px;">🧩</span> TXT大文件智能拆分上传
+        <span style="font-size:20px;">模块</span> TXT大文件智能拆分上传
       </h3>
       <p style="font-size:13px;color:var(--gray-500);margin-bottom:12px;">
         上传一个包含所有章节的大TXT文件，系统自动识别章节标题（如 "第一章 xxx"、"Chapter 1" 等）并拆分为独立章节，一键批量导入。
@@ -147,9 +147,9 @@
         </div>
         <div class="form-row" style="grid-template-columns:1fr auto;align-items:end;">
           <div class="form-group" style="margin-bottom:0;">
-            <button type="button" class="btn btn-info" id="splitPreviewBtn" disabled>👁 预览拆分结果</button>
-            <button type="button" class="btn btn-success" id="splitUploadBtn" disabled>🚀 智能拆分并上传</button>
-            <button type="button" class="btn" id="splitResetBtn">🔄 重置</button>
+            <button type="button" class="btn btn-info" id="splitPreviewBtn" disabled>预览拆分结果</button>
+            <button type="button" class="btn btn-success" id="splitUploadBtn" disabled>智能拆分并上传</button>
+            <button type="button" class="btn" id="splitResetBtn">重置</button>
           </div>
         </div>
         <!-- 文件信息 -->
@@ -161,7 +161,7 @@
         <!-- 预览区域 -->
         <div id="splitPreviewArea" style="display:none;margin-top:16px;border:1px solid var(--gray-200);border-radius:var(--border-radius-sm);overflow:hidden;">
           <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--gray-50);border-bottom:1px solid var(--gray-200);">
-            <span style="font-size:14px;font-weight:500;color:var(--gray-700);">📖 拆分预览 <span id="splitPreviewCount" style="color:var(--primary);font-size:13px;"></span></span>
+            <span style="font-size:14px;font-weight:500;color:var(--gray-700);">拆分预览<span id="splitPreviewCount" style="color:var(--primary);font-size:13px;"></span></span>
             <button type="button" class="btn btn-small" id="splitPreviewCloseBtn">✕ 关闭</button>
           </div>
           <div style="max-height:300px;overflow-y:auto;background:var(--gray-50);">
@@ -507,7 +507,7 @@
           const total = chapters.length;
           let successCount = 0;
           let failCount = 0;
-          let resultHtml = '<div style="font-size:14px;font-weight:bold;margin-bottom:10px;">📋 拆分上传结果</div>';
+          let resultHtml = '<div style="font-size:14px;font-weight:bold;margin-bottom:10px;">拆分上传结果</div>';
 
           updateSplitProgress(10, '开始逐个上传 ' + total + ' 个章节...');
 
@@ -541,17 +541,17 @@
               if (res.redirected || res.ok) {
                 successCount++;
                 resultHtml += '<div style="padding:3px 8px;margin:2px 0;background:var(--success-bg);border-radius:3px;font-size:13px;">' +
-                  '✅ ' + escapeHtml(ch.title) + '</div>';
+                  ' ' + escapeHtml(ch.title) + '</div>';
               } else {
                 const errData = await res.json().catch(function() { return { error: 'HTTP ' + res.status }; });
                 failCount++;
                 resultHtml += '<div style="padding:3px 8px;margin:2px 0;background:var(--danger-bg);border-radius:3px;font-size:13px;">' +
-                  '❌ ' + escapeHtml(ch.title) + ': ' + escapeHtml(errData.error || '未知错误') + '</div>';
+                  ' ' + escapeHtml(ch.title) + ': ' + escapeHtml(errData.error || '未知错误') + '</div>';
               }
             } catch (uploadErr) {
               failCount++;
               resultHtml += '<div style="padding:3px 8px;margin:2px 0;background:var(--danger-bg);border-radius:3px;font-size:13px;">' +
-                '❌ ' + escapeHtml(ch.title) + ': ' + escapeHtml(uploadErr.message) + '</div>';
+                ' ' + escapeHtml(ch.title) + ': ' + escapeHtml(uploadErr.message) + '</div>';
             }
 
             // 实时更新结果区域
@@ -563,12 +563,12 @@
           const summaryHtml = '<div style="margin-top:10px;padding:10px;background:' +
             (failCount === 0 ? 'var(--success-bg);color:var(--success-dark)' : '#fefce8;color:var(--warning-dark)') +
             ';border-radius:6px;font-size:14px;font-weight:bold;">' +
-            '✅ 完成：成功 ' + successCount + ' 个' +
+            ' 完成：成功 ' + successCount + ' 个' +
             (failCount > 0 ? '，失败 ' + failCount + ' 个' : '') +
             '</div>';
           splitResultArea.innerHTML = resultHtml + summaryHtml;
           splitResultArea.style.display = 'block';
-          updateSplitProgress(100, '✅ 完成！成功 ' + successCount + ' 个' + (failCount > 0 ? '，失败 ' + failCount + ' 个' : ''));
+          updateSplitProgress(100, ' 完成！成功 ' + successCount + ' 个' + (failCount >0 ? '，失败 ' + failCount + ' 个' : ''));
 
           // 如果有成功上传，延迟刷新页面
           if (successCount > 0) {
@@ -638,7 +638,7 @@
         </label>
         <span id="selectedCount" style="font-size:13px;color:var(--gray-400);">已选 0 个章节</span>
         <button type="button" id="batchDeleteChaptersBtn" class="btn btn-small btn-danger" onclick="batchDeleteChapters()" disabled style="opacity:0.5;pointer-events:none;">
-          🗑 批量删除选中
+           批量删除选中
         </button>
       </div>
       <table class="admin-table" id="chaptersTable">
@@ -726,7 +726,7 @@
         const originalText = btn.innerHTML;
 
         btn.disabled = true;
-        btn.innerHTML = '⏳ 删除中...';
+        btn.innerHTML = ' 删除中...';
         btn.style.opacity = '0.7';
 
         fetch('/admin/novels/batch-delete-chapters', {

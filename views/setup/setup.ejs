@@ -21,10 +21,10 @@
     <!-- 模式切换 -->
     <div class="setup-mode-switch">
       <button type="button" class="mode-btn active" id="mode-new" onclick="switchMode('new')">
-        <span class="mode-icon">⚡</span> 新建安装
+        <span class="mode-icon">快捷</span> 新建安装
       </button>
       <button type="button" class="mode-btn" id="mode-restore" onclick="switchMode('restore')">
-        <span class="mode-icon">📥</span> 恢复数据库
+        <span class="mode-icon">导入</span> 恢复数据库
       </button>
     </div>
 
@@ -54,7 +54,7 @@
 
     <% if (error) { %>
       <div class="alert alert-error">
-        <span class="alert-icon">⚠️</span>
+        <span class="alert-icon">!</span>
         <span><%= error %></span>
       </div>
     <% } %>
@@ -142,7 +142,7 @@
                 </div>
               </div>
               <div class="preset-check">
-                <span class="check-icon">✓</span>
+                <span class="check-icon">确认</span>
               </div>
             </label>
           <% } %>
@@ -231,7 +231,7 @@
         <div class="step-actions">
           <button type="button" class="btn btn-secondary" onclick="prevStep()">上一步</button>
           <button type="submit" class="btn btn-success" id="submit-btn">
-            <span class="btn-icon">⚡</span>
+            <span class="btn-icon">快捷</span>
             完成安装
           </button>
         </div>

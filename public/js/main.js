@@ -25,14 +25,14 @@ function initMobileMenu() {
 
   menuBtn.addEventListener('click', function() {
     navLinks.classList.toggle('open');
-    menuBtn.textContent = navLinks.classList.contains('open') ? '✕' : '☰';
+    menuBtn.textContent = navLinks.classList.contains('open') ? '✕' : '';
   });
 
   // 点击导航链接后关闭菜单
   navLinks.querySelectorAll('a').forEach(function(link) {
     link.addEventListener('click', function() {
       navLinks.classList.remove('open');
-      menuBtn.textContent = '☰';
+      menuBtn.textContent = '';
     });
   });
 }
