@@ -17,7 +17,7 @@ const fs = require('fs');
 const AdmZip = require('adm-zip');   // zip 压缩库（生成备份包）
 const { queryOne, queryAll, getDb, saveDatabase, getDbPath } = require('../../core/db/database');
 const { apiAuth, apiRequireAdmin, apiRequirePermission, apiRequireSuperAdmin, apiAdminAudit } = require('../../core/security/api-auth');
-const { canOperateUser, getUserPermKeys, invalidateUserPermCache } = require('../../core/security/auth');
+const { canOperateUser, getUserPermKeys, invalidateUserPermCache, isSuperAdminOnlyPerm } = require('../../core/security/auth');
 const { toInt, formatSize, parsePagination } = require('../../core/utils/common');
 const { getDirSizeAsync } = require('../../core/utils/fs-helpers');
 const { asyncHandler } = require('../../core/utils/async-handler');
@@ -65,6 +65,7 @@ router.get('/users/:id/permissions', apiRequirePermission('permissions.manage'),
     perm_name: p.perm_name,
     description: p.description || '',
     granted: granted.has(p.perm_key),
+    super_admin_only: isSuperAdminOnlyPerm(p.perm_key),
   }));
   res.json({ permissions });
 });
@@ -96,6 +97,10 @@ router.put('/users/:id/permissions', apiRequireSuperAdmin, (req, res) => {
   const unknownKey = permKeys.find((k) => !validKeys.has(k));
   if (unknownKey) {
     return res.status(400).json({ error: '非法的权限项：' + unknownKey });
+  }
+  const forbiddenKey = permKeys.find((k) => isSuperAdminOnlyPerm(k));
+  if (forbiddenKey) {
+    return res.status(403).json({ error: '系统设置和运维权限仅超级管理员默认拥有，禁止授予其他用户：' + forbiddenKey });
   }
 
   // 全量覆盖：先删后插（记录授予人）

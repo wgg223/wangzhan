@@ -19,7 +19,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, hasPermission, hasAnyPermission, canOperateUser, hasPermKey, invalidateUserPermCache } = require('../../../core/security/auth');
+const { isAuthenticated, hasPermission, hasAnyPermission, canOperateUser, hasPermKey, invalidateUserPermCache, isSuperAdminOnlyPerm } = require('../../../core/security/auth');
 const { clearUploadDecisionCache } = require('../../../core/security/upload-protect');
 const { saveDatabase, queryAll, queryOne } = require('../../../core/db/database');
 const { logActivity } = require('../../../core/infra/activity');
@@ -103,7 +103,10 @@ router.get('/permissions', isAuthenticated, hasAnyPermission(['permissions.view'
     : '';
   const scopeParams = visibleIds ? Array.from(visibleIds) : [];
 
-  const allPermissions = queryAll(db, 'SELECT * FROM permissions ORDER BY id ASC');
+  const allPermissions = queryAll(db, 'SELECT * FROM permissions ORDER BY id ASC').map(p => ({
+    ...p,
+    super_admin_only: isSuperAdminOnlyPerm(p.perm_key) ? 1 : 0
+  }));
 
   // 单次聚合查询用户有效权限（过滤已过期权限，替代逐用户 N+1 查询）
   const users = queryAll(db,
@@ -153,9 +156,14 @@ router.get('/permissions', isAuthenticated, hasAnyPermission(['permissions.view'
   );
   const pendingMetaMap = getApplicationMetaMap(db, pendingApplications.map(a => a.id));
   pendingApplications.forEach(app => {
-    const check = canApproveApplication(db, req.session.user, app);
-    app.canApprove = check.ok;
-    app.canApproveReason = check.ok ? '' : check.reason;
+    if (isSuperAdminOnlyPerm(app.perm_key)) {
+      app.canApprove = false;
+      app.canApproveReason = '系统设置/运维权限已禁止申请，请直接拒绝';
+    } else {
+      const check = canApproveApplication(db, req.session.user, app);
+      app.canApprove = check.ok;
+      app.canApproveReason = check.ok ? '' : check.reason;
+    }
     app.currentApproverName = getCurrentApproverName(db, app);
     decorateApplicationMeta(app, pendingMetaMap.get(Number(app.id)));
   });
@@ -259,6 +267,9 @@ router.post('/permissions/grant', isAuthenticated, hasPermission('permissions.gr
   if (!permRow) {
     return res.status(400).json({ error: '非法的权限项' });
   }
+  if (isSuperAdminOnlyPerm(perm_key)) {
+    return res.status(403).json({ error: '系统设置和运维权限仅超级管理员默认拥有，不支持授予其他用户' });
+  }
   if (permRow.high_risk === 1 && req.session.user.role !== 'super_admin') {
     return res.status(403).json({ error: '高危权限仅超级管理员可授予' });
   }
@@ -355,6 +366,10 @@ router.post('/permissions/batch-grant', isAuthenticated, hasPermission('permissi
       skipped.push({ perm_key: pk, reason: '权限不存在' });
       continue;
     }
+    if (isSuperAdminOnlyPerm(pk)) {
+      skipped.push({ perm_key: pk, reason: '系统设置和运维权限仅超级管理员默认拥有，禁止授予' });
+      continue;
+    }
     if (permRow.high_risk === 1 && !isSuper) {
       skipped.push({ perm_key: pk, reason: '高危权限仅超级管理员可授予' });
       continue;
@@ -412,6 +427,9 @@ router.post('/permissions/update-expiry', isAuthenticated, hasPermission('permis
 
   const permRow = queryOne(db, 'SELECT id, perm_name, high_risk, ultra_high_risk FROM permissions WHERE perm_key = ?', [permKey]);
   if (!permRow) return res.status(400).json({ error: '非法的权限项' });
+  if (isSuperAdminOnlyPerm(permKey)) {
+    return res.status(403).json({ error: '系统设置和运维权限仅超级管理员默认拥有，不支持修改其他用户有效期' });
+  }
 
   const isSuper = req.session.user.role === 'super_admin';
   if ((permRow.high_risk === 1 || permRow.ultra_high_risk === 1) && !isSuper) {
@@ -605,6 +623,10 @@ function approveSingleApplication(db, req, application, options) {
   const durationMode = String(opts.durationMode || 'keep');
   const grantedHoursRaw = opts.grantedHoursRaw;
   const applicationId = application.id;
+
+  if (isSuperAdminOnlyPerm(application.perm_key)) {
+    return { ok: false, status: 403, error: '系统设置和运维权限已禁止申请，无法批准，请拒绝该申请' };
+  }
 
   const check = canApproveApplication(db, req.session.user, application);
   if (!check.ok) {

@@ -38,9 +38,7 @@ function canCreateProjects(req) {
 function canDeployProjects(req) {
   const user = req.session && req.session.user;
   if (!user) return false;
-  if (user.role === 'super_admin') return true;
-  const keys = getUserPermKeys(req.db, user.id);
-  return hasPermKey(keys, 'projects.deploy') || hasPermKey(keys, 'projects.manage');
+  return user.role === 'super_admin';
 }
 
 function requireProjectAccess(req, res, next) {
@@ -512,7 +510,7 @@ router.post('/projects/api/:id(\\d+)/ai/weekly-report', isAuthenticated, require
 // ==================== DevOps 异步构建部署 / 回滚 / 加密环境变量 / 运行时托管 ====================
 function requireDeployPerm(req, res, next) {
   if (!canDeployProjects(req)) {
-    return res.status(403).json({ success: false, error: '需要 projects.deploy 权限或超级管理员身份' });
+    return res.status(403).json({ success: false, error: '项目构建与部署运维仅超级管理员可操作' });
   }
   next();
 }

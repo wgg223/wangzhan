@@ -233,6 +233,17 @@ const GUEST_PUBLIC_PERMS = new Set([
   'articles.detail.access'
 ]);
 
+// 系统设置和运维专属权限：禁止申请与授予非超管，仅超级管理员默认拥有
+const SUPER_ADMIN_ONLY_PERMS = new Set([
+  'settings.manage',
+  'data.manage',
+  'projects.deploy'
+]);
+
+function isSuperAdminOnlyPerm(permKey) {
+  return typeof permKey === 'string' && SUPER_ADMIN_ONLY_PERMS.has(permKey.trim());
+}
+
 // 模块前缀别名映射：使跨前缀管理权限（如 image-share.manage）自动覆盖对应子权限（如 images.detail.access）
 const MODULE_ALIAS_MAP = {
   images: 'image-share'
@@ -255,6 +266,10 @@ const MODULE_ALIAS_MAP = {
  */
 function hasPermKey(userPermKeys, permKey) {
   if (!Array.isArray(userPermKeys) || typeof permKey !== 'string') return false;
+  // 超管专属权限禁止任何通配符、.manage 或 .all 隐式穿透，仅允许精确命中（超管全量列表）
+  if (isSuperAdminOnlyPerm(permKey)) {
+    return userPermKeys.indexOf(permKey) !== -1;
+  }
   if (userPermKeys.indexOf(permKey) !== -1) return true;
   const rawModulePrefix = permKey.split('.')[0];
   const aliasPrefix = MODULE_ALIAS_MAP[rawModulePrefix] || null;
@@ -295,6 +310,7 @@ function getUserPermKeys(db, userId) {
   const keys = [];
   let minExpiryMs = Infinity;
   for (const r of (rows || [])) {
+    if (isSuperAdminOnlyPerm(r.perm_key)) continue;
     keys.push(r.perm_key);
     if (r.expires_at) {
       const expMs = parseSqlUtcMs(r.expires_at);
@@ -340,6 +356,7 @@ function userCanAccess(req, permKey) {
     return GUEST_PUBLIC_PERMS.has(permKey);
   }
   if (req.session.user.role === 'super_admin') return true;
+  if (isSuperAdminOnlyPerm(permKey)) return false;
   return hasPermKey(resolveUserPermKeys(req), permKey);
 }
 
@@ -356,6 +373,7 @@ function renderNoPermission(req, res, permKey, db) {
     permKey: permKey,
     permName: permInfo ? permInfo.perm_name : permKey,
     permDesc: permInfo ? permInfo.description : '',
+    canApply: !isSuperAdminOnlyPerm(permKey),
     returnPath: req.originalUrl || '',
     settings: res.locals.settings || {}
   });
@@ -382,7 +400,19 @@ function hasPermission(permKey) {
     const userPermKeys = resolveUserPermKeys(req);
     res.locals.userPermissions = userPermKeys;
 
-    if (req.session.user.role === 'super_admin' || hasPermKey(userPermKeys, permKey)) {
+    if (req.session.user.role === 'super_admin') {
+      return next();
+    }
+    if (isSuperAdminOnlyPerm(permKey)) {
+      if (isJsonRequest(req)) {
+        return res.status(403).json({
+          error: '系统设置和运维权限仅超级管理员默认拥有',
+          required_permission: permKey
+        });
+      }
+      return renderNoPermission(req, res, permKey, db);
+    }
+    if (hasPermKey(userPermKeys, permKey)) {
       return next();
     }
 
@@ -422,7 +452,7 @@ function hasAnyPermission(permKeys, displayPermKey) {
     const userPermKeys = resolveUserPermKeys(req);
     res.locals.userPermissions = userPermKeys;
 
-    if (req.session.user.role === 'super_admin' || list.some(pk => hasPermKey(userPermKeys, pk))) {
+    if (req.session.user.role === 'super_admin' || list.some(pk => !isSuperAdminOnlyPerm(pk) && hasPermKey(userPermKeys, pk))) {
       return next();
     }
 
@@ -589,7 +619,19 @@ function hasFrontendPermission(permKey) {
     const userPermKeys = resolveUserPermKeys(req);
     res.locals.userPermissions = userPermKeys;
 
-    if (req.session.user.role === 'super_admin' || hasPermKey(userPermKeys, permKey)) {
+    if (req.session.user.role === 'super_admin') {
+      return next();
+    }
+    if (isSuperAdminOnlyPerm(permKey)) {
+      if (isJsonRequest(req)) {
+        return res.status(403).json({
+          error: '系统设置和运维权限仅超级管理员默认拥有',
+          required_permission: permKey
+        });
+      }
+      return renderNoPermission(req, res, permKey, db);
+    }
+    if (hasPermKey(userPermKeys, permKey)) {
       return next();
     }
 
@@ -640,6 +682,7 @@ function validatePassword(password) {
 module.exports = {
   isAuthenticated, isSuperAdmin, isAdmin, hasPermission, hasAnyPermission, canAccessAdmin,
   getUserPermissions, getUserPermKeys, resolveUserPermKeys, userCanAccess, GUEST_PUBLIC_PERMS,
+  SUPER_ADMIN_ONLY_PERMS, isSuperAdminOnlyPerm,
   invalidateUserPermCache, invalidateUserSessionCache, verifySessionUser,
   canEditArticle, ROLE_HIERARCHY, ROLE_WHITELIST,
   canOperateUser, ensureAtLeastOneActiveSuperAdmin,

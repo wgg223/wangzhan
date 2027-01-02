@@ -8,7 +8,7 @@
  */
 const express = require('express');
 const router = express.Router();
-const { isAuthenticated, getUserPermKeys, hasPermKey } = require('../../core/security/auth');
+const { isAuthenticated, getUserPermKeys, hasPermKey, isSuperAdminOnlyPerm } = require('../../core/security/auth');
 const { doubleSubmitCookie } = require('../../core/security/security');
 const { saveDatabase, queryAll, queryOne } = require('../../core/db/database');
 const { logActivity } = require('../../core/infra/activity');
@@ -111,7 +111,7 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
   const db = req.db;
   const userId = req.session.user.id;
   const userRole = req.session.user.role;
-  const focusPermKey = typeof req.query.perm === 'string' ? req.query.perm.trim().slice(0, 80) : '';
+  const focusPermKeyRaw = typeof req.query.perm === 'string' ? req.query.perm.trim().slice(0, 80) : '';
   const returnPath = typeof req.query.from === 'string' && req.query.from.startsWith('/') ? req.query.from : '';
 
   // 打开申请页时先巡检一次到期权限，确保用户看到最新的过期/可重申状态
@@ -119,6 +119,17 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
 
   const allPermissions = queryAll(db, 'SELECT * FROM permissions ORDER BY sort_order ASC, id ASC');
   const permMap = new Map(allPermissions.map(p => [p.perm_key, p]));
+
+  let focusPermKey = focusPermKeyRaw;
+  let focusBlockedPerm = null;
+  if (focusPermKeyRaw && isSuperAdminOnlyPerm(focusPermKeyRaw) && userRole !== 'super_admin') {
+    const blockedRow = permMap.get(focusPermKeyRaw);
+    focusBlockedPerm = {
+      perm_key: focusPermKeyRaw,
+      perm_name: blockedRow ? blockedRow.perm_name : focusPermKeyRaw
+    };
+    focusPermKey = '';
+  }
 
   // 获取有效权限及到期时间（过滤已过期权限）
   const activePermRows = userRole === 'super_admin'
@@ -158,6 +169,11 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
   });
 
   allPermissions.forEach(perm => {
+    const isSuperOnly = isSuperAdminOnlyPerm(perm.perm_key);
+    // 非超管不展示禁止申请的系统设置与运维权限卡片
+    if (isSuperOnly && userRole !== 'super_admin') {
+      return;
+    }
     const category = getPermCategory(perm);
     if (!permissionsByCategory[category]) {
       permissionsByCategory[category] = {
@@ -170,13 +186,14 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
     const isHigh = Number(perm.high_risk) === 1 || (userRole === 'admin' && String(perm.perm_key || '').endsWith('.manage'));
     permissionsByCategory[category].permissions.push({
       ...perm,
+      isSuperAdminOnly: isSuperOnly,
       isOwned: isOwned,
       expiresAtLocal: userPermExpiryMap[perm.perm_key] ? userPermExpiryMap[perm.perm_key].local : '',
       coveredBy: coveredBy,
       isCovered: Boolean(coveredBy),
       isPending: pendingPermKeys.includes(perm.perm_key),
       isHighRiskEffective: isHigh,
-      approvalFlowLabel: getApprovalFlowLabel(perm, userRole)
+      approvalFlowLabel: isSuperOnly ? '仅超级管理员默认拥有（禁止申请）' : getApprovalFlowLabel(perm, userRole)
     });
   });
 
@@ -189,6 +206,7 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
   // 组装推荐功能权限组（附带每个权限点的名称、高危标记、拥有/待审/可申请状态）
   const permissionBundles = PERMISSION_BUNDLES.map(bundle => {
     const items = bundle.perms
+      .filter(pk => !isSuperAdminOnlyPerm(pk))
       .map(pk => permMap.get(pk))
       .filter(Boolean)
       .map(p => {
@@ -280,6 +298,7 @@ router.get('/permissions/apply', isAuthenticated, (req, res) => {
     applications: allApps,
     rateLimitInfo: rateLimitInfo,
     focusPermKey: focusPermKey,
+    focusBlockedPerm: focusBlockedPerm,
     returnPath: returnPath,
     mySuperiorName: mySuperior ? mySuperior.superior_username : null,
     settings: res.locals.settings || {}
@@ -290,6 +309,9 @@ function createSingleApplication(db, user, permKey, reasonText, options) {
   const opts = options || {};
   const perm = queryOne(db, 'SELECT * FROM permissions WHERE perm_key = ?', [permKey]);
   if (!perm) return { ok: false, reason: '权限不存在' };
+  if (isSuperAdminOnlyPerm(permKey)) {
+    return { ok: false, status: 403, reason: '系统设置和运维权限仅超级管理员默认拥有，禁止申请' };
+  }
 
   const activeKeys = getUserPermKeys(db, user.id);
   if (user.role === 'super_admin' || activeKeys.includes(permKey)) {
@@ -387,7 +409,7 @@ router.post('/permissions/apply', isAuthenticated, doubleSubmitCookie, (req, res
     applyDurationToBasic: parsedDuration.hours !== null
   });
   if (!created.ok) {
-    return res.status(400).json({ error: created.reason });
+    return res.status(created.status || 400).json({ error: created.reason });
   }
 
   saveDatabase();
@@ -451,8 +473,17 @@ router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (re
     return res.status(400).json({ error: parsedDuration.error });
   }
 
+  // 若全部都是禁止申请的系统设置/运维权限，直接返回 403（避免提示误导性的“必须填时长”）
+  if (permKeys.every(pk => isSuperAdminOnlyPerm(pk))) {
+    return res.status(403).json({
+      error: '系统设置和运维权限仅超级管理员默认拥有，禁止申请',
+      skipped: permKeys.map(pk => ({ perm_key: pk, status: 403, reason: '系统设置和运维权限仅超级管理员默认拥有，禁止申请' }))
+    });
+  }
+
   // 检查批量中是否包含高危/超高危权限；如有则必填申请时长
-  const hasAnyHighRisk = permKeys.some(pk => isHighRiskPerm(db, pk, req.session.user.role) || isUltraHighRiskPerm(db, pk));
+  const allowedKeys = permKeys.filter(pk => !isSuperAdminOnlyPerm(pk));
+  const hasAnyHighRisk = allowedKeys.some(pk => isHighRiskPerm(db, pk, req.session.user.role) || isUltraHighRiskPerm(db, pk));
   if (hasAnyHighRisk && !parsedDuration.hours) {
     return res.status(400).json({ error: '所选权限包含高危权限，必须填写申请时长（1小时至365天）' });
   }
@@ -480,12 +511,13 @@ router.post('/permissions/apply/batch', isAuthenticated, doubleSubmitCookie, (re
     if (created.ok) {
       submitted.push(created);
     } else {
-      skipped.push({ perm_key: pk, reason: created.reason });
+      skipped.push({ perm_key: pk, status: created.status || 400, reason: created.reason });
     }
   }
 
   if (submitted.length === 0) {
-    return res.status(400).json({
+    const hasForbidden = skipped.some(s => s.status === 403);
+    return res.status(hasForbidden ? 403 : 400).json({
       error: skipped[0] ? ('没有可提交的权限：' + skipped[0].reason) : '没有可提交的权限',
       skipped
     });

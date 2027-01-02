@@ -100,8 +100,8 @@
   var _showUsersMenu = hasAnyPerm(_permsList, ['users.view', 'users.create', 'users.edit', 'users.delete', 'users.disable', 'users.role.manage', 'users.manage']);
   var _showPermissionsMenu = hasAnyPerm(_permsList, ['permissions.view', 'permissions.grant', 'permissions.revoke', 'permissions.manage']);
   var _showApprovalsMenu = _isSuper || hasPerm(_permsList, 'permissions.approve');
-  var _showSettingsMenu = _isSuper || hasPerm(_permsList, 'settings.manage');
-  var _showBackupMenu = _isSuper || hasPerm(_permsList, 'data.manage');
+  var _showSettingsMenu = _isSuper;
+  var _showBackupMenu = _isSuper;
   var _siteName = (typeof settings !== 'undefined' && settings && settings.site_name) ? settings.site_name : 'this web';
   var _siteLogo = (typeof settings !== 'undefined' && settings && settings.logo) ? settings.logo : '';
 %>

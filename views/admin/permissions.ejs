@@ -7,7 +7,7 @@
   </div>
   
   <div class="alert alert-info">
-    <span>💡</span> 权限管理说明：管理员可直接授予/撤销基础权限；高危权限（🔴）仅超级管理员可授予；超高危权限（☣，账号/权限/设置/数据核心治理类）仅超级管理员可授予，权限申请需三级审批（对应管理员→上级→超管）。所有权限变更均留审计日志。非超级管理员仅可查看 / 管理自己及下级（直接 / 再下级）树内用户，无法查看同级、上级或其他分支用户。
+    <span>💡</span> 权限管理说明：管理员可直接授予/撤销基础权限；高危权限（🔴）仅超级管理员可授予；超高危权限（☣）仅超级管理员可授予，申请需三级审批；系统设置与运维权限（👑 仅超管专属）仅超级管理员默认拥有，禁止申请与向其他角色授予。所有权限变更均留审计日志。非超级管理员仅可查看 / 管理自己及下级（直接 / 再下级）树内用户，无法查看同级、上级或其他分支用户。
   </div>
 
   <!-- 权限申请审核 -->
@@ -148,7 +148,7 @@
     </div>
     <div class="section-body">
       <div class="alert alert-warning">
-        <span>⚠️</span> 提示：高危权限（🔴）仅超级管理员可授予/撤销；超高危权限（☣）同样仅超管可操作且申请需三级审批；持有授权/撤销权限的管理员仅可操作基础权限。授予的权限立即生效并写入审计日志。
+        <span>⚠️</span> 提示：系统设置与运维权限（👑 仅超管专属）仅超级管理员默认拥有，禁止申请与授予其他角色；高危权限（🔴）仅超级管理员可授予/撤销；超高危权限（☣）同样仅超管可操作且申请需三级审批；持有授权/撤销权限的管理员仅可操作基础权限。授予的权限立即生效并写入审计日志。
       </div>
       <div style="margin-bottom:12px;display:flex;gap:10px;flex-wrap:wrap;">
         <input type="text" id="adminUserSearchInput" class="form-control" style="max-width:300px;" placeholder="🔍 搜索用户名或邮箱...">
@@ -334,7 +334,9 @@
                   <span class="perm-key"><%= perm.perm_key %></span>
                   <span class="perm-name"><%= perm.perm_name %></span>
                   <span class="perm-desc"><%= perm.description %></span>
-                                    <% if (perm.ultra_high_risk == 1) { %>
+                                    <% if (perm.super_admin_only == 1) { %>
+                    <span class="risk-badge risk-ultra" title="系统设置与运维专属权限：仅超级管理员默认拥有，禁止申请与授予">👑 仅超管专属 · 禁止申请</span>
+                  <% } else if (perm.ultra_high_risk == 1) { %>
                     <span class="risk-badge risk-ultra" title="超高危权限：需三级审批（对应管理员→上级→超管），授予与变更应谨慎">☣ 超高危</span>
                   <% } else if (perm.high_risk == 1) { %>
                     <span class="risk-badge risk-high" title="高危权限：需二级审批，授予与变更应谨慎">高危</span>
@@ -663,14 +665,15 @@ function showGrantModal(userId, btn) {
     html += '<div class="perm-category"><strong>' + (CAT_ICONS[cat] || '📦') + ' ' + (cat === 'basic' ? '前端访问' : cat === 'content' ? '内容管理' : cat === 'community' ? '社区互动' : cat === 'image' ? '图片分享' : cat === 'ai' ? 'AI 能力' : cat === 'spreadsheet' ? '表格协作' : '系统管理') + '</strong></div>';
     perms.forEach(function(p) {
       var ownedFlag = owned.indexOf(p.perm_key) !== -1;
+      var superOnly = p.super_admin_only == 1;
       var highRisk = p.high_risk == 1;
-      var disabled = ownedFlag || (highRisk && !isSuperAdmin);
-      var tip = ownedFlag ? '该用户已拥有此权限' : (highRisk && !isSuperAdmin ? '高危权限，仅超级管理员可授予' : '');
+      var disabled = ownedFlag || superOnly || (highRisk && !isSuperAdmin);
+      var tip = superOnly ? '系统设置和运维权限仅超级管理员默认拥有，禁止授予其他用户' : (ownedFlag ? '该用户已拥有此权限' : (highRisk && !isSuperAdmin ? '高危权限，仅超级管理员可授予' : ''));
       html += '<div class="perm-item">' +
         '<label title="' + tip + '">' +
         '<input type="checkbox" name="grant_perms" value="' + p.perm_key + '"' + (disabled ? ' disabled' : '') + '> ' +
         p.perm_name +
-        (highRisk ? ' <span class="risk-badge risk-high">🔴 高危' + (isSuperAdmin ? '' : ' · 仅超管') + '</span>' : ' <span class="risk-badge risk-basic">基础</span>') +
+        (superOnly ? ' <span class="risk-badge risk-ultra">👑 仅超管专属 · 不可授予</span>' : (highRisk ? ' <span class="risk-badge risk-high">🔴 高危' + (isSuperAdmin ? '' : ' · 仅超管') + '</span>' : ' <span class="risk-badge risk-basic">基础</span>')) +
         (ownedFlag ? ' <span class="risk-badge" style="background:#e9ecef;color:#6c757d;">已拥有</span>' : '') +
         ' <span class="perm-key">(' + p.perm_key + ')</span>' +
         '</label></div>';

@@ -19,6 +19,18 @@
       <% } %>
     </div>
 
+    <div class="superior-notice">
+      <span class="superior-icon">👑</span>
+      <span>系统设置、数据备份与项目部署运维等核心权限仅<strong>超级管理员</strong>默认拥有，不支持申请。</span>
+    </div>
+
+    <% if (typeof focusBlockedPerm !== 'undefined' && focusBlockedPerm) { %>
+      <div class="rate-limit-notice" role="alert">
+        <span class="rate-limit-icon">⛔</span>
+        <span>「<strong><%= focusBlockedPerm.perm_name %></strong>」（<code><%= focusBlockedPerm.perm_key %></code>）属于系统设置与运维专属权限，仅超级管理员默认拥有，不支持申请。</span>
+      </div>
+    <% } %>
+
     <% if (typeof returnPath !== 'undefined' && returnPath) { %>
       <div class="superior-notice return-notice">
         <span>🔗</span>
@@ -265,9 +277,9 @@
        data-status="<%= statusKind %>">
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
       <span class="perm-name"><%= perm.perm_name %>
-        <% if (perm.ultra_high_risk == 1) { %><span class="risk-tag risk-ultra" title="超高危权限：须填写申请时长，三级审批">☣ 超高危</span><% } else if (perm.isHighRiskEffective || perm.high_risk == 1) { %><span class="risk-tag" title="高危权限：须填写申请时长，二级审批">🔴 高危</span><% } %>
+        <% if (perm.isSuperAdminOnly) { %><span class="risk-tag risk-ultra" title="仅超级管理员默认拥有，禁止申请">👑 超管专属</span><% } else if (perm.ultra_high_risk == 1) { %><span class="risk-tag risk-ultra" title="超高危权限：须填写申请时长，三级审批">☣ 超高危</span><% } else if (perm.isHighRiskEffective || perm.high_risk == 1) { %><span class="risk-tag" title="高危权限：须填写申请时长，二级审批">🔴 高危</span><% } %>
       </span>
-      <% if (!perm.isOwned && !perm.isCovered && !perm.isPending) { %>
+      <% if (!perm.isSuperAdminOnly && !perm.isOwned && !perm.isCovered && !perm.isPending) { %>
         <label class="batch-check-label" title="勾选加入批量申请">
           <input type="checkbox" class="batch-perm-checkbox" value="<%= perm.perm_key %>" onchange="updateBatchBar()">
         </label>
@@ -277,8 +289,12 @@
       <span class="perm-desc"><%= perm.description %></span>
     <% } %>
     <span class="perm-key"><%= perm.perm_key %></span>
-    <span class="perm-flow-hint"><%= perm.approvalFlowLabel %><% if (riskKind !== 'basic') { %> · 必填时长<% } %></span>
-    <% if (perm.isOwned) { %>
+    <span class="perm-flow-hint"><%= perm.approvalFlowLabel %><% if (!perm.isSuperAdminOnly && riskKind !== 'basic') { %> · 必填时长<% } %></span>
+    <% if (perm.isSuperAdminOnly) { %>
+      <div class="perm-card-badges">
+        <span class="status-badge owned">👑 超管默认拥有（禁止申请）</span>
+      </div>
+    <% } else if (perm.isOwned) { %>
       <div class="perm-card-badges">
         <span class="status-badge owned">已拥有</span>
         <% if (perm.expiresAtLocal) { %><span class="expiry-badge">至 <%= perm.expiresAtLocal %></span><% } %>

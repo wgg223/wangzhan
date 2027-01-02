@@ -188,7 +188,7 @@ function insertDefaultDataIfNeeded(db) {
     ['spreadsheet.manage', '在线表格管理', '创建、编辑、删除在线表格，管理行列数据与列显示', 'spreadsheet', 1, 1],
     // ---- projects 项目管理 ----
     ['projects.manage', '协作项目管理全权', '管理全站所有协作项目、成员与分享配置', 'system', 1, 10, 1],
-    ['projects.deploy', '项目构建与部署运维', '执行GitHub拉取部署、回滚、加密环境变量与运行时托管（高危）', 'system', 1, 11, 1],
+    ['projects.deploy', '项目构建与部署运维', '执行GitHub拉取部署、回滚、加密环境变量与运行时托管（仅超级管理员默认拥有，禁止申请）', 'system', 1, 11, 1],
     // ---- system 系统管理 ----
     ['site_stats.view', '站点统计查看', '查看站点基本统计数据（用户数、运行状态等）；仅授予管理员及以上', 'system', 0, 1],
     ['users.view', '查看用户', '查看用户列表与资料', 'system', 0, 2],
@@ -203,8 +203,8 @@ function insertDefaultDataIfNeeded(db) {
     ['permissions.grant', '授予权限', '为用户授予权限', 'system', 1, 11, 1],
     ['permissions.revoke', '撤销权限', '撤销用户的权限', 'system', 1, 12, 1],
     ['permissions.manage', '权限管理全权', '权限模块全部操作（含查看、授予、撤销、审批）', 'system', 1, 13, 1],
-    ['settings.manage', '系统设置全权', '网站基础设置、SMTP、协议、弹窗、CDN等配置', 'system', 1, 14, 1],
-    ['data.manage', '数据管理全权', '数据备份、恢复、导入和导出', 'system', 1, 15, 1],
+    ['settings.manage', '系统设置全权', '网站基础设置、SMTP、协议、弹窗、CDN等配置（仅超级管理员默认拥有，禁止申请）', 'system', 1, 14, 1],
+    ['data.manage', '数据管理全权', '数据备份、恢复、导入和导出（仅超级管理员默认拥有，禁止申请）', 'system', 1, 15, 1],
     ['shares.manage', '分享管理', '查询全部用户的分享链接，停用、启用或取消分享', 'system', 0, 16]
   ];
 
@@ -226,6 +226,25 @@ function insertDefaultDataIfNeeded(db) {
     });
   } catch (e) {
     console.error('[db-seed] 为 admin 补发审批权限失败:', e.message);
+  }
+
+  // 系统设置和运维专属权限幂等回收：清理非超管残留授权，并将历史 pending 申请置为已拒绝
+  try {
+    db.run(
+      `DELETE FROM user_permissions
+       WHERE perm_key IN ('settings.manage', 'data.manage', 'projects.deploy')
+         AND user_id IN (SELECT id FROM users WHERE role != 'super_admin')`
+    );
+    db.run(
+      `UPDATE permission_applications
+       SET status = 'rejected',
+           reviewed_at = CURRENT_TIMESTAMP,
+           reject_reason = '系统策略调整：系统设置与运维权限仅超级管理员默认拥有，不支持申请'
+       WHERE status = 'pending'
+         AND perm_key IN ('settings.manage', 'data.manage', 'projects.deploy')`
+    );
+  } catch (e) {
+    console.error('[db-seed] 清理超管专属权限存量记录失败:', e.message);
   }
 
   // 迁移旧权限到新权限（为已有用户映射旧权限到新权限）

@@ -11,7 +11,7 @@
 const { queryOne, getDb } = require('../db/database');
 const { findTokenRecord, touchToken } = require('../infra/tokens');
 const { logActivity } = require('../infra/activity');
-const { hasPermKey, getUserPermKeys, GUEST_PUBLIC_PERMS } = require('./auth');
+const { hasPermKey, getUserPermKeys, GUEST_PUBLIC_PERMS, isSuperAdminOnlyPerm } = require('./auth');
 
 /**
  * API Token 鉴权中间件（给原生 App 使用）
@@ -100,6 +100,9 @@ function apiRequireFrontendPermission(permKey) {
     if (user.role === 'super_admin') {
       return next();
     }
+    if (isSuperAdminOnlyPerm(permKey)) {
+      return res.status(403).json({ error: '系统设置和运维权限仅超级管理员默认拥有', required_permission: permKey });
+    }
     const db = getDb();
     if (!db) {
       return res.status(503).json({ error: '数据库暂时不可用' });
@@ -152,6 +155,9 @@ function apiRequirePermission(permKey) {
     // super_admin 拥有所有权限
     if (user.role === 'super_admin') {
       return next();
+    }
+    if (isSuperAdminOnlyPerm(permKey)) {
+      return res.status(403).json({ error: '系统设置和运维权限仅超级管理员默认拥有', required_permission: permKey });
     }
     const db = getDb();
     if (!db) {

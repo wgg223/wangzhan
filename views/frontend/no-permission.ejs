@@ -17,11 +17,18 @@
     <% if (permDesc) { %>
       <p class="perm-desc">权限说明：<%= permDesc %></p>
     <% } %>
+    <% var _allowApply = typeof canApply === 'undefined' ? true : Boolean(canApply); %>
     <div class="actions">
-      <a href="/permissions/apply<%= (typeof permKey !== 'undefined' && permKey) ? ('?perm=' + encodeURIComponent(permKey) + ((typeof returnPath !== 'undefined' && returnPath) ? '&from=' + encodeURIComponent(returnPath) : '')) : '' %>" class="btn btn-primary">一键申请此权限</a>
+      <% if (_allowApply) { %>
+        <a href="/permissions/apply<%= (typeof permKey !== 'undefined' && permKey) ? ('?perm=' + encodeURIComponent(permKey) + ((typeof returnPath !== 'undefined' && returnPath) ? '&from=' + encodeURIComponent(returnPath) : '')) : '' %>" class="btn btn-primary">一键申请此权限</a>
+      <% } %>
       <a href="/" class="btn btn-secondary">返回首页</a>
     </div>
-    <p class="help-text">如需访问此功能，请点击"申请权限"按钮提交申请，等待管理员审核</p>
+    <% if (_allowApply) { %>
+      <p class="help-text">如需访问此功能，请点击"申请权限"按钮提交申请，等待管理员审核</p>
+    <% } else { %>
+      <p class="help-text">该权限属于系统设置或服务器运维专属权限，仅超级管理员默认拥有，不支持申请。</p>
+    <% } %>
   </div>
 </div>
 

@@ -9,7 +9,7 @@ Node.js + Express + EJS website with admin panel. SQLite database (better-sqlite
 ```bash
 npm run dev                  # Development (Node with --expose-gc --max-old-space-size=768)
 npm start                    # Same as dev
-node --test tests/*.test.js  # Full automated test suite (alias: npm test, 168 tests across 29 files)
+node --test tests/*.test.js  # Full automated test suite (alias: npm test, 170 tests across 30 files)
 npm run new:feature <name>   # Scaffold a new feature module under server/features/<name>
 npm run lint                 # ESLint (server + scripts + frontend)
 npm run lint:fix             # Auto-fix lint issues
@@ -28,7 +28,7 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
   - `server/core/http/request-primitives.js`: `parsePagination`, `parseBool`, `parseIntSafe`, `parseFloatSafe`, `validateIdList`, `sanitizeStringArray`.
   - `server/core/db/database.js`: SQLite (`better-sqlite3` required in production; silent `sql.js` fallback disabled in production unless `ALLOW_SQLJS_FALLBACK_IN_PROD=1` for single-process emergency). Schema in `server/core/db/db-schema.js` (152 `CREATE TABLE IF NOT EXISTS` declarations including 16 `pm_*` tables, 21 AI chat extension tables, and `totp_used_steps`): **CREATE TABLE only, zero `ALTER TABLE` migrations**. Unique indexes live in `server/core/db/db-indexes.js`. `db-seed.js` uses `registerSeedHook`.
   - `server/core/infra/`: `cache.js`, `monitor.js`, `constants.js` (`DEPENDENT_TABLES`, `PROJECT_DEFINITIONS`), `crypto-secure.js` (AES-256-GCM, `decryptStrict`), `notify.js`, `mailer.js`, `libreoffice.js`, `app-root.js`.
-  - `server/core/security/`: `auth.js` (`verifySessionUser`), `security.js` (`doubleSubmitCookie`, `validateOrigin`, `generateToken`), `rate-limiter.js`, `upload-protect.js` (Fail-Closed + `/uploads/novels/` + 3-tier article lookup & `urlMetaCache`), `captcha-challenge.js`.
+  - `server/core/security/`: `auth.js` (`verifySessionUser`, `SUPER_ADMIN_ONLY_PERMS` / `isSuperAdminOnlyPerm` locking `settings.manage`, `data.manage`, `projects.deploy` to `super_admin`), `security.js` (`doubleSubmitCookie`, `validateOrigin`, `generateToken`), `rate-limiter.js`, `upload-protect.js` (Fail-Closed + `/uploads/novels/` + 3-tier article lookup & `urlMetaCache`), `captcha-challenge.js`.
   - `server/core/utils/`: `async-handler.js`, `fs-safe.js` (`safeUnlinkUnder`), `file-validator.js` (full RIFF WebP/WAV offset 8–11 + PDF + audio magic bytes), `html-sanitizer.js`, `safe-fetch.js` (`getSafeAxiosOptions`), `sanitize-avatar.js`, `zip-safe.js` (Zip-Bomb/Zip-Slip pre-check), `logger.js`.
 - **Feature layer (`server/features/`, 10 auto-discovered domains via `feature.js`)**:
   - `auth`, `permissions`, `admin`, `image-share`, `ai-image`, `ai-chat`, `projects`, `content`, `office`, `community`.
@@ -69,7 +69,7 @@ npm run pm2                  # Production via PM2 (this-web + this-web-ai)
 ## File Patterns
 
 - `.gitignore` uses whitelist mode (`scripts/`, `tests/`, and `.github/` are tracked; Python deploy scripts like `deploy.py` are ignored by default)
-- CI workflow: `.github/workflows/ci.yml` runs `npm ci`, `npm test` (168 tests across 29 files), ESLint, strict server `no-unused-vars`/`no-undef`, and `npm audit --omit=dev` on Ubuntu + Node.js 22
+- CI workflow: `.github/workflows/ci.yml` runs `npm ci`, `npm test` (170 tests across 30 files), ESLint, strict server `no-unused-vars`/`no-undef`, and `npm audit --omit=dev` on Ubuntu + Node.js 22
 - Sensitive files excluded: `*.key`, `*.pem`, `config.json`, `security-config.json`, `.env`, `.env.*`, `.session_secret`, `.dev_encryption_key`
 - Database file: `database.sqlite` (excluded from git)
 - Upload directory: `public/uploads/` (excluded except `dynamics/.gitkeep`)

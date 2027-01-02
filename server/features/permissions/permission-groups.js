@@ -7,6 +7,8 @@
  *   - parseDurationHours / formatDurationHours / computeExpiresAtUtc / formatUtcToLocal：时长解析、格式化与 UTC 计算
  */
 
+const { isSuperAdminOnlyPerm } = require('../../core/security/auth');
+
 const MIN_DURATION_HOURS = 1;
 const MAX_DURATION_HOURS = 8760; // 365 天
 
@@ -152,12 +154,12 @@ const PERMISSION_BUNDLES = [
   },
   {
     key: 'projects_devops',
-    name: '项目治理与部署运维组',
+    name: '协作项目全局治理组',
     category: 'system',
     icon: 'fa-rocket',
-    description: '管理全站协作项目并执行 GitHub 构建部署、回滚与运行时托管（高危，需填写申请时长）。',
-    warningTip: '部署与环境变量管理涉及服务器进程运行，请按需申请临时时长。',
-    perms: ['projects.access', 'projects.manage', 'projects.deploy']
+    description: '管理全站协作项目、成员与分享配置；服务器构建部署与运行时托管仅限超级管理员。',
+    warningTip: '此组包含全站协作项目管理高危权限，请按需申请临时时长；项目部署运维不支持申请。',
+    perms: ['projects.access', 'projects.manage']
   },
 
   // ---- 系统管理组 ----
@@ -198,7 +200,7 @@ function getBundleByKey(bundleKey) {
 }
 
 function getBundlesForPerm(permKey) {
-  if (!permKey) return [];
+  if (!permKey || isSuperAdminOnlyPerm(permKey)) return [];
   const key = String(permKey).trim();
   return PERMISSION_BUNDLES.filter(b => b.perms.includes(key));
 }
@@ -220,7 +222,7 @@ function analyzeMissingBundlePerms(selectedKeys, ownedKeys, pendingKeys) {
   for (const bundle of PERMISSION_BUNDLES) {
     const selectedInBundle = bundle.perms.filter(pk => selected.has(pk));
     if (selectedInBundle.length === 0) continue;
-    const missingPerms = bundle.perms.filter(pk => !selected.has(pk) && !owned.has(pk) && !pending.has(pk));
+    const missingPerms = bundle.perms.filter(pk => !isSuperAdminOnlyPerm(pk) && !selected.has(pk) && !owned.has(pk) && !pending.has(pk));
     if (missingPerms.length === 0) continue;
     recommendations.push({
       key: bundle.key,

@@ -2,6 +2,24 @@
 
 > 详细版本历史见 [README.md](./README.md)「近期版本历史」章节。
 
+## v2027.01.02-1 (2027-01-02)
+
+**权限管理优化：系统设置与运维权限（`settings.manage` / `data.manage` / `projects.deploy`）严格收口为仅超级管理员默认拥有，禁止申请与授予非超管**
+
+- **核心安全与种子层**：
+  - `server/core/security/auth.js` 新增并导出 `SUPER_ADMIN_ONLY_PERMS`、`isSuperAdminOnlyPerm()`；`hasPermKey()` 阻断 `.*`/`.manage`/`.all` 通配与上位权限穿透；`getUserPermKeys()` 过滤非超管残留记录；`hasPermission` / `hasAnyPermission` / `hasFrontendPermission` / `userCanAccess` 强制仅 `super_admin` 放行；`renderNoPermission()` 透传 `canApply`。
+  - `server/core/security/api-auth.js` 在 `apiRequirePermission()` 与 `apiRequireFrontendPermission()` 中强制拦截非超管访问超管专属权限（HTTP `403`）。
+  - `server/core/db/db-seed.js` 更新 3 项权限描述并在启动时幂等清理非超管名下残留授权、将历史 `pending` 申请自动置为 `rejected`。
+- **前台申请、权限组与无权限页**：
+  - `server/features/permissions/permission-groups.js` 从 `projects_devops` 移除 `projects.deploy`，`getBundlesForPerm()` / `analyzeMissingBundlePerms()` 自动忽略超管专属项。
+  - `server/features/permissions/permission-applications.routes.js` 与 `views/frontend/permission-apply.ejs` 对非超管隐藏超管专属卡片、`?perm=` 跳转展示不可申请横幅，单个/批量申请接口强制返回 `403`；`views/frontend/no-permission.ejs` 在 `canApply === false` 时隐藏「一键申请此权限」按钮。
+- **后台管理、侧边栏、项目管理与 API v1**：
+  - `server/features/admin/routes/permissions.js` 与 `views/admin/permissions.ejs` 标记 `👑 仅超管专属 · 禁止申请`，授权弹窗禁用对应复选框，并在 `grant` / `batch-grant` / `update-expiry` / 单个及批量 `approve` 中统一拦截。
+  - `views/admin/layout.ejs` 与 `server/features/admin/routes/index.js` 将「系统与运维」分组（系统设置/备份管理）收口为仅超管可见并移除非超管落地页跳转。
+  - `server/features/projects/projects.routes.js` 收紧 `canDeployProjects()` 为仅 `super_admin`（阻断 `projects.manage` 隐式穿透部署）。
+  - `server/peripheral/api-v1/admin-system.js` 在 `GET /users/:id/permissions` 返回 `super_admin_only`，`PUT /users/:id/permissions` 拒绝为非超管写入超管专属权限（`403`）。
+- **测试与质量门禁**：新增 `tests/super-admin-only-perms.test.js`；`npm test` 170/170 通过（30 个测试文件）、ESLint 0 Errors、严格服务端/脚手架 `no-unused-vars` & `no-undef` 0 Errors。
+
 ## v2026.12.30-3 (2026-12-30)
 
 **安全加固：第二轮外部复查 P0–P2 全量闭环（统一构建/运行隔离、保留环境变量阻断、流式上传限额、`/share` CSP 收紧、安全默认脚手架）与 HTTP 回归测试**

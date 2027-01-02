@@ -100,9 +100,7 @@ router.get('/', (req, res, next) => {
       ['prompts.manage', '/admin/prompts'],
       ['pages.manage', '/admin/pages'],
       ['spreadsheet.manage', '/admin/spreadsheets'],
-      ['shares.manage', '/admin/shares'],
-      ['settings.manage', '/admin/settings/basic'],
-      ['data.manage', '/admin/backup']
+      ['shares.manage', '/admin/shares']
     ];
     for (const [pk, dest] of landingOrder) {
       if (hasPermKey(userPerms, pk)) {
