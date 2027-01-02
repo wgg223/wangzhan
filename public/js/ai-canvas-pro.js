@@ -180,7 +180,7 @@
     var dialog = document.createElement('div');
     dialog.className = 'acp-dialog';
     dialog.innerHTML =
-      '<div class="acp-head"><h3 class="acp-title"> 主流工作流模板库</h3>' +
+      '<div class="acp-head"><h3 class="acp-title">主流工作流模板库</h3>' +
       '<button type="button" class="acp-close" aria-label="关闭">×</button></div>' +
       '<div class="acp-body"><div class="acp-tpl-grid"></div></div>';
     mask.appendChild(dialog);

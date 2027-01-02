@@ -646,7 +646,7 @@
       if (emailRegex.test(email)) {
         input.style.borderColor = '#28a745';
         helpEl.style.color = '#28a745';
-        helpEl.textContent = ' 邮箱格式正确';
+        helpEl.textContent = '邮箱格式正确';
       } else {
         input.style.borderColor = '#dc3545';
         helpEl.style.color = '#dc3545';
@@ -1198,10 +1198,10 @@
       if (!confirm) { matchEl.textContent = ''; return; }
       
       if (pwd === confirm) {
-        matchEl.textContent = ' 密码匹配';
+        matchEl.textContent = '密码匹配';
         matchEl.style.color = '#16a34a';
       } else {
-        matchEl.textContent = ' 密码不匹配';
+        matchEl.textContent = '密码不匹配';
         matchEl.style.color = '#ef4444';
       }
     }

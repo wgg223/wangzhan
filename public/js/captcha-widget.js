@@ -232,7 +232,7 @@
           submitting = false;
           if (data && data.ok) {
             verified = true;
-            setStatus(' 安全验证已通过', 'is-success');
+            setStatus('安全验证已通过', 'is-success');
             if (typeof opts.onVerified === 'function') {
               opts.onVerified(data);
             }

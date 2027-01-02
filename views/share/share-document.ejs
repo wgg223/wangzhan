@@ -240,7 +240,7 @@
           });
           bar.querySelector('#drOutline').addEventListener('click', function () {
             state.outline = !state.outline;
-            this.textContent = ' 大纲：' + (state.outline ? '开' : '关');
+            this.textContent = '大纲：' + (state.outline ? '开' : '关');
             var side = document.getElementById('drSide');
             // 显式写 block：窄屏样式里 .dl-side 默认 display:none，空串盖不住它
             if (side) side.style.display = state.outline ? 'block' : 'none';

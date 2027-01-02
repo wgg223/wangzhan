@@ -98,7 +98,7 @@
     }).catch(function (err) {
       toast(err.message || '生成失败', 'error');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = ' 一句话生成完整卡'; }
+      if (btn) { btn.disabled = false; btn.textContent = '一句话生成完整卡'; }
     });
   }
 
@@ -119,7 +119,7 @@
     }).catch(function (err) {
       toast(err.message || '改卡失败', 'error');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = ' AI 局部改卡 (Diff)'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'AI 局部改卡 (Diff)'; }
     });
   }
 
@@ -311,7 +311,7 @@
     }).catch(function (err) {
       toast(err.message || '提炼失败', 'error');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = ' 提炼对话为小说章节'; }
+      if (btn) { btn.disabled = false; btn.textContent = '提炼对话为小说章节'; }
     });
   }
 
@@ -340,7 +340,7 @@
       }
       toast('已生成 16 位提取码：' + d.pack_code, 'success');
     }).finally(function () {
-      if (btn) { btn.disabled = false; btn.textContent = ' 生成 16 位提取码'; }
+      if (btn) { btn.disabled = false; btn.textContent = '生成 16 位提取码'; }
     });
   }
 

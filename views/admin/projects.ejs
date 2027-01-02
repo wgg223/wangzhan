@@ -135,7 +135,7 @@ function switchPmAdminTab(name, btn) {
           var approveBtn = document.createElement('button');
           approveBtn.type = 'button';
           approveBtn.className = 'btn btn-small';
-          approveBtn.textContent = ' 通过展示';
+          approveBtn.textContent = '通过展示';
           approveBtn.addEventListener('click', function () { reviewShowcase(p.id, 'approve'); });
           tdAct.appendChild(approveBtn);
         }
@@ -143,7 +143,7 @@ function switchPmAdminTab(name, btn) {
           var rejectBtn = document.createElement('button');
           rejectBtn.type = 'button';
           rejectBtn.className = 'btn btn-small btn-warning';
-          rejectBtn.textContent = ' 驳回';
+          rejectBtn.textContent = '驳回';
           rejectBtn.addEventListener('click', function () { reviewShowcase(p.id, 'reject'); });
           tdAct.appendChild(rejectBtn);
         }
@@ -151,7 +151,7 @@ function switchPmAdminTab(name, btn) {
           var offBtn = document.createElement('button');
           offBtn.type = 'button';
           offBtn.className = 'btn btn-small btn-warning';
-          offBtn.textContent = ' 下架';
+          offBtn.textContent = '下架';
           offBtn.addEventListener('click', function () { reviewShowcase(p.id, 'offline'); });
           tdAct.appendChild(offBtn);
         }
@@ -160,7 +160,7 @@ function switchPmAdminTab(name, btn) {
       var delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn btn-small btn-danger';
-      delBtn.textContent = ' 删除';
+      delBtn.textContent = '删除';
       delBtn.addEventListener('click', function () { deleteCollabProject(p.id, p.name, delBtn); });
       tdAct.appendChild(delBtn);
 
@@ -198,7 +198,7 @@ function switchPmAdminTab(name, btn) {
           setStatus(' ' + ((res && res.error) || '审批失败'));
         }
       })
-      .catch(function () { setStatus(' 网络错误'); });
+      .catch(function () { setStatus('网络错误'); });
   }
 
   function deleteCollabProject(id, name, btn) {
@@ -207,7 +207,7 @@ function switchPmAdminTab(name, btn) {
       btn.textContent = '确认删除？';
       setStatus('再次点击「确认删除？」将永久删除协作项目「' + name + '」');
       setTimeout(function () {
-        if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = ' 删除'; }
+        if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '删除'; }
       }, 6000);
       return;
     }
@@ -221,18 +221,18 @@ function switchPmAdminTab(name, btn) {
       .then(function (r) { return r.json().catch(function () { return { success: false, error: 'HTTP ' + r.status }; }); })
       .then(function (res) {
         if (res && res.success) {
-          setStatus(' 已删除协作项目「' + name + '」');
+          setStatus('已删除协作项目「' + name + '」');
           loadCollabProjects();
         } else {
           btn.disabled = false;
-          btn.textContent = ' 删除';
+          btn.textContent = '删除';
           setStatus(' ' + ((res && res.error) || '删除失败'));
         }
       })
       .catch(function () {
         btn.disabled = false;
-        btn.textContent = ' 删除';
-        setStatus(' 网络错误');
+        btn.textContent = '删除';
+        setStatus('网络错误');
       });
   }
 
@@ -1015,7 +1015,7 @@ function executeProjectReset() {
 // ============ 模块快照备份与还原 ============
 function openSnapshotModal(projectId, projectName) {
   currentSnapshotProjectId = projectId;
-  document.getElementById('snapshot-modal-title').textContent = ' 快照备份与还原 · ' + (projectName || projectId);
+  document.getElementById('snapshot-modal-title').textContent = '快照备份与还原 · ' + (projectName || projectId);
   document.getElementById('snapshot-label-input').value = '';
   setModalStatus('snapshot-modal-status', '');
   var modal = document.getElementById('snapshot-modal');
@@ -1158,7 +1158,7 @@ function deployProject(projectId, projectName, btn) {
     btn.textContent = '确认部署？';
     notifyMsg('再次点击「确认部署？」将拉取「' + projectName + '」最新代码并按预设构建/启动', 'info');
     setTimeout(function() {
-      if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = ' 部署'; }
+      if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = '部署'; }
     }, 6000);
     return;
   }
@@ -1247,7 +1247,7 @@ function toggleSysHomeShowcase(projectId, btn) {
 
 function openSysLogModal(projectId, projectName) {
   currentSysLogProjectId = projectId;
-  document.getElementById('sys-log-modal-title').textContent = ' 运行与部署日志 · ' + (projectName || projectId);
+  document.getElementById('sys-log-modal-title').textContent = '运行与部署日志 · ' + (projectName || projectId);
   var modal = document.getElementById('sys-log-modal');
   modal.style.display = 'flex';
   modal.classList.add('active');

@@ -970,7 +970,7 @@ function saveAiKey(providerKey) {
     if (json.success) {
       showToast(json.message, 'success');
       input.value = '';
-      document.getElementById('keyStatus-' + providerKey).textContent = ' 已配置我的 Key（优先使用）';
+      document.getElementById('keyStatus-' + providerKey).textContent = '已配置我的 Key（优先使用）';
       document.getElementById('keyClear-' + providerKey).style.display = '';
     } else {
       showToast(json.error || '保存失败', 'error');

@@ -243,7 +243,7 @@ function saveProject() {
   var githubUrl = document.getElementById('project-github-url').value.trim();
 
   if (!name) {
-    alert(' 请输入项目名称');
+    alert('请输入项目名称');
     document.getElementById('project-name').focus();
     return;
   }
@@ -292,22 +292,22 @@ function saveProject() {
       } else {
         alert(' ' + (data.error || '更新失败'));
         btn.disabled = false;
-        btn.textContent = ' 保存修改';
+        btn.textContent = '保存修改';
       }
     })
     .catch(function(err) {
-      alert(' 网络错误: ' + err.message);
+      alert('网络错误: ' + err.message);
       btn.disabled = false;
-      btn.textContent = ' 保存修改';
+      btn.textContent = '保存修改';
     });
   } else {
     // 创建项目
     var id = document.getElementById('project-id').value.trim();
     if (!id) {
-      alert(' 请输入项目ID');
+      alert('请输入项目ID');
       document.getElementById('project-id').focus();
       btn.disabled = false;
-      btn.textContent = ' 创建项目';
+      btn.textContent = '创建项目';
       return;
     }
 
@@ -329,13 +329,13 @@ function saveProject() {
       } else {
         alert(' ' + (data.error || '创建失败'));
         btn.disabled = false;
-        btn.textContent = ' 创建项目';
+        btn.textContent = '创建项目';
       }
     })
     .catch(function(err) {
-      alert(' 网络错误: ' + err.message);
+      alert('网络错误: ' + err.message);
       btn.disabled = false;
-      btn.textContent = ' 创建项目';
+      btn.textContent = '创建项目';
     });
   }
 }
@@ -362,7 +362,7 @@ function deleteProject() {
     }
   })
   .catch(function(err) {
-    alert(' 网络错误: ' + err.message);
+    alert('网络错误: ' + err.message);
   });
 }
 </script>

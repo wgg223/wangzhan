@@ -844,12 +844,12 @@
           if (lat) { lat.textContent = ms != null ? (' ' + ms + 'ms') : ' 可用'; lat.style.color = '#059669'; }
           aiToast('模型 #' + id + ' 连接成功' + (ms != null ? '（' + ms + 'ms）' : ''), 'success');
         } else {
-          if (lat) { lat.textContent = ' 失败'; lat.style.color = '#dc2626'; }
+          if (lat) { lat.textContent = '失败'; lat.style.color = '#dc2626'; }
           aiToast(json.error || '测试失败', 'error');
         }
       })
       .catch(function (err) {
-        if (lat) { lat.textContent = ' 失败'; lat.style.color = '#dc2626'; }
+        if (lat) { lat.textContent = '失败'; lat.style.color = '#dc2626'; }
         aiToast((err && err.message) || '测试失败', 'error');
       })
       .then(function () { if (btn) { btn.disabled = false; btn.textContent = '测试'; } });

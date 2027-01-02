@@ -154,6 +154,46 @@ textarea,
   opacity: 0.45;
 }
 
+/* 5.5 极简线性 SVG 图标基类（Monochrome currentColor stroke） */
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -0.15em;
+}
+
+.ui-icon--xs {
+  width: 13px;
+  height: 13px;
+}
+
+.ui-icon--sm {
+  width: 14px;
+  height: 14px;
+}
+
+.ui-icon--md {
+  width: 18px;
+  height: 18px;
+}
+
+.ui-icon--lg {
+  width: 20px;
+  height: 20px;
+}
+
+.ui-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* 6. 全局极简 Toast 反馈（仅在尝试操作时按需弹出） */
 .ui-toast-stack {
   position: fixed;

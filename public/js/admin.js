@@ -165,6 +165,49 @@ document.addEventListener('click', function(event) {
   var GROUPS_KEY = 'admin_nav_collapsed_groups';
   var PINNED_KEY = 'admin_nav_pinned';
 
+  var ADMIN_SVG_PATHS = {
+    'dashboard': '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+    'chart': '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+    'list': '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+    'server': '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>',
+    'file': '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+    'edit': '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+    'book': '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+    'message': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    'sparkles': '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>',
+    'image': '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+    'bot': '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+    'table': '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+    'music': '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    'mail': '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+    'gallery': '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/>',
+    'link': '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+    'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    'shield': '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    'check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    'key': '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+    'settings': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    'palette': '<circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+    'refresh': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    'database': '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+    'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    'box': '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+    'alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+    'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+    'moon': '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    'sliders': '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>',
+    'external': '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+    'bell': '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+    'pin': '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>',
+    'pin-off': '<line x1="2" y1="2" x2="22" y2="22"/><line x1="12" y1="17" x2="12" y2="22"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76"/><path d="M15 9.34V6h1a2 2 0 0 0 0-4H7.89"/>',
+    'dot': '<circle cx="12" cy="12" r="3"/>'
+  };
+
+  function renderSvgIcon(name, cls) {
+    var body = ADMIN_SVG_PATHS[name] || ADMIN_SVG_PATHS.dot;
+    return '<svg class="' + (cls || 'ui-icon') + '" viewBox="0 0 24 24" aria-hidden="true">' + body + '</svg>';
+  }
+
   function getBootNav() {
     var b = window.__THEME_BOOTSTRAP__ || {};
     return (b.user && b.user.adminNav) ? b.user.adminNav : null;
@@ -250,7 +293,7 @@ document.addEventListener('click', function(event) {
     if (quickThemeBtn) {
       var updateIcon = function() {
         var isDark = root.getAttribute('data-theme') === 'dark';
-        quickThemeBtn.textContent = isDark ? '' : '';
+        quickThemeBtn.innerHTML = renderSvgIcon(isDark ? 'sun' : 'moon', 'ui-icon');
         quickThemeBtn.title = isDark ? '切换为浅色模式' : '切换为深色模式';
       };
       updateIcon();
@@ -313,12 +356,13 @@ document.addEventListener('click', function(event) {
         a.href = href;
         if (meta.active) a.className = 'active';
         a.title = meta.label;
-        a.innerHTML = '<span class="nav-txt">' + escapeHtml(meta.label) + '</span>';
+        a.innerHTML = '<span class="nav-ico">' + renderSvgIcon(meta.icon) + '</span><span class="nav-txt">' + escapeHtml(meta.label) + '</span>';
         var unpin = document.createElement('button');
         unpin.type = 'button';
         unpin.className = 'nav-pin-btn is-pinned';
-        unpin.textContent = '×';
+        unpin.innerHTML = renderSvgIcon('pin-off', 'ui-icon ui-icon--xs');
         unpin.title = '取消收藏';
+        unpin.setAttribute('aria-label', '取消收藏');
         unpin.addEventListener('click', function(e) {
           e.preventDefault();
           e.stopPropagation();
@@ -336,8 +380,9 @@ document.addEventListener('click', function(event) {
         var h = starBtns[s].getAttribute('data-pin-href');
         var isPin = pinned.indexOf(h) !== -1;
         starBtns[s].classList.toggle('is-pinned', isPin);
-        starBtns[s].textContent = isPin ? '已钉' : '钉';
+        starBtns[s].innerHTML = renderSvgIcon(isPin ? 'pin-off' : 'pin', 'ui-icon ui-icon--xs');
         starBtns[s].title = isPin ? '取消收藏' : '置顶到常用收藏';
+        starBtns[s].setAttribute('aria-label', isPin ? '取消收藏' : '置顶到常用收藏');
       }
     }
 
@@ -355,7 +400,7 @@ document.addEventListener('click', function(event) {
       (function(a) {
         var href = a.getAttribute('href');
         var label = a.getAttribute('data-nav-label') || a.textContent.trim();
-        var icon = '';
+        var icon = a.getAttribute('data-nav-icon') || 'dot';
         a.title = label;
         if (href && /^\/(admin|permissions)(\/[\w\-/]*)?$/.test(href)) {
           linkMetaMap[href] = { label: label, icon: icon, active: a.classList.contains('active') };
@@ -365,8 +410,9 @@ document.addEventListener('click', function(event) {
             pin.type = 'button';
             pin.className = 'nav-pin-btn';
             pin.setAttribute('data-pin-href', href);
-            pin.textContent = '钉';
+            pin.innerHTML = renderSvgIcon('pin', 'ui-icon ui-icon--xs');
             pin.title = '置顶到常用收藏';
+            pin.setAttribute('aria-label', '置顶到常用收藏');
             pin.addEventListener('click', function(e) {
               e.preventDefault();
               e.stopPropagation();
@@ -420,7 +466,7 @@ document.addEventListener('click', function(event) {
       var grp = a.closest('.nav-group');
       var grpEl = grp ? grp.querySelector('.nav-group-title span') : null;
       items.push({
-        icon: '',
+        icon: a.getAttribute('data-nav-icon') || 'dot',
         title: a.getAttribute('data-nav-label') || a.textContent.trim(),
         group: grpEl ? grpEl.textContent.trim() : '导航',
         href: a.getAttribute('href')
@@ -429,13 +475,13 @@ document.addEventListener('click', function(event) {
     // 补充系统设置各子 Tab 快捷跳转
     if (document.querySelector('a[href="/admin/settings/basic"]')) {
       var extraSettings = [
-        { icon: '', title: '基础与备案设置', group: '系统设置', href: '/admin/settings/basic' },
-        { icon: '', title: '外观与主题工坊', group: '系统设置', href: '/admin/settings/appearance' },
-        { icon: '', title: '邮件 SMTP 配置', group: '系统设置', href: '/admin/settings/smtp' },
-        { icon: '', title: '第三方登录 OAuth', group: '系统设置', href: '/admin/settings/oauth' },
-        { icon: '', title: '协议与隐私政策', group: '系统设置', href: '/admin/settings/agreement' },
-        { icon: '', title: '弹窗通知设置', group: '系统设置', href: '/admin/settings/popup' },
-        { icon: '', title: 'CDN 与高级总览', group: '系统设置', href: '/admin/settings' }
+        { icon: 'settings', title: '基础与备案设置', group: '系统设置', href: '/admin/settings/basic' },
+        { icon: 'palette', title: '外观与主题工坊', group: '系统设置', href: '/admin/settings/appearance' },
+        { icon: 'mail', title: '邮件 SMTP 配置', group: '系统设置', href: '/admin/settings/smtp' },
+        { icon: 'key', title: '第三方登录 OAuth', group: '系统设置', href: '/admin/settings/oauth' },
+        { icon: 'file', title: '协议与隐私政策', group: '系统设置', href: '/admin/settings/agreement' },
+        { icon: 'bell', title: '弹窗通知设置', group: '系统设置', href: '/admin/settings/popup' },
+        { icon: 'server', title: 'CDN 与高级总览', group: '系统设置', href: '/admin/settings' }
       ];
       extraSettings.forEach(function(es) {
         if (!items.some(function(it) { return it.href === es.href; })) items.push(es);
@@ -443,19 +489,19 @@ document.addEventListener('click', function(event) {
     }
     // 快捷动作
     items.push({
-      icon: '',
+      icon: 'moon',
       title: '切换浅色 / 深色模式',
       group: '快捷操作',
       action: function() { if (window.SiteTheme) window.SiteTheme.toggleMode(); }
     });
     items.push({
-      icon: '',
+      icon: 'sliders',
       title: '打开个人外观自定义抽屉',
       group: '快捷操作',
       action: function() { if (window.SiteTheme) window.SiteTheme.openDrawer(); }
     });
     items.push({
-      icon: '↗',
+      icon: 'external',
       title: '打开前台网站',
       group: '快捷操作',
       href: '/'
@@ -476,7 +522,7 @@ document.addEventListener('click', function(event) {
       filtered.forEach(function(it, idx) {
         var li = document.createElement('li');
         li.className = 'admin-cmd-item' + (idx === activeIdx ? ' is-selected' : '');
-        li.innerHTML = '<span class="cmd-ico">' + it.icon + '</span>'
+        li.innerHTML = '<span class="cmd-ico">' + renderSvgIcon(it.icon) + '</span>'
           + '<span class="cmd-title">' + escapeHtml(it.title) + '</span>'
           + '<span class="cmd-group">' + escapeHtml(it.group) + '</span>';
         li.addEventListener('mouseenter', function() {

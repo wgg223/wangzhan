@@ -485,7 +485,7 @@ function importCuratedPrompts() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': CSRF_TOKEN }
   }).then(function(r) { return r.json(); }).then(function(data) {
-    if (btn) { btn.disabled = false; btn.textContent = ' 导入精选词库 (36条)'; }
+    if (btn) { btn.disabled = false; btn.textContent = '导入精选词库 (36条)'; }
     if (data.success) {
       alert(data.message || '导入完成');
       location.reload();
@@ -493,7 +493,7 @@ function importCuratedPrompts() {
       alert(data.error || '导入失败');
     }
   }).catch(function() {
-    if (btn) { btn.disabled = false; btn.textContent = ' 导入精选词库 (36条)'; }
+    if (btn) { btn.disabled = false; btn.textContent = '导入精选词库 (36条)'; }
     alert('网络错误，请重试');
   });
 }

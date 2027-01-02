@@ -432,7 +432,7 @@ document.addEventListener('DOMContentLoaded', function() {
         body: JSON.stringify(payload)
       }, 60000).then(function(json) {
         btn.disabled = false;
-        btn.textContent = ' 保存';
+        btn.textContent = '保存';
         if (json.success) {
           showToast(json.message + (json.modelsFetched ? '，已同步当前 Key 的可用模型' : '')
             + (json.balance && json.balance.label ? '，余额 ' + json.balance.label : ''), 'success');
@@ -452,7 +452,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
       }).catch(function() {
         btn.disabled = false;
-        btn.textContent = ' 保存';
+        btn.textContent = '保存';
         showToast('保存请求失败', 'error');
       });
     });

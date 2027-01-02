@@ -4,7 +4,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，采用 **底层依赖层（Core）— 功能代码层（Features）— 外围接入层（Peripheral）** 三层解耦框架构建，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同）、细粒度 RBAC 权限审批、全站手机端适配以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2027.01.02-2** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
+> 当前版本：**v2027.01.02-3** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
 
 ---
 
@@ -192,6 +192,7 @@ npm run security:audit        # 依赖安全审计（CI 执行 npm audit --omit=
 
 ## 近期版本历史
 
+- **v2027.01.02-3**：全站极简线性 SVG 图标体系升级与交互精修：新增零外部依赖的 Monochrome 内联 `.ui-icon` 基类并恢复后台侧边栏展开/折叠态图标位；前台顶栏与移动端底部导航全部升级为语义化线性 SVG（修正私信误标与底栏重复文字），清理 4 个遗留彩虹/粉紫渐变弹窗；后台侧边栏、顶栏、常用收藏、图钉与 `Ctrl+K` 命令面板完成图标闭环并修复明暗切换按钮空白；批量清理 30 个文件 91 处前导空格 UI 文案，修复 `presentation-editor.js` 属性粘连；`permission-apply.ejs` 搜索框增加 SVG 放大镜并将 11 处 `alert()` 升级为 Toast；108/108 EJS 编译、37/37 JS 语法、170/170 测试通过、ESLint 0 错误。
 - **v2027.01.02-2**：全站大厂极简风格重构（选项 2，极致纯文字风格）：升级 `admin.css` / `style.css` / `smooth-controls.css`（清除粉紫与彩虹渐变表头及粗左边框、新增全局极简 Toast 与 `.status-dot`）；清除全部 `views/` 装饰性 Emoji（1,063 → 0，108/108 EJS 编译通过）与 `public/js/` 装饰性 Emoji（361 → 15）；删除权限申请与后台常驻说教式说明横幅，改为仅尝试操作时按需 Toast 反馈；170/170 测试通过、ESLint 0 错误。
 - **v2027.01.02-1**：权限管理收口（方案 A，严格超级管理员专属）：将 `settings.manage`、`data.manage`、`projects.deploy` 纳入 `SUPER_ADMIN_ONLY_PERMS`，禁止前台申请与向非超管授予、拦截通配符/上位权限穿透、收口后台「系统与运维」侧边栏与 `projects.routes.js` 部署门控、启动幂等清理非超管存量授权与历史待审申请；新增 `tests/super-admin-only-perms.test.js`，170/170 测试通过、ESLint 0 错误。
 - **v2026.12.30-3**：完成第二轮外部复查全部 P0–P2 修复（`devops.service.js` 与 `sys-runtime.service.js` 统一收口 `runIsolatedCommandAsync`、双层阻断 `PATH`/`NODE_OPTIONS`/`LD_*`/`GIT_*` 等保留环境变量、收紧 `isOsIsolationConfigured()` 校验非自身 UID 与真实容器信号；小说批量上传改为 `createBoundedDiskStorage` 流式实时总量限制 + `Content-Length` 预检；从 `OFFICE_EVAL_PREFIXES` 移除 `/share`；`scripts/new-feature.js` 默认生成带登录/权限/CSRF 校验的安全路由；新增 `tests/split-routes-auth.test.js` 真实 HTTP 回归测试），168/168 测试通过、ESLint 0 错误。

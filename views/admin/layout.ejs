@@ -104,6 +104,48 @@
   var _showBackupMenu = _isSuper;
   var _siteName = (typeof settings !== 'undefined' && settings && settings.site_name) ? settings.site_name : 'this web';
   var _siteLogo = (typeof settings !== 'undefined' && settings && settings.logo) ? settings.logo : '';
+  function adminSvg(name, cls) {
+    var paths = {
+      'dashboard': '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+      'chart': '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+      'list': '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+      'server': '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>',
+      'file': '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+      'edit': '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+      'book': '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+      'message': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+      'sparkles': '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>',
+      'image': '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+      'bot': '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+      'table': '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+      'music': '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+      'mail': '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      'gallery': '<path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/><circle cx="12" cy="8" r="2"/><rect width="16" height="16" x="6" y="2" rx="2"/>',
+      'link': '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+      'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+      'shield': '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+      'check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      'key': '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+      'settings': '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+      'palette': '<circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+      'refresh': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+      'database': '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+      'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+      'box': '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+      'alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+      'user': '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+      'external': '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+      'logout': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+      'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>',
+      'menu': '<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/>',
+      'search': '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+      'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      'moon': '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      'sliders': '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>',
+      'bell': '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
+    };
+    return '<svg class="' + (cls || 'ui-icon') + '" viewBox="0 0 24 24" aria-hidden="true">' + (paths[name] || '') + '</svg>';
+  }
 %>
 <div class="admin-container">
   <div class="admin-sidebar-backdrop" id="adminSidebarBackdrop" aria-hidden="true"></div>
@@ -117,7 +159,7 @@
         <% } %>
         <span class="sidebar-brand-text"><%= _siteName %></span>
       </a>
-      <button type="button" class="sidebar-collapse-btn" id="adminSidebarCollapseBtn" title="收起/展开侧边栏" aria-label="收起或展开侧边栏">⇄</button>
+      <button type="button" class="sidebar-collapse-btn ui-icon-btn" id="adminSidebarCollapseBtn" title="收起/展开侧边栏" aria-label="收起或展开侧边栏"><%- adminSvg('panel-left', 'ui-icon') %></button>
     </div>
 
     <div class="sidebar-user">
@@ -146,14 +188,14 @@
         </p>
         <ul>
           <% if (_isSuper) { %>
-          <li><a href="/admin" data-nav-label="仪表盘" data-nav-icon="" class="<%= isActive('/admin') ? 'active' : '' %>"><span class="nav-ico">统计</span><span class="nav-txt">仪表盘</span></a></li>
+          <li><a href="/admin" data-nav-label="仪表盘" data-nav-icon="dashboard" class="<%= isActive('/admin') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('dashboard') %></span><span class="nav-txt">仪表盘</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'site_stats.view')) { %>
-          <li><a href="/admin/site-stats" data-nav-label="站点统计" data-nav-icon="" class="<%= isActive('/admin/site-stats') ? 'active' : '' %>"><span class="nav-ico">趋势</span><span class="nav-txt">站点统计</span></a></li>
+          <li><a href="/admin/site-stats" data-nav-label="站点统计" data-nav-icon="chart" class="<%= isActive('/admin/site-stats') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('chart') %></span><span class="nav-txt">站点统计</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/activity-logs" data-nav-label="操作日志" data-nav-icon="" class="<%= isActive('/admin/activity-logs') ? 'active' : '' %>"><span class="nav-ico">复制</span><span class="nav-txt">操作日志</span></a></li>
-          <li><a href="/admin/server-logs" data-nav-label="服务器日志" data-nav-icon="" class="<%= isActive('/admin/server-logs') ? 'active' : '' %>"><span class="nav-ico">系统</span><span class="nav-txt">服务器日志</span></a></li>
+          <li><a href="/admin/activity-logs" data-nav-label="操作日志" data-nav-icon="list" class="<%= isActive('/admin/activity-logs') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('list') %></span><span class="nav-txt">操作日志</span></a></li>
+          <li><a href="/admin/server-logs" data-nav-label="服务器日志" data-nav-icon="server" class="<%= isActive('/admin/server-logs') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('server') %></span><span class="nav-txt">服务器日志</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -167,31 +209,31 @@
         </p>
         <ul>
           <% if (hasPerm(_permsList, 'pages.manage')) { %>
-          <li><a href="/admin/pages" data-nav-label="页面管理" data-nav-icon="" class="<%= isActive('/admin/pages') ? 'active' : '' %>"><span class="nav-ico">文档</span><span class="nav-txt">页面管理</span></a></li>
+          <li><a href="/admin/pages" data-nav-label="页面管理" data-nav-icon="file" class="<%= isActive('/admin/pages') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('file') %></span><span class="nav-txt">页面管理</span></a></li>
           <% } %>
           <% if (_showArticlesMenu) { %>
-          <li><a href="/admin/articles" data-nav-label="文章管理" data-nav-icon="" class="<%= isActive('/admin/articles') ? 'active' : '' %>"><span class="nav-ico">笔记</span><span class="nav-txt">文章管理</span></a></li>
+          <li><a href="/admin/articles" data-nav-label="文章管理" data-nav-icon="edit" class="<%= isActive('/admin/articles') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('edit') %></span><span class="nav-txt">文章管理</span></a></li>
           <% } %>
           <% if (_showNovelsMenu) { %>
-          <li><a href="/admin/novels" data-nav-label="小说管理" data-nav-icon="" class="<%= isActive('/admin/novels') ? 'active' : '' %>"><span class="nav-ico">书库</span><span class="nav-txt">小说管理</span></a></li>
+          <li><a href="/admin/novels" data-nav-label="小说管理" data-nav-icon="book" class="<%= isActive('/admin/novels') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('book') %></span><span class="nav-txt">小说管理</span></a></li>
           <% } %>
           <% if (_showCommentsMenu) { %>
-          <li><a href="/admin/comments" data-nav-label="评论管理" data-nav-icon="" class="<%= isActive('/admin/comments') ? 'active' : '' %>"><span class="nav-ico">评论</span><span class="nav-txt">评论管理</span></a></li>
+          <li><a href="/admin/comments" data-nav-label="评论管理" data-nav-icon="message" class="<%= isActive('/admin/comments') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('message') %></span><span class="nav-txt">评论管理</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'prompts.view') || hasPerm(_permsList, 'prompts.manage')) { %>
-          <li><a href="/admin/prompts" data-nav-label="AI 提示词" data-nav-icon="" class="<%= isActive('/admin/prompts') ? 'active' : '' %>"><span class="nav-ico">生成</span><span class="nav-txt">AI 提示词</span></a></li>
+          <li><a href="/admin/prompts" data-nav-label="AI 提示词" data-nav-icon="sparkles" class="<%= isActive('/admin/prompts') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('sparkles') %></span><span class="nav-txt">AI 提示词</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'imagegen.manage')) { %>
-          <li><a href="/admin/ai-image" data-nav-label="AI 生图" data-nav-icon="" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>"><span class="nav-ico">外观</span><span class="nav-txt">AI 生图</span></a></li>
+          <li><a href="/admin/ai-image" data-nav-label="AI 生图" data-nav-icon="image" class="<%= isActive('/admin/ai-image') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('image') %></span><span class="nav-txt">AI 生图</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'aichat.manage')) { %>
-          <li><a href="/admin/ai-chat" data-nav-label="AI 聊天" data-nav-icon="" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>"><span class="nav-ico">AI</span><span class="nav-txt">AI 聊天</span></a></li>
+          <li><a href="/admin/ai-chat" data-nav-label="AI 聊天" data-nav-icon="bot" class="<%= isActive('/admin/ai-chat') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('bot') %></span><span class="nav-txt">AI 聊天</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'spreadsheet.manage')) { %>
-          <li><a href="/admin/spreadsheets" data-nav-label="在线 Office" data-nav-icon="" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>"><span class="nav-txt">在线 Office</span></a></li>
+          <li><a href="/admin/spreadsheets" data-nav-label="在线 Office" data-nav-icon="table" class="<%= isActive('/admin/spreadsheets') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('table') %></span><span class="nav-txt">在线 Office</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/music" data-nav-label="音乐播放" data-nav-icon="" class="<%= isActive('/admin/music') ? 'active' : '' %>"><span class="nav-ico">音乐</span><span class="nav-txt">音乐播放</span></a></li>
+          <li><a href="/admin/music" data-nav-label="音乐播放" data-nav-icon="music" class="<%= isActive('/admin/music') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('music') %></span><span class="nav-txt">音乐播放</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -205,13 +247,13 @@
         </p>
         <ul>
           <% if (hasPerm(_permsList, 'messages.manage')) { %>
-          <li><a href="/admin/messages" data-nav-label="站内信" data-nav-icon="" class="<%= isActive('/admin/messages') ? 'active' : '' %>"><span class="nav-ico">站内信</span><span class="nav-txt">站内信</span></a></li>
+          <li><a href="/admin/messages" data-nav-label="站内信" data-nav-icon="mail" class="<%= isActive('/admin/messages') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('mail') %></span><span class="nav-txt">站内信</span></a></li>
           <% } %>
           <% if (_showImageShareMenu) { %>
-          <li><a href="/admin/image-share" data-nav-label="图片分享" data-nav-icon="" class="<%= isActive('/admin/image-share') ? 'active' : '' %>"><span class="nav-ico">图片</span><span class="nav-txt">图片分享</span></a></li>
+          <li><a href="/admin/image-share" data-nav-label="图片分享" data-nav-icon="gallery" class="<%= isActive('/admin/image-share') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('gallery') %></span><span class="nav-txt">图片分享</span></a></li>
           <% } %>
           <% if (hasPerm(_permsList, 'shares.manage')) { %>
-          <li><a href="/admin/shares" data-nav-label="分享管理" data-nav-icon="" class="<%= isActive('/admin/shares') ? 'active' : '' %>"><span class="nav-ico">链接</span><span class="nav-txt">分享管理</span></a></li>
+          <li><a href="/admin/shares" data-nav-label="分享管理" data-nav-icon="link" class="<%= isActive('/admin/shares') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('link') %></span><span class="nav-txt">分享管理</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -224,15 +266,15 @@
         </p>
         <ul>
           <% if (_showUsersMenu) { %>
-          <li><a href="/admin/users" data-nav-label="用户管理" data-nav-icon="" class="<%= isActive('/admin/users') ? 'active' : '' %>"><span class="nav-ico">成员</span><span class="nav-txt">用户管理</span></a></li>
+          <li><a href="/admin/users" data-nav-label="用户管理" data-nav-icon="users" class="<%= isActive('/admin/users') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('users') %></span><span class="nav-txt">用户管理</span></a></li>
           <% } %>
           <% if (_showPermissionsMenu) { %>
-          <li><a href="/admin/permissions" data-nav-label="权限管理" data-nav-icon="" class="<%= isActive('/admin/permissions') ? 'active' : '' %>"><span class="nav-ico">权限</span><span class="nav-txt">权限管理</span></a></li>
+          <li><a href="/admin/permissions" data-nav-label="权限管理" data-nav-icon="shield" class="<%= isActive('/admin/permissions') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('shield') %></span><span class="nav-txt">权限管理</span></a></li>
           <% } %>
           <% if (_showApprovalsMenu) { %>
-          <li><a href="/admin/my-approvals" data-nav-label="我的审批" data-nav-icon="" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>"><span class="nav-ico">完成</span><span class="nav-txt">我的审批</span></a></li>
+          <li><a href="/admin/my-approvals" data-nav-label="我的审批" data-nav-icon="check" class="<%= isActive('/admin/my-approvals') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('check') %></span><span class="nav-txt">我的审批</span></a></li>
           <% } %>
-          <li><a href="/permissions/apply" data-nav-label="权限申请" data-nav-icon="" class="<%= isActive('/permissions/apply') ? 'active' : '' %>"><span class="nav-ico">密钥</span><span class="nav-txt">权限申请</span></a></li>
+          <li><a href="/permissions/apply" data-nav-label="权限申请" data-nav-icon="key" class="<%= isActive('/permissions/apply') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('key') %></span><span class="nav-txt">权限申请</span></a></li>
         </ul>
       </div>
 
@@ -244,19 +286,19 @@
         </p>
         <ul>
           <% if (_showSettingsMenu) { %>
-          <li><a href="/admin/settings/basic" data-nav-label="系统设置" data-nav-icon="" class="<%= isActive('/admin/settings') ? 'active' : '' %>"><span class="nav-ico">设置</span><span class="nav-txt">系统设置</span></a></li>
-          <li><a href="/admin/settings/appearance" data-nav-label="外观与主题" data-nav-icon="" class="<%= isActive('/admin/settings/appearance') ? 'active' : '' %>"><span class="nav-ico">外观</span><span class="nav-txt">外观与主题</span></a></li>
+          <li><a href="/admin/settings/basic" data-nav-label="系统设置" data-nav-icon="settings" class="<%= isActive('/admin/settings') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('settings') %></span><span class="nav-txt">系统设置</span></a></li>
+          <li><a href="/admin/settings/appearance" data-nav-label="外观与主题" data-nav-icon="palette" class="<%= isActive('/admin/settings/appearance') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('palette') %></span><span class="nav-txt">外观与主题</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/system-update" data-nav-label="系统更新" data-nav-icon="" class="<%= isActive('/admin/system-update') ? 'active' : '' %>"><span class="nav-ico">刷新</span><span class="nav-txt">系统更新</span></a></li>
+          <li><a href="/admin/system-update" data-nav-label="系统更新" data-nav-icon="refresh" class="<%= isActive('/admin/system-update') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('refresh') %></span><span class="nav-txt">系统更新</span></a></li>
           <% } %>
           <% if (_showBackupMenu) { %>
-          <li><a href="/admin/backup" data-nav-label="备份管理" data-nav-icon="" class="<%= isActive('/admin/backup') ? 'active' : '' %>"><span class="nav-ico">保存</span><span class="nav-txt">备份管理</span></a></li>
+          <li><a href="/admin/backup" data-nav-label="备份管理" data-nav-icon="database" class="<%= isActive('/admin/backup') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('database') %></span><span class="nav-txt">备份管理</span></a></li>
           <% } %>
           <% if (_isSuper) { %>
-          <li><a href="/admin/maintenance" data-nav-label="服务器维护" data-nav-icon="" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>"><span class="nav-ico">维护</span><span class="nav-txt">服务器维护</span></a></li>
-          <li><a href="/admin/projects" data-nav-label="项目管理" data-nav-icon="" class="<%= isActive('/admin/projects') ? 'active' : '' %>"><span class="nav-ico">包</span><span class="nav-txt">项目管理</span></a></li>
-          <li><a href="/admin/reset" data-nav-label="重置服务器" data-nav-icon="" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>"><span class="nav-ico">!</span><span class="nav-txt">重置服务器</span></a></li>
+          <li><a href="/admin/maintenance" data-nav-label="服务器维护" data-nav-icon="wrench" class="<%= isActive('/admin/maintenance') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('wrench') %></span><span class="nav-txt">服务器维护</span></a></li>
+          <li><a href="/admin/projects" data-nav-label="项目管理" data-nav-icon="box" class="<%= isActive('/admin/projects') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('box') %></span><span class="nav-txt">项目管理</span></a></li>
+          <li><a href="/admin/reset" data-nav-label="重置服务器" data-nav-icon="alert" class="danger-link <%= isActive('/admin/reset') ? 'active' : '' %>"><span class="nav-ico"><%- adminSvg('alert') %></span><span class="nav-txt">重置服务器</span></a></li>
           <% } %>
         </ul>
       </div>
@@ -264,11 +306,11 @@
     </nav>
 
     <div class="sidebar-footer">
-      <a href="/admin/profile" title="账户设置"><span class="nav-txt">账户设置</span></a>
-      <a href="/" target="_blank" rel="noopener" title="查看网站"><span class="nav-txt">查看网站</span></a>
+      <a href="/admin/profile" title="账户设置"><span class="nav-ico"><%- adminSvg('user') %></span><span class="nav-txt">账户设置</span></a>
+      <a href="/" target="_blank" rel="noopener" title="查看网站"><span class="nav-ico"><%- adminSvg('external') %></span><span class="nav-txt">查看网站</span></a>
       <form method="POST" action="/auth/logout" style="margin:0;">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-        <button type="submit" class="sidebar-logout-btn" title="退出登录"><span class="nav-txt">退出登录</span></button>
+        <button type="submit" class="sidebar-logout-btn" title="退出登录"><span class="nav-ico"><%- adminSvg('logout') %></span><span class="nav-txt">退出登录</span></button>
       </form>
     </div>
   </aside>
@@ -276,7 +318,7 @@
   <main class="admin-main">
     <header class="admin-topbar">
       <div class="admin-topbar-left">
-        <button type="button" class="topbar-icon-btn mobile-only" id="adminMobileMenuBtn" aria-label="打开菜单"></button>
+        <button type="button" class="topbar-icon-btn ui-icon-btn mobile-only" id="adminMobileMenuBtn" aria-label="打开菜单"><%- adminSvg('menu', 'ui-icon ui-icon--md') %></button>
         <nav class="admin-breadcrumb" id="adminBreadcrumb" aria-label="面包屑">
           <a href="/admin">后台管理</a>
         </nav>
@@ -288,16 +330,17 @@
         <% } %>
 
         <button type="button" class="admin-cmd-trigger" id="adminCmdTrigger" aria-label="快捷跳转 (Ctrl+K)">
+          <%- adminSvg('search', 'ui-icon ui-icon--sm') %>
           <span class="cmd-trigger-text">快捷跳转</span>
           <kbd>Ctrl K</kbd>
         </button>
 
-        <button type="button" class="topbar-icon-btn" id="adminQuickThemeBtn" title="切换浅色/深色模式" aria-label="切换明暗模式" style="width:auto;padding:0 10px;font-size:12px;">主题</button>
-        <button type="button" class="topbar-icon-btn" data-settings-btn title="外观与自定义" aria-label="外观与自定义" style="width:auto;padding:0 10px;font-size:12px;">外观</button>
+        <button type="button" class="topbar-icon-btn ui-icon-btn" id="adminQuickThemeBtn" title="切换浅色/深色模式" aria-label="切换明暗模式"><%- adminSvg('moon', 'ui-icon') %></button>
+        <button type="button" class="topbar-icon-btn ui-icon-btn" data-settings-btn title="外观与自定义" aria-label="外观与自定义"><%- adminSvg('sliders', 'ui-icon') %></button>
 
         <div class="admin-notify" id="admin-notify">
-          <button type="button" class="admin-notify-btn topbar-icon-btn" id="admin-notify-btn" aria-label="通知中心" title="通知中心" style="width:auto;padding:0 10px;font-size:12px;">
-            <span>通知</span>
+          <button type="button" class="admin-notify-btn topbar-icon-btn ui-icon-btn" id="admin-notify-btn" aria-label="通知中心" title="通知中心">
+            <%- adminSvg('bell', 'ui-icon') %>
             <span class="admin-notify-badge" id="admin-notify-badge" hidden>0</span>
           </button>
           <div class="admin-notify-panel" id="admin-notify-panel" hidden>
@@ -329,6 +372,7 @@
   <div class="admin-cmd-backdrop" id="adminCmdBackdrop"></div>
   <div class="admin-cmd-box">
     <div class="admin-cmd-input-wrap">
+      <%- adminSvg('search', 'ui-icon') %>
       <input type="text" id="adminCmdInput" placeholder="搜索页面、设置或快捷操作…" autocomplete="off">
       <kbd>ESC</kbd>
     </div>

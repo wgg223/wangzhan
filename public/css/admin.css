@@ -1197,10 +1197,24 @@ select:focus {
   border-color: var(--border-color);
 }
 
-/* 极致纯文字侧边栏：隐藏装饰性图标位 */
+/* 极简线性 SVG 侧边栏图标位（展开与折叠态统一居中） */
 .sidebar-nav .nav-ico,
 .sidebar-footer .nav-ico {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--sidebar-muted, var(--text-muted));
+  transition: color 0.15s ease;
+}
+
+.sidebar-nav li a:hover .nav-ico,
+.sidebar-nav li a.active .nav-ico,
+.sidebar-footer a:hover .nav-ico,
+.sidebar-logout-btn:hover .nav-ico {
+  color: currentColor;
 }
 
 .sidebar-user-avatar {
@@ -2106,9 +2120,12 @@ body {
 }
 
 .nav-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 14px;
   width: 18px;
-  text-align: center;
+  height: 18px;
   flex-shrink: 0;
 }
 
@@ -2123,8 +2140,11 @@ body {
   right: 6px;
   top: 50%;
   transform: translateY(-50%);
-  width: 20px;
-  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
   border: none;
   background: transparent;
   color: var(--sidebar-muted);
@@ -2132,7 +2152,12 @@ body {
   font-size: 12px;
   opacity: 0;
   border-radius: 4px;
-  transition: opacity 0.14s ease, color 0.14s ease;
+  transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.nav-pin-btn:hover {
+  background: var(--sidebar-hover);
+  color: var(--sidebar-text);
 }
 
 .sidebar-nav li:hover .nav-pin-btn,
@@ -2416,6 +2441,7 @@ body {
   gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-color);
+  color: var(--text-muted);
 }
 
 .admin-cmd-input-wrap input {
@@ -2460,6 +2486,20 @@ body {
 .admin-cmd-item.is-selected {
   background: var(--primary-bg);
   color: var(--primary);
+}
+
+.admin-cmd-item .cmd-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.admin-cmd-item.is-selected .cmd-ico {
+  color: currentColor;
 }
 
 .admin-cmd-item .cmd-title {

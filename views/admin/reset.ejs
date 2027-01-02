@@ -1111,7 +1111,7 @@ function executeServerReset() {
   if (!globalResetArmed) {
     globalResetArmed = true;
     setInlineStatus('global-reset-status', ' 此操作将清空全部业务数据且不可撤销！请在 8 秒内再次点击按钮确认执行。', 'warning');
-    if (resetBtn) resetBtn.textContent = ' 再次点击确认执行全局重置';
+    if (resetBtn) resetBtn.textContent = '再次点击确认执行全局重置';
     if (globalResetArmTimer) clearTimeout(globalResetArmTimer);
     globalResetArmTimer = setTimeout(function() {
       disarmGlobalReset();

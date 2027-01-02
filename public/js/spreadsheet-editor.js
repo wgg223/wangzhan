@@ -1144,7 +1144,7 @@
       var snapshotBtn = document.createElement('button');
       snapshotBtn.type = 'button';
       snapshotBtn.className = 'ss-btn ss-btn-primary';
-      snapshotBtn.textContent = ' 保存当前版本';
+      snapshotBtn.textContent = '保存当前版本';
       snapshotBtn.addEventListener('click', function () {
         openModal({
           title: '保存版本快照',
@@ -1324,13 +1324,13 @@
       var fromSel = document.createElement('button');
       fromSel.type = 'button';
       fromSel.className = 'ss-btn ss-btn-primary';
-      fromSel.textContent = ' 从当前选区创建图表';
+      fromSel.textContent = '从当前选区创建图表';
       fromSel.addEventListener('click', buildChartFromSelection);
       bar.appendChild(fromSel);
       var aiBtn = document.createElement('button');
       aiBtn.type = 'button';
       aiBtn.className = 'ss-btn';
-      aiBtn.textContent = ' AI 智能推荐图表';
+      aiBtn.textContent = 'AI 智能推荐图表';
       aiBtn.addEventListener('click', aiChart);
       bar.appendChild(aiBtn);
     }
@@ -2484,12 +2484,12 @@
     var xlsxBtn = document.createElement('button');
     xlsxBtn.type = 'button';
     xlsxBtn.className = 'ss-btn ss-btn-primary';
-    xlsxBtn.textContent = ' Excel（.xlsx · 全部工作表）';
+    xlsxBtn.textContent = 'Excel（.xlsx · 全部工作表）';
     xlsxBtn.addEventListener('click', function () { doExport('?format=xlsx'); });
     var csvBtn = document.createElement('button');
     csvBtn.type = 'button';
     csvBtn.className = 'ss-btn';
-    csvBtn.textContent = ' CSV（当前工作表）';
+    csvBtn.textContent = 'CSV（当前工作表）';
     csvBtn.addEventListener('click', function () {
       doExport('?format=csv&sheetId=' + encodeURIComponent(activeSheetId()));
     });

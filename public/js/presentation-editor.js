@@ -1492,7 +1492,7 @@
   function openVersionModal() {
     csrfFetch(API.versions).then(function (json) {
       var versions = (json.data && json.data.versions) || [];
-      var bodyHtml = canEdit() ? '<div style="margin-bottom:12px"><button class="ss-btn ss-btn-primary"id="btnCreateVersion"> 创建当前版本快照</button></div>' : '';
+      var bodyHtml = canEdit() ? '<div style="margin-bottom:12px"><button class="ss-btn ss-btn-primary" id="btnCreateVersion">创建当前版本快照</button></div>' : '';
       if (!versions.length) {
         bodyHtml += '<div class="ss-comment-empty">暂无历史版本</div>';
       } else {

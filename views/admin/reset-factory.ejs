@@ -263,7 +263,7 @@ function disarmFactoryReset() {
     factoryResetTimer = null;
   }
   var btn = document.getElementById('reset-btn');
-  if (btn && !btn.dataset.busy) btn.textContent = ' 执行恢复出厂设置';
+  if (btn && !btn.dataset.busy) btn.textContent = '执行恢复出厂设置';
 }
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -322,7 +322,7 @@ function executeFactoryReset() {
   if (!factoryResetArmed) {
     factoryResetArmed = true;
     setFactoryStatus(' 即将删除数据库文件并清空全部数据！请在 8 秒内再次点击按钮确认彻底恢复出厂设置。', 'warning');
-    if (resetBtn) resetBtn.textContent = ' 再次点击确认彻底恢复出厂设置';
+    if (resetBtn) resetBtn.textContent = '再次点击确认彻底恢复出厂设置';
     if (factoryResetTimer) clearTimeout(factoryResetTimer);
     factoryResetTimer = setTimeout(function() {
       disarmFactoryReset();
@@ -359,7 +359,7 @@ function executeFactoryReset() {
     if (resetBtn) {
       delete resetBtn.dataset.busy;
       resetBtn.disabled = false;
-      resetBtn.textContent = ' 执行恢复出厂设置';
+      resetBtn.textContent = '执行恢复出厂设置';
     }
     if (data.success) {
       if (overlay) overlay.style.display = 'none';
@@ -379,7 +379,7 @@ function executeFactoryReset() {
     if (resetBtn) {
       delete resetBtn.dataset.busy;
       resetBtn.disabled = false;
-      resetBtn.textContent = ' 执行恢复出厂设置';
+      resetBtn.textContent = '执行恢复出厂设置';
     }
     setFactoryStatus(' 网络错误：' + err.message, 'error');
   });

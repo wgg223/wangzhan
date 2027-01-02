@@ -190,7 +190,7 @@ function clearRuntimeLog() {
     alert(data.success ? ' 已清空' : ' 清空失败: ' + (data.error || ''));
     if (data.success) refreshRuntimeLog();
   })
-  .catch(function(err) { alert(' 请求失败: ' + err.message); });
+  .catch(function(err) { alert('请求失败: ' + err.message); });
 }
 
 // ===== App 访问日志 =====
@@ -244,7 +244,7 @@ function clearAccessLogs() {
     alert(data.success ? ' 已清空 ' + data.deleted + ' 条记录' : ' 清空失败: ' + (data.error || ''));
     if (data.success) loadAccessLogs(1);
   })
-  .catch(function(err) { alert(' 请求失败: ' + err.message); });
+  .catch(function(err) { alert('请求失败: ' + err.message); });
 }
 
 function getCsrfToken() {

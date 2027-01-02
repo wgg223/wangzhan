@@ -323,7 +323,7 @@
     var isI2i = els.mode && els.mode.value === 'i2i';
     if (els.refWrap) els.refWrap.style.display = isI2i ? '' : 'none';
     if (isI2i && p && !p.supports_img2img) {
-      if (els.refHint) els.refHint.textContent = ' 当前服务商不支持图生图，请切换服务商或回到文生图';
+      if (els.refHint) els.refHint.textContent = '当前服务商不支持图生图，请切换服务商或回到文生图';
       if (els.generateHint) {
         els.generateHint.textContent = '当前服务商不支持图生图';
         els.generateHint.style.display = '';
@@ -1586,7 +1586,7 @@
       if (!src) { els.prompt.focus(); return showToast('请先输入描述', 'warning'); }
       var orig = els.enhance.textContent;
       els.enhance.disabled = true;
-      els.enhance.textContent = ' 优化中…';
+      els.enhance.textContent = '优化中…';
       csrfFetch('/ai-image/api/enhance-prompt', {
         method: 'POST',
         body: JSON.stringify({ prompt: src })

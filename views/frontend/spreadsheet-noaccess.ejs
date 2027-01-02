@@ -84,7 +84,7 @@
         var input = el.querySelector('input');
         el.classList.toggle('active', !!(input && input.checked));
       });
-      btn.textContent = ' 申请' + (labelMap[currentPerm()] || '查看') + '权限';
+      btn.textContent = '申请' + (labelMap[currentPerm()] || '查看') + '权限';
     }
     if (box) box.addEventListener('change', syncActive);
     syncActive();

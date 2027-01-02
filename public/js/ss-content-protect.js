@@ -145,7 +145,7 @@
 
   var notice = document.createElement('div');
   notice.className = 'ss-protect-print-notice';
-  notice.textContent = ' 该内容受版权保护，禁止打印 / 导出';
+  notice.textContent = '该内容受版权保护，禁止打印 / 导出';
   document.body.appendChild(notice);
 
   // ============ 6. 平铺斜向水印（SVG 平铺，pointer-events 不挡交互） ============

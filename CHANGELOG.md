@@ -2,6 +2,24 @@
 
 > 详细版本历史见 [README.md](./README.md)「近期版本历史」章节。
 
+## v2027.01.02-3 (2027-01-02)
+
+**界面与交互精修：零外部依赖 Monochrome 线性 SVG 图标体系、遗留渐变弹窗现代化、前导空格 UI 文案清理与权限申请页体验升级**
+
+- **统一线性 SVG 原子基类与侧边栏图标位恢复**：
+  - `public/css/smooth-controls.css` 新增 `.ui-icon`（`16×16`、`stroke="currentColor"`、`stroke-width="1.75"`、圆角端点）、`.ui-icon--{xs,sm,md,lg}` 与 `.ui-icon-btn`，自动跟随明暗主题色，零外部字体/CDN 依赖。
+  - `public/css/admin.css` 移除 `.sidebar-nav .nav-ico, .sidebar-footer .nav-ico { display: none; }`，恢复展开与折叠态（`data-admin-collapsed="1"`）居中的 `18×18` 图标槽位，并优化 `.nav-pin-btn`、`.admin-cmd-input-wrap` 与 `.admin-cmd-item .cmd-ico` 对齐。
+- **前台布局图标升级与遗留渐变弹窗现代化（`views/frontend/layout.ejs`）**：
+  - 新增内联 `uiSvg()` 辅助函数，顶栏图标按钮（菜单、外观、通知、私信、站内信）及移动端底部导航 `#mobileTabbar` 全部升级为清晰线性 SVG，修复私信误标为“评论”、底栏文字重复的问题。
+  - 清理 `#message-popup`、`#bind-email-prompt`、`#welcome-popup`、`#privacy-popup` 遗留的彩虹/粉紫渐变，统一为中性 `var(--bg-secondary)` 标题栏、`1px solid var(--border-color)` 细线边框与实心 `var(--primary)` 按钮。
+- **后台布局与 `public/js/admin.js` 图标闭环**：
+  - `views/admin/layout.ejs` 新增内联 `adminSvg()` 辅助函数，补齐全部侧边栏菜单（含此前遗漏图标位的“在线 Office”）、底部 3 个入口、折叠按钮、移动端菜单、命令面板触发器与搜索框、明暗切换、外观设置及通知铃铛 SVG。
+  - `public/js/admin.js` 新增硬编码白名单 `ADMIN_SVG_PATHS` / `renderSvgIcon()`，修复 `#adminQuickThemeBtn` 空白并动态切换 `sun`/`moon` 图标，为常用收藏与 `Ctrl+K` 命令面板渲染对应图标，图钉按钮升级为 `pin`/`pin-off` SVG。
+- **前导空格文案清理与权限申请页体验升级**：
+  - 批量清理去表情遗留的前导空格 UI 字符串 **30 个文件、91 处**（保留数值拼接单位空格），修复 `public/js/presentation-editor.js` 一处缺少空格的 HTML 属性（`class="ss-btn ss-btn-primary" id="btnCreateVersion"`）。
+  - `views/frontend/permission-apply.ejs` 搜索框增加左置放大镜 SVG，修复权限组 chip 文本粘连（` · 超高危` / ` · 高危`），并将 11 处阻断式 `alert()` 升级为克制的 `showPermToast()`。
+- **质量门禁**：108/108 EJS 模板编译通过（0 错误，0 彩色装饰性 Emoji）、37/37 前端 JS 语法通过、`npm test` 170/170 通过、ESLint 0 Errors、严格服务端/脚手架 `no-unused-vars` & `no-undef` 0 Errors。
+
 ## v2027.01.02-2 (2027-01-02)
 
 **界面优化：全站大厂极简风格 CSS 升级、极致纯文字 UI 化、删除常驻冗余说明并改为按需 Toast 反馈**

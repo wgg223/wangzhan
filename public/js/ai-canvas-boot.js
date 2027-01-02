@@ -208,7 +208,7 @@
     if (canShare && meta) {
       var plazaBtn = document.createElement('button');
       plazaBtn.type = 'button';
-      plazaBtn.textContent = ' 分享到图片广场';
+      plazaBtn.textContent = '分享到图片广场';
       plazaBtn.style.cssText = 'padding:6px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#f8fafc;color:#1e293b;font-size:12px;cursor:pointer;';
       plazaBtn.addEventListener('click', function () {
         plazaBtn.disabled = true;
@@ -293,7 +293,7 @@
     dl.download = 'ai-canvas-' + Date.now() + '.png';
     dl.target = '_blank';
     dl.rel = 'noopener';
-    dl.textContent = ' 下载';
+    dl.textContent = '下载';
     dl.style.cssText = 'padding:4px 10px;border-radius:6px;background:rgba(255,255,255,.12);color:#fff;text-decoration:none;font-size:12px;';
     bar.appendChild(dl);
 
@@ -309,7 +309,7 @@
     if (canDirectShare && canShareLink) {
       var lbLinkBtn = document.createElement('button');
       lbLinkBtn.type = 'button';
-      lbLinkBtn.textContent = ' 分享链接';
+      lbLinkBtn.textContent = '分享链接';
       lbLinkBtn.style.cssText = 'padding:4px 10px;border:0;border-radius:6px;background:#2563eb;color:#fff;font-size:12px;cursor:pointer;';
       lbLinkBtn.addEventListener('click', function () { window.aiImageShareLink(sharePayload); });
       bar.appendChild(lbLinkBtn);
@@ -317,7 +317,7 @@
     if (canDirectShare && canShare) {
       var lbShareBtn = document.createElement('button');
       lbShareBtn.type = 'button';
-      lbShareBtn.textContent = ' 分享到广场';
+      lbShareBtn.textContent = '分享到广场';
       lbShareBtn.style.cssText = 'padding:4px 10px;border:0;border-radius:6px;background:#059669;color:#fff;font-size:12px;cursor:pointer;';
       lbShareBtn.addEventListener('click', function () { window.aiImageShareToPlaza(sharePayload); });
       bar.appendChild(lbShareBtn);

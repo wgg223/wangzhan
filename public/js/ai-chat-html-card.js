@@ -437,7 +437,7 @@
       var cmd = selectedCard.command || ('我选择从「' + selectedCard.title + '」开始。');
       setPendingInteraction(cmd, selectedCard.title);
       confirmBtn.classList.add('is-confirmed');
-      confirmBtn.textContent = ' 已挂起：' + selectedCard.title + '（请点发送）';
+      confirmBtn.textContent = '已挂起：' + selectedCard.title + '（请点发送）';
       showToastMsg('已挂起「' + selectedCard.title + '」，点击聊天栏发送生效', 'success');
     });
 
@@ -564,7 +564,7 @@
     video.src = url;
     video.muted = true;
     video.playsInline = true;
-    if (unmuteBtn) unmuteBtn.textContent = ' 开启声音';
+    if (unmuteBtn) unmuteBtn.textContent = '开启声音';
 
     overlay.hidden = false;
     requestAnimationFrame(function () { overlay.classList.add('is-open'); });
@@ -608,19 +608,19 @@
       if (idx === 0 && roleMeta && roleMeta.has_intro_video) {
         var vb = document.createElement('span');
         vb.className = 'ac-greet-badge is-video';
-        vb.textContent = ' 含开局视频';
+        vb.textContent = '含开局视频';
         badges.appendChild(vb);
       }
       if (idx === 0 && roleMeta && roleMeta.has_interactive_opening) {
         var ib = document.createElement('span');
         ib.className = 'ac-greet-badge is-interactive';
-        ib.textContent = ' 图文互动开场';
+        ib.textContent = '图文互动开场';
         badges.appendChild(ib);
       }
       if (isHtml) {
         var hb = document.createElement('span');
         hb.className = 'ac-greet-badge is-html';
-        hb.textContent = ' HTML 互动卡';
+        hb.textContent = 'HTML 互动卡';
         badges.appendChild(hb);
       }
       head.appendChild(badges);

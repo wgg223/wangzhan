@@ -366,7 +366,7 @@
       closeDetail();
       if (state.scope === 'imported' || state.scope === 'mine') loadCards();
     }).catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = ' 导入到我的角色卡'; }
+      if (btn) { btn.disabled = false; btn.textContent = '导入到我的角色卡'; }
       if (typeof showToast === 'function') showToast(err.message, 'error');
     });
   }

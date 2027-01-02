@@ -903,7 +903,7 @@
     var side = $('dlSide');
     if (side) side.style.display = visible ? '' : 'none';
     var btn = $('dlOutlineBtn');
-    if (btn) btn.textContent = ' 大纲：' + (visible ? '开' : '关');
+    if (btn) btn.textContent = '大纲：' + (visible ? '开' : '关');
   }
 
   // ============ 视图工具栏 ============

@@ -30,7 +30,7 @@
               <div class="bundle-chips">
                 <% bundle.items.forEach(function(it) { %>
                   <span class="bundle-chip <%= it.isOwned || it.isCovered ? 'chip-owned' : (it.isPending ? 'chip-pending' : (it.high_risk ? 'chip-high' : 'chip-avail')) %>" title="<%= it.perm_key %>">
-                    <%= it.perm_name %><% if (it.ultra_high_risk) { %>超高危<% } else if (it.high_risk) { %> ●<% } %>
+                    <%= it.perm_name %><% if (it.ultra_high_risk) { %> · 超高危<% } else if (it.high_risk) { %> · 高危<% } %>
                   </span>
                 <% }); %>
               </div>
@@ -62,7 +62,10 @@
 
     <!-- 快捷搜索、筛选工具栏 -->
     <div class="perm-toolbar">
-      <input type="text" id="permSearchInput" class="perm-search-input" placeholder="搜索权限名称、权限键或说明">
+      <div class="perm-search-wrap">
+        <svg class="ui-icon perm-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="permSearchInput" class="perm-search-input" placeholder="搜索权限名称、权限键或说明">
+      </div>
       <select id="permCatFilter" class="perm-filter-select">
         <option value="all">全部分类</option>
         <% Object.entries(permissionsByCategory).forEach(function([catKey, category]) { %>
@@ -1068,9 +1071,25 @@ h2 {
   border-radius: 10px;
 }
 
-.perm-search-input {
+.perm-search-wrap {
+  position: relative;
   flex: 1 1 240px;
-  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+}
+
+.perm-search-icon {
+  position: absolute;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted, #64748b);
+  pointer-events: none;
+}
+
+.perm-search-input {
+  width: 100%;
+  padding: 8px 12px 8px 34px;
   border: 1px solid var(--border-color, #cbd5e1);
   border-radius: 6px;
   background: var(--bg-card, #ffffff);
@@ -1223,7 +1242,7 @@ function updateDurationPreview(mode) {
   }
   var n = parseInt(val, 10);
   if (!Number.isFinite(n) || n < 1 || n > 8760) {
-    preview.textContent = ' 需在 1 小时 ~ 365 天（8760 小时）内';
+    preview.textContent = '需在 1 小时 ~ 365 天（8760 小时）内';
     return;
   }
   preview.textContent = '当前：' + formatHoursLabel(n) + '（' + n + ' 小时）';
@@ -1312,19 +1331,19 @@ function submitApplication() {
   var rawHours = selectedDurationHours.single;
 
   if (reason && reason.length > 500) {
-    alert('申请原因不能超过500字');
+    showPermToast('申请原因不能超过500字', 'warning');
     return;
   }
   if (isHigh) {
     var n = parseInt(rawHours, 10);
     if (!Number.isFinite(n) || n < 1 || n > 8760) {
-      alert('高危权限申请必须填写申请时长（1小时至365天）');
+      showPermToast('高危权限申请必须填写申请时长（1小时至365天）', 'warning');
       return;
     }
   } else if (rawHours !== '') {
     var nb = parseInt(rawHours, 10);
     if (!Number.isFinite(nb) || nb < 1 || nb > 8760) {
-      alert('临时时长须在 1 小时至 365 天（8760 小时）之间');
+      showPermToast('临时时长须在 1 小时至 365 天（8760 小时）之间', 'warning');
       return;
     }
   }
@@ -1349,14 +1368,15 @@ function submitApplication() {
   })
   .then(function(data) {
     if (data.success) {
-      alert(data.message);
-      location.reload();
+      closeApplyModal();
+      showPermToast(data.message || '申请已提交', 'success');
+      setTimeout(function() { location.reload(); }, 700);
     } else {
-      alert(data.error || '申请失败');
+      showPermToast(data.error || '申请失败', 'error');
     }
   })
   .catch(function(err) {
-    alert(err.message || '请求失败');
+    showPermToast(err.message || '请求失败', 'error');
   });
 }
 
@@ -1375,7 +1395,7 @@ function cancelApplication(permKey) {
   if (appId) {
     cancelApplicationById(appId);
   } else {
-    alert('未找到该权限对应的待审核申请');
+    showPermToast('未找到该权限对应的待审核申请', 'warning');
   }
 }
 
@@ -1393,14 +1413,14 @@ function cancelApplicationById(appId) {
   .then(function(res) { return res.json(); })
   .then(function(data) {
     if (data.success) {
-      alert(data.message);
-      location.reload();
+      showPermToast(data.message || '已取消申请', 'success');
+      setTimeout(function() { location.reload(); }, 700);
     } else {
-      alert(data.error || '取消失败');
+      showPermToast(data.error || '取消失败', 'error');
     }
   })
   .catch(function(err) {
-    alert('请求失败: ' + err.message);
+    showPermToast('请求失败: ' + err.message, 'error');
   });
 }
 
@@ -1455,7 +1475,7 @@ function getCheckedPermKeys() {
 function updateBatchBar() {
   var checked = getCheckedPermKeys();
   if (checked.length > 20) {
-    alert('单次批量申请最多选择 20 项权限');
+    showPermToast('单次批量申请最多选择 20 项权限', 'warning');
     var boxes = document.querySelectorAll('.batch-perm-checkbox:checked');
     if (boxes.length > 0) boxes[boxes.length - 1].checked = false;
     checked = getCheckedPermKeys();
@@ -1561,19 +1581,19 @@ function submitBatchApplication() {
 
   if (keys.length === 0) return;
   if (reason && reason.length > 500) {
-    alert('申请原因不能超过500字');
+    showPermToast('申请原因不能超过500字', 'warning');
     return;
   }
   if (hasHigh) {
     var n = parseInt(rawHours, 10);
     if (!Number.isFinite(n) || n < 1 || n > 8760) {
-      alert('所选权限包含高危权限，必须填写申请时长（1小时至365天）');
+      showPermToast('所选权限包含高危权限，必须填写申请时长（1小时至365天）', 'warning');
       return;
     }
   } else if (rawHours !== '') {
     var nb = parseInt(rawHours, 10);
     if (!Number.isFinite(nb) || nb < 1 || nb > 8760) {
-      alert('临时时长须在 1 小时至 365 天（8760 小时）之间');
+      showPermToast('临时时长须在 1 小时至 365 天（8760 小时）之间', 'warning');
       return;
     }
   }
@@ -1595,14 +1615,15 @@ function submitBatchApplication() {
   .then(function(res) { return res.json(); })
   .then(function(data) {
     if (data.success) {
-      alert(data.message);
-      location.reload();
+      closeBatchApplyModal();
+      showPermToast(data.message || '批量申请已提交', 'success');
+      setTimeout(function() { location.reload(); }, 700);
     } else {
-      alert(data.error || '批量申请失败');
+      showPermToast(data.error || '批量申请失败', 'error');
     }
   })
   .catch(function(err) {
-    alert('请求失败: ' + err.message);
+    showPermToast('请求失败: ' + err.message, 'error');
   });
 }
 

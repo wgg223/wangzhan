@@ -35,6 +35,20 @@
   var _mPath = typeof currentPath !== 'undefined' ? String(currentPath || '') : '';
   var _hideTabbar = /^\/(ai-chat|ai-image|auth)/.test(_mPath);
   var _myHref = (typeof user !== 'undefined' && user) ? '/account' : '/auth/frontend/login';
+  function uiSvg(name, cls) {
+    var paths = {
+      'menu': '<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/>',
+      'sliders': '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>',
+      'bell': '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+      'message-square': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+      'mail': '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      'home': '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+      'message-circle': '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+      'bot': '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+      'user': '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'
+    };
+    return '<svg class="' + (cls || 'ui-icon') + '" viewBox="0 0 24 24" aria-hidden="true">' + (paths[name] || '') + '</svg>';
+  }
 %>
 <body class="<%= _hideTabbar ? '' : 'has-mobile-tabbar' %>">
   <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" aria-hidden="true"></div>
@@ -109,10 +123,10 @@
       </div>
       
       <div class="nav-right">
-        <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="菜单">菜单</button>
+        <button class="mobile-menu-btn ui-icon-btn" id="mobileMenuBtn" aria-label="菜单"><%- uiSvg('menu', 'ui-icon ui-icon--md') %></button>
 
         <div class="nav-settings">
-          <button class="nav-icon-btn" data-settings-btn data-i18n-title="settings.title" aria-label="外观与设置" style="width:auto;padding:0 10px;font-size:12px;">外观</button>
+          <button class="nav-icon-btn ui-icon-btn" data-settings-btn title="外观与设置" data-i18n-title="settings.title" aria-label="外观与设置"><%- uiSvg('sliders', 'ui-icon ui-icon--md') %></button>
           <div id="settingsPanel" class="settings-panel" hidden>
             <div class="settings-header" data-i18n="settings.title">设置</div>
             <div class="settings-section">
@@ -136,7 +150,7 @@
         <% if (typeof user !== 'undefined' && user) { %>
           <div class="nav-icons">
             <div class="nav-icon-item" style="position: relative;">
-              <button class="nav-icon-btn" id="notification-toggle" title="通知" data-i18n-title="menu.notifications">通知<span id="notify-unread-badge" class="msg-badge" style="display: none;">0</span>
+              <button class="nav-icon-btn ui-icon-btn" id="notification-toggle" title="通知" data-i18n-title="menu.notifications" aria-label="通知"><%- uiSvg('bell', 'ui-icon ui-icon--md') %><span id="notify-unread-badge" class="msg-badge" style="display: none;">0</span>
               </button>
               <div id="notification-dropdown" class="notification-dropdown" style="display: none;">
                 <div class="notification-header">
@@ -149,10 +163,10 @@
               </div>
             </div>
             
-            <a href="/chat" class="nav-icon-btn" title="私信" data-i18n-title="menu.dm">评论<span id="dm-unread-badge" class="msg-badge" style="display: none;">0</span>
+            <a href="/chat" class="nav-icon-btn ui-icon-btn" title="私信" data-i18n-title="menu.dm" aria-label="私信"><%- uiSvg('message-square', 'ui-icon ui-icon--md') %><span id="dm-unread-badge" class="msg-badge" style="display: none;">0</span>
             </a>
             
-            <a href="/messages" class="nav-icon-btn" title="站内信" data-i18n-title="menu.messages">邮件<span id="msg-unread-badge" class="msg-badge" style="display: none;">0</span>
+            <a href="/messages" class="nav-icon-btn ui-icon-btn" title="站内信" data-i18n-title="menu.messages" aria-label="站内信"><%- uiSvg('mail', 'ui-icon ui-icon--md') %><span id="msg-unread-badge" class="msg-badge" style="display: none;">0</span>
             </a>
           </div>
           
@@ -220,45 +234,45 @@
   <% if (!_hideTabbar) { %>
   <nav class="mobile-tabbar" id="mobileTabbar" aria-label="移动端快捷导航">
     <a href="/home" class="mobile-tabbar-item<%= (_mPath === '/' || _mPath.indexOf('/home') === 0) ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">首页</span>
+      <span class="mt-ico" aria-hidden="true"><%- uiSvg('home', 'ui-icon ui-icon--lg') %></span>
       <span>首页</span>
     </a>
     <a href="/community" class="mobile-tabbar-item<%= _mPath.indexOf('/community') === 0 ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">评论</span>
+      <span class="mt-ico" aria-hidden="true"><%- uiSvg('message-circle', 'ui-icon ui-icon--lg') %></span>
       <span>社区</span>
     </a>
     <a href="/ai-chat" class="mobile-tabbar-item<%= _mPath.indexOf('/ai-chat') === 0 ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">AI</span>
+      <span class="mt-ico" aria-hidden="true"><%- uiSvg('bot', 'ui-icon ui-icon--lg') %></span>
       <span>AI 聊天</span>
     </a>
     <a href="<%= _myHref %>" class="mobile-tabbar-item<%= (_mPath.indexOf('/account') === 0 || _mPath.indexOf('/permissions') === 0) ? ' is-active' : '' %>">
-      <span class="mt-ico" aria-hidden="true">用户</span>
+      <span class="mt-ico" aria-hidden="true"><%- uiSvg('user', 'ui-icon ui-icon--lg') %></span>
       <span>我的</span>
     </a>
   </nav>
   <% } %>
 
   <% if (typeof user !== 'undefined' && user && settings.message_popup_enabled === '1') { %>
-  <div id="message-popup" style="display:none;position:fixed;z-index:99999;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
-    <div style="position:relative;background:var(--bg-card);margin:10% auto;padding:0;width:500px;max-width:90%;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.3);overflow:hidden;">
-      <div style="background:linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;">
-        <h3 style="margin:0;font-size:18px;" id="popup-title" data-i18n="popup.messageTitle">站内信</h3>
-        <button type="button" onclick="closeMessagePopup()" style="background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+  <div id="message-popup" style="display:none;position:fixed;z-index:99999;left:0;top:0;width:100%;height:100%;background:rgba(15,23,42,0.5);">
+    <div style="position:relative;background:var(--bg-card);border:1px solid var(--border-color);margin:10% auto;padding:0;width:500px;max-width:90%;border-radius:12px;box-shadow:var(--shadow-lg, 0 12px 32px rgba(15,23,42,0.18));overflow:hidden;">
+      <div style="background:var(--bg-secondary);color:var(--text-primary);border-bottom:1px solid var(--border-color);padding:16px 22px;display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;font-size:16px;font-weight:600;" id="popup-title" data-i18n="popup.messageTitle">站内信</h3>
+        <button type="button" onclick="closeMessagePopup()" aria-label="关闭" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1;">&times;</button>
       </div>
-      <div style="padding:24px;max-height:350px;overflow-y:auto;" id="popup-content"></div>
-      <div style="padding:16px 24px;border-top:1px solid var(--border-color);text-align:right;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
-        <a href="#" id="popup-action-link" class="btn" style="display:none;background:var(--primary-dark);color:var(--text-inverse);text-decoration:none;padding:8px 20px;border-radius:5px;">前往相关页面</a>
-        <a href="/messages" class="btn" style="background:var(--primary-dark);color:var(--text-inverse);text-decoration:none;padding:8px 20px;border-radius:5px;" data-i18n="popup.viewAllMessages">查看所有站内信</a>
+      <div style="padding:22px;max-height:350px;overflow-y:auto;" id="popup-content"></div>
+      <div style="padding:14px 22px;border-top:1px solid var(--border-color);text-align:right;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+        <a href="#" id="popup-action-link" class="btn" style="display:none;background:var(--bg-secondary);border:1px solid var(--border-color);color:var(--text-primary);text-decoration:none;padding:8px 18px;border-radius:var(--radius-sm, 6px);font-size:14px;">前往相关页面</a>
+        <a href="/messages" class="btn" style="background:var(--primary);color:var(--text-inverse);border:none;text-decoration:none;padding:8px 18px;border-radius:var(--radius-sm, 6px);font-size:14px;" data-i18n="popup.viewAllMessages">查看所有站内信</a>
       </div>
     </div>
   </div>
   <% } %>
 
   <% if (typeof showBindEmailPrompt !== 'undefined' && showBindEmailPrompt) { %>
-  <div id="bind-email-prompt" style="position:fixed;z-index:99998;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
-    <div role="dialog" aria-modal="true" aria-labelledby="bind-email-title" style="position:relative;background:var(--bg-card);margin:12% auto;padding:0;width:460px;max-width:90%;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,0.3);overflow:hidden;">
-      <div style="background:linear-gradient(135deg, var(--accent) 0%, var(--primary) 100%);color:#fff;padding:16px 22px;">
-        <h3 id="bind-email-title" style="margin:0;font-size:17px;">绑定邮箱提醒</h3>
+  <div id="bind-email-prompt" style="position:fixed;z-index:99998;left:0;top:0;width:100%;height:100%;background:rgba(15,23,42,0.5);">
+    <div role="dialog" aria-modal="true" aria-labelledby="bind-email-title" style="position:relative;background:var(--bg-card);border:1px solid var(--border-color);margin:12% auto;padding:0;width:460px;max-width:90%;border-radius:12px;box-shadow:var(--shadow-lg, 0 12px 32px rgba(15,23,42,0.18));overflow:hidden;">
+      <div style="background:var(--bg-secondary);color:var(--text-primary);border-bottom:1px solid var(--border-color);padding:16px 22px;">
+        <h3 id="bind-email-title" style="margin:0;font-size:16px;font-weight:600;">绑定邮箱提醒</h3>
       </div>
       <div style="padding:22px;color:var(--text-secondary);line-height:1.8;font-size:14px;">
         <p style="margin:0 0 10px;">您的账号尚未绑定邮箱。绑定后可以：</p>
@@ -269,25 +283,25 @@
         <p style="margin:0;font-size:13px;color:var(--text-muted);">本提示每次登录仅显示一次，也可稍后在「账户设置」中绑定。</p>
       </div>
       <div style="padding:14px 22px;border-top:1px solid var(--border-color);display:flex;justify-content:flex-end;gap:10px;">
-        <button type="button" onclick="document.getElementById('bind-email-prompt').style.display='none'" style="background:var(--bg-card);border:1px solid var(--border-color);color:var(--text-secondary);padding:8px 18px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:14px;">暂不绑定</button>
-        <a href="/account#bind-email" style="display:inline-block;background:var(--primary-dark);color:var(--text-inverse);text-decoration:none;padding:8px 20px;border-radius:6px;font-size:14px;">立即绑定邮箱</a>
+        <button type="button" onclick="document.getElementById('bind-email-prompt').style.display='none'" style="background:var(--bg-card);border:1px solid var(--border-color);color:var(--text-secondary);padding:8px 18px;border-radius:var(--radius-sm, 6px);cursor:pointer;font-family:inherit;font-size:14px;">暂不绑定</button>
+        <a href="/account#bind-email" style="display:inline-block;background:var(--primary);color:var(--text-inverse);border:none;text-decoration:none;padding:8px 18px;border-radius:var(--radius-sm, 6px);font-size:14px;">立即绑定邮箱</a>
       </div>
     </div>
   </div>
   <% } %>
 
   <% if (settings.welcome_popup_enabled === '1') { %>
-  <div id="welcome-popup" style="display:none;position:fixed;z-index:99990;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.5);">
-    <div style="position:relative;background:var(--bg-card);margin:8% auto;padding:0;width:550px;max-width:90%;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,0.3);overflow:hidden;">
-      <div style="background:linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center;">
-        <h3 style="margin:0;font-size:18px;" id="welcome-popup-title"><%= settings.welcome_popup_title || '欢迎访问' %></h3>
-        <button type="button" onclick="closeWelcomePopup()" style="background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1;">&times;</button>
+  <div id="welcome-popup" style="display:none;position:fixed;z-index:99990;left:0;top:0;width:100%;height:100%;background:rgba(15,23,42,0.5);">
+    <div style="position:relative;background:var(--bg-card);border:1px solid var(--border-color);margin:8% auto;padding:0;width:550px;max-width:90%;border-radius:12px;box-shadow:var(--shadow-lg, 0 12px 32px rgba(15,23,42,0.18));overflow:hidden;">
+      <div style="background:var(--bg-secondary);color:var(--text-primary);border-bottom:1px solid var(--border-color);padding:16px 22px;display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;font-size:16px;font-weight:600;" id="welcome-popup-title"><%= settings.welcome_popup_title || '欢迎访问' %></h3>
+        <button type="button" onclick="closeWelcomePopup()" aria-label="关闭" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1;">&times;</button>
       </div>
-      <div style="padding:24px;max-height:400px;overflow-y:auto;line-height:1.8;color:var(--text-secondary);" id="welcome-popup-content">
+      <div style="padding:22px;max-height:400px;overflow-y:auto;line-height:1.8;color:var(--text-secondary);" id="welcome-popup-content">
         <%- settings.welcome_popup_content || '<p>欢迎来到本站！</p>' %>
       </div>
-      <div style="padding:16px 24px;border-top:1px solid var(--border-color);text-align:right;">
-        <button type="button" onclick="closeWelcomePopup()" class="btn" style="background:linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);color:#fff;border:none;padding:10px 30px;border-radius:5px;cursor:pointer;font-size:15px;" data-i18n="popup.gotIt">我知道了</button>
+      <div style="padding:14px 22px;border-top:1px solid var(--border-color);text-align:right;">
+        <button type="button" onclick="closeWelcomePopup()" class="btn" style="background:var(--primary);color:var(--text-inverse);border:none;padding:9px 24px;border-radius:var(--radius-sm, 6px);cursor:pointer;font-size:14px;" data-i18n="popup.gotIt">我知道了</button>
       </div>
     </div>
   </div>
@@ -295,20 +309,20 @@
 
   <% if (settings.privacy_popup_enabled !== '0') { %>
   <!-- 首次启动隐私政策弹窗（内容来自后台设置，网站/EXE/APK 通用） -->
-  <div id="privacy-popup" style="display:none;position:fixed;z-index:999999;inset:0;background:rgba(0,0,0,0.65);">
-    <div style="background:var(--bg-card);margin:5% auto;width:560px;max-width:92%;border-radius:12px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,0.4);">
-      <div style="background:linear-gradient(135deg,#ec4899 0%,#8b5cf6 100%);color:#fff;padding:16px 24px;text-align:center;">
-        <h3 style="margin:0;font-size:19px;" data-i18n="popup.privacyTitle">用户协议与隐私政策</h3>
+  <div id="privacy-popup" style="display:none;position:fixed;z-index:999999;inset:0;background:rgba(15,23,42,0.6);">
+    <div style="background:var(--bg-card);border:1px solid var(--border-color);margin:5% auto;width:560px;max-width:92%;border-radius:12px;overflow:hidden;box-shadow:var(--shadow-lg, 0 16px 40px rgba(15,23,42,0.28));">
+      <div style="background:var(--bg-secondary);color:var(--text-primary);border-bottom:1px solid var(--border-color);padding:16px 22px;text-align:center;">
+        <h3 style="margin:0;font-size:17px;font-weight:600;" data-i18n="popup.privacyTitle">用户协议与隐私政策</h3>
       </div>
-      <div style="padding:24px;max-height:50vh;overflow-y:auto;line-height:1.8;color:var(--text-secondary);" id="privacy-popup-content">
+      <div style="padding:22px;max-height:50vh;overflow-y:auto;line-height:1.8;color:var(--text-secondary);" id="privacy-popup-content">
         <h4 data-i18n="popup.privacyTerms">用户协议</h4>
         <div><%- settings.user_agreement || '<p>（未填写用户协议）</p>' %></div>
         <h4 data-i18n="popup.privacyPolicy">隐私政策</h4>
         <div><%- settings.privacy_policy || '<p>（未填写隐私政策）</p>' %></div>
       </div>
-      <div style="padding:16px 24px;border-top:1px solid var(--border-color);text-align:center;">
-        <button type="button" id="privacy-reject" class="btn" style="background:var(--bg-secondary);color:var(--text-secondary);margin-right:12px;border:none;padding:10px 30px;border-radius:5px;cursor:pointer;font-size:15px;" data-i18n="popup.disagree">不同意</button>
-        <button type="button" id="privacy-accept" class="btn" style="background:linear-gradient(135deg,#ec4899 0%,#8b5cf6 100%);color:#fff;border:none;padding:10px 30px;border-radius:5px;cursor:pointer;font-size:15px;" data-i18n="popup.agree">同意并继续</button>
+      <div style="padding:14px 22px;border-top:1px solid var(--border-color);text-align:center;">
+        <button type="button" id="privacy-reject" class="btn" style="background:var(--bg-secondary);border:1px solid var(--border-color);color:var(--text-secondary);margin-right:10px;padding:9px 24px;border-radius:var(--radius-sm, 6px);cursor:pointer;font-size:14px;" data-i18n="popup.disagree">不同意</button>
+        <button type="button" id="privacy-accept" class="btn" style="background:var(--primary);color:var(--text-inverse);border:none;padding:9px 24px;border-radius:var(--radius-sm, 6px);cursor:pointer;font-size:14px;" data-i18n="popup.agree">同意并继续</button>
       </div>
     </div>
   </div>
