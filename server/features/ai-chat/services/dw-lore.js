@@ -6,7 +6,7 @@
  * 支持新增 / update (追加或 replace) / delete / aliases / ancestor / habitat / status / constant，
  * 并产出生命谱系与每楼层回执快照供沙盒 UI 卡片与原生回执条使用。
  */
-const { queryAll, queryOne, saveDatabase } = require('../../../core/db/database');
+const { queryAll, saveDatabase } = require('../../../core/db/database');
 
 const DW_PREFIX = '[创世纪::本局::';
 const MAX_CLIENT_ENTRIES = 200;
