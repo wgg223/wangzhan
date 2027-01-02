@@ -954,7 +954,8 @@
       hideBtn.type = 'button';
       hideBtn.className = 'ac-lh-btn';
       hideBtn.title = '显示 / 隐藏此控件';
-      hideBtn.textContent = '';
+      hideBtn.setAttribute('aria-label', '显示或隐藏此控件');
+      hideBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
       hideBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         var cfg = state.widgets[meta.id] || (state.widgets[meta.id] = {});

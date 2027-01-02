@@ -935,8 +935,10 @@ a:hover { text-decoration: underline; }
 
 /* ---------- TTS ---------- */
 .ac-tts-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-width: 26px; height: 24px; padding: 0 7px;
   border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-secondary);
-  font-size: 11px; padding: 2px 9px; border-radius: var(--radius-xs); cursor: pointer; transition: var(--transition-fast); font-family: inherit;
+  font-size: 11px; border-radius: var(--radius-xs); cursor: pointer; transition: var(--transition-fast); font-family: inherit;
 }
 .ac-tts-btn:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-focus); }
 .ac-tts-btn.speaking { color: var(--primary); border-color: var(--primary); background: var(--primary-bg); }
@@ -3451,3 +3453,37 @@ body.ac-layout-editing .ac-resize-h { display: block; position: absolute; z-inde
   .ac-adv-toolbox { grid-template-columns: 1fr; }
   .ac-gallery-grid, .ac-expr-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
 }
+
+/* ============ RP-Hub 全功能对齐补充样式（极简单色、暗/亮自适应） ============ */
+.ac-uicard-dock { max-height: 48vh; overflow-y: auto; flex-shrink: 0; }
+@media (max-height: 760px), (max-width: 720px) {
+  .ac-uicard-dock { max-height: 36vh; }
+}
+.ac-uicard-shell { margin: 10px 0; border: 1px solid var(--ac-border, rgba(148,163,184,0.22)); border-radius: 12px; overflow: hidden; background: var(--ac-card, rgba(255,255,255,0.03)); }
+.ac-uicard-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--ac-border, rgba(148,163,184,0.16)); font-size: 12px; background: var(--ac-bg-soft, rgba(148,163,184,0.06)); }
+.ac-uicard-title { font-weight: 600; color: var(--ac-text, inherit); }
+.ac-uicard-tb-btns { display: flex; gap: 6px; }
+.ac-uicard-tb-btn { border: 1px solid var(--ac-border, rgba(148,163,184,0.24)); background: transparent; color: inherit; border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.ac-uicard-tb-btn:hover { background: var(--ac-bg-soft, rgba(148,163,184,0.12)); }
+.ac-uicard-iframe { display: block; width: 100%; border: 0; background: transparent; }
+
+.ac-dw-receipt { margin: 10px 0 4px; border: 1px solid var(--ac-border, rgba(148,163,184,0.25)); border-radius: 8px; padding: 6px 12px; font-size: 12px; background: var(--ac-bg-soft, rgba(148,163,184,0.06)); }
+.ac-dw-receipt summary { cursor: pointer; font-weight: 500; user-select: none; }
+.ac-dw-receipt-list { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--ac-border, rgba(148,163,184,0.16)); display: flex; flex-direction: column; gap: 4px; }
+.ac-dw-receipt-item { font-size: 12px; opacity: .88; }
+
+.ac-style-filter-bar { margin-top: 8px; border: 1px solid var(--ac-border, rgba(148,163,184,0.2)); border-radius: 8px; padding: 5px 10px; font-size: 12px; color: var(--ac-muted, #64748b); background: var(--ac-bg-soft, rgba(148,163,184,0.04)); }
+.ac-style-filter-bar summary { cursor: pointer; display: flex; align-items: center; gap: 6px; user-select: none; }
+.ac-style-filter-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.ac-style-filter-hits { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-style-hit-chip { display: inline-block; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--ac-border, rgba(148,163,184,0.22)); font-size: 11.5px; color: var(--ac-text, inherit); }
+.ac-style-hit-chip mark { background: rgba(234,179,8,0.28); color: inherit; border-radius: 3px; padding: 0 2px; }
+.ac-style-fix-btn { align-self: flex-start; }
+
+.ac-list-box { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; border: 1px solid var(--ac-border, rgba(148,163,184,0.2)); border-radius: 8px; padding: 8px; }
+.ac-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--ac-bg-soft, rgba(148,163,184,0.05)); font-size: 12.5px; }
+.ac-badge-sm { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--ac-border, rgba(148,163,184,0.3)); opacity: .82; }
+
+body.ac-immersive-bg .ac-main { position: relative; }
+body.ac-immersive-bg.ac-has-chat-bg::before { content: ""; position: fixed; inset: 0; background-image: var(--ac-chat-bg-img); background-size: cover; background-position: center; filter: blur(var(--ac-chat-bg-blur, 10px)); opacity: var(--ac-chat-bg-opacity, 0.24); pointer-events: none; z-index: 0; }
+body.ac-immersive-bg .ac-app { position: relative; z-index: 1; background: transparent; }

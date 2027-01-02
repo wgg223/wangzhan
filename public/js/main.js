@@ -23,16 +23,19 @@ function initMobileMenu() {
   const navLinks = document.getElementById('navMain');
   if (!menuBtn || !navLinks) return;
 
+  var menuOpenSvg = '<svg class="ui-icon ui-icon--md" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>';
+  var menuCloseSvg = '<svg class="ui-icon ui-icon--md" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+
   menuBtn.addEventListener('click', function() {
     navLinks.classList.toggle('open');
-    menuBtn.textContent = navLinks.classList.contains('open') ? '✕' : '';
+    menuBtn.innerHTML = navLinks.classList.contains('open') ? menuCloseSvg : menuOpenSvg;
   });
 
   // 点击导航链接后关闭菜单
   navLinks.querySelectorAll('a').forEach(function(link) {
     link.addEventListener('click', function() {
       navLinks.classList.remove('open');
-      menuBtn.textContent = '';
+      menuBtn.innerHTML = menuOpenSvg;
     });
   });
 }

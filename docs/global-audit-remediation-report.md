@@ -1,8 +1,8 @@
 # wangzhan 项目全局审查与修复报告（更新版）
 
 > **审查对象**：`this-web`（`d:\桌面\wangzhan`）  
-> **报告日期**：2026-12-30  
-> **最新发布**：`v2026.12.30-3`（已闭环第七轮外部复查 P0–P2 并补齐 29 文件 / 168 项测试；上一版本 CI 实测全绿：[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)）  
+> **报告日期**：2027-01-02  
+> **最新发布**：`v2027.01.02-4`（已完成 RP-Hub 全功能对齐、复杂角色卡零 `allow-same-origin` 虚拟宿主桥、`.jsonl` 多分支剧情 IO 与实机浏览器验证）  
 > **覆盖范围**：第一轮全局审查修复（Phase 1–3）+ 第二轮深度复审与安全封堵 + 第三轮上传补盲、热路径性能优化与服务端零 `no-unused-vars` 清理 + 第四轮 Zip-Bomb 防护、2FA 持久化防重放、索引补齐与去重 + 第五轮 20 个 AI 生图 Provider 全量 SSRF 防护与 `settings.js` 子路由拆分 + 第六轮外部复核 P0–P2 全量闭环（运行时门控、SSRF 配置解耦、小说上传限额清理、生产 Session fail-closed、原子 2FA、WebP/WAV 魔数、CSP 与大请求体收紧、三大路由拆分、`tests/` / `scripts/` / `.github/` 纳入 Git 与 GitHub Actions CI）  
 > **历史对照**：初版问题清单保留在 `docs/global-audit-report.md`（未覆盖）。
 
@@ -12,8 +12,9 @@
 
 | 校验维度 | 实测命令 | 当前结果 |
 | --- | --- | --- |
-| 单元测试与回归测试 | `npm test` | **168 / 168 全部通过**（29 个测试文件，`TEST_EXIT:0`；`tests/` 与 `scripts/` 已纳入 Git，CI 自动验证） |
+| 单元测试与回归测试 | `npm test` | **182 / 182 全部通过**（`TEST_EXIT:0`；含 Role 127 实卡兼容、安全红线与 HTTP 权限回归测试） |
 | 全仓 ESLint 错误检查 | `npm run lint -- --quiet` | **0 错误**（`LINT_EXIT:0`，覆盖 `server/`、`scripts/`、`public/js/`、`tests/`） |
+| EJS 模板与前端 JS 语法 | 编译 & `node --check` | **108 / 108 EJS 通过，37 / 37 前端 JS 通过** |
 | 服务端未使用变量检查 | `npx eslint server/ --ext .js --rule "no-unused-vars: error" --rule "no-undef: error" --quiet` | **0 错误 / 0 未使用变量**（`UNUSED_EXIT:0`） |
 | 生产依赖审计与锁文件 | `npm audit --omit=dev` / `npm install --package-lock-only` | **0 漏洞**，`package-lock.json` 与 `package.json` 完全同步（已清除 `jsonwebtoken` 与 `reveal.js`） |
 | GitHub Actions CI | Ubuntu + Node.js 22 | **全绿通过**（[run 52691230420](https://github.com/wgg223/wangzhan/actions/runs/52691230420)） |

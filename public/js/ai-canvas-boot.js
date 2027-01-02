@@ -807,7 +807,7 @@
       if (canShareLink && record.image_path) {
         var linkBtn = document.createElement('button');
         linkBtn.type = 'button';
-        linkBtn.textContent = '';
+        linkBtn.textContent = '链接';
         linkBtn.title = '创建分享链接';
         linkBtn.style.cssText = 'padding:4px 7px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font-size:11px;cursor:pointer;';
         linkBtn.addEventListener('click', function () {

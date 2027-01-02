@@ -4,7 +4,7 @@
 
 基于 **Node.js + Express + EJS + SQLite** 的一体化全栈网站与内容协作平台，采用 **底层依赖层（Core）— 功能代码层（Features）— 外围接入层（Peripheral）** 三层解耦框架构建，集成前台内容展示、管理后台、AI 能力套件（多模型聊天 / 角色卡 / 生图 / 创作画布 / 提示词库）、在线 Office（文档 / 表格 / 演示文稿三合一协同）、细粒度 RBAC 权限审批、全站手机端适配以及 `/api/v1` 客户端接口，单文件数据库开箱即用。
 
-> 当前版本：**v2027.01.02-3** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
+> 当前版本：**v2027.01.02-4** ｜ 许可证：[AGPL-3.0](./LICENSE) ｜ 版权声明：[NOTICE](./NOTICE) ｜ 部署详解：[部署指南.md](./部署指南.md) ｜ 更新日志：[CHANGELOG.md](./CHANGELOG.md) ｜ 安全审查报告：[global-audit-remediation-report.md](./docs/global-audit-remediation-report.md)
 
 ---
 
@@ -40,7 +40,7 @@
 - **统一底座与无登录只读分享（`/share/:token`）**：3 秒防抖自动保存 + 乐观锁版本控制、>10MB 文档落盘（`data/office-docs/`，上限 500MB）、只读水印与防复制保护。
 
 ### AI 能力套件
-- **AI 聊天（`/ai-chat`）**：多模型热切换、RAG 知识库、长对话分支与自动摘要、流式输出、对话只读分享、双层云端外观/自由布局引擎（统一透明度 + 防遮挡）；完整角色扮演套件（Persona、宏引擎与安全掷骰、Swipe、VN 沉浸模式、RPG 状态栏 HUD、群聊、TTS、角色卡/自定义背景、对话迁移包）。
+- **AI 聊天（`/ai-chat`）**：全面对齐 RP-Hub 核心能力——多模型热切换与 128K 输出上限（HTTP 400 自动降档重试 + 续写上限 20 轮）、两阶段上下文合并与锚点裁剪、RAG 知识库、长对话分支与自动摘要（单轮记忆失败重试/编辑/删除与二次压缩率）、RP-Hub `.jsonl` (v1 多分支) / SillyTavern `.jsonl` / JSON / MD / TXT 导入导出、双模式变量分析（主模型随文 + 独立副模型 + 手动编辑/日志/快照回放）、`<dw_lore>` 分支级动态世界书权威同步与原生折叠回执、零 `allow-same-origin` 通用 RP-Hub 虚拟宿主桥（完整支持如《我就是神》95KB `genesis_atlas_v1` 3D 地球仪、`生命图鉴`、`本局世界书 · 已连接` 与 `补记本局`）、文风检测（去 AI 味高亮）、五槽位模型（含独立变量分析槽位）与主动工具 UI（含 Tavily Key / `submit_reply` / `read_user_input`）、卡内正则/UI 模板查看器、配置批量 JSON 导入导出及 PNG/JSON/CHARX 导出、角色封面沉浸背景模式。
 - **AI 生图（`/ai-image`）与独立创作画布（`/ai-canvas`）**：统一适配 20 家服务商及自定义实例，支持异步生图/任务取消、提示词增强、节点画布多图参考与服务端多人协作。
 - **角色卡广场（`/characters`）与 AI 提示词库（`/ai-prompts`）**：兼容 SillyTavern V1/V2/V3 角色卡与内嵌世界书；提示词库内置精选包、思维导图视图与 `{{变量}}` 实时填空。
 
@@ -58,7 +58,7 @@
 - **69 项细粒度 RBAC 与分级审批**：七大分组、模块通配符、多级审批修改授权时长、到期自动撤权与站内信/顶栏/邮件三通道提醒。
 - **5 模态 SVG 安全验证与限流无感挑战**：触发限流时自动推送图形验证（扭曲字符、滑块拼图、顺序点选、旋转角度、图形计数）+ 行为/PoW 校验，通过后签发 HMAC-SHA256 通行证继续访问。
 - **服务器运维**：20 表数据库安全扫描与单事务去重、异步运行日志查看、ZIP 备份恢复、维护模式与 GitHub Releases 在线更新/回滚。
-- **自动化 CI 质量门禁**：[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 在 Ubuntu + Node.js 22 环境自动执行 `npm ci`、`npm test`（170 用例）、ESLint、严格服务端 `no-unused-vars`/`no-undef` 检查与 `npm audit --omit=dev`。
+- **自动化 CI 质量门禁**：[`.github/workflows/ci.yml`](./.github/workflows/ci.yml) 在 Ubuntu + Node.js 22 环境自动执行 `npm ci`、`npm test`（182 用例）、ESLint、严格服务端 `no-unused-vars`/`no-undef` 检查与 `npm audit --omit=dev`。
 
 ---
 

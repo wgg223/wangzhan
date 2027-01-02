@@ -8,6 +8,9 @@
 
   var dataEl = document.getElementById('ai-chat-data');
   var page = dataEl ? JSON.parse(dataEl.textContent) : {};
+  var ICON_TTS_PLAY = '<svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  var ICON_TTS_STOP = '<svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>';
+  var ICON_MUTE = '<svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
   var csrfToken = page.csrfToken || getCsrfToken() || '';
   var canPickPrompt = !!page.canPickPrompt;
   var canShareLink = !!page.canShareLink;
@@ -41,6 +44,11 @@
     regexScripts: [],
     roleRegexScripts: [],
     roleMediaExt: null,
+    advConfig: null,
+    uiStates: {},
+    effectiveUiTemplates: [],
+    messageUiSnapshots: {},
+    dwLoreSnapshot: null,
     rpRules: { anti_robbery: false, anti_deification: false, anti_repeat: false, de_user_centric: false, story_panels: false, person_mode: 'auto' },
     mainBranchMsgCount: 0,
     helpSeen: false,
@@ -121,7 +129,7 @@
     'acPersonaBtn', 'acPersonaLabel', 'acPersonaModal', 'acStatusHud',
     'acLoadOlderWrap', 'acLoadOlderBtn',
     'acPrefillInput', 'acHudToggle', 'acVnToggle', 'acRpFormatToggle', 'acRpConfigSave',
-    'acTtsAutoToggle', 'acTtsRoleBindBtn', 'acExportMd', 'acExportTxt',
+    'acTtsAutoToggle', 'acTtsRoleBindBtn', 'acExportMd', 'acExportTxt', 'acExportJsonl', 'acExportStJsonl',
     'acWorldSticky', 'acWorldCooldown', 'acWorldDelay', 'acWorldExcludeRec']
     .forEach(function (id) { els[id] = document.getElementById(id); });
 
@@ -927,6 +935,16 @@
         state.rpRules = json.data.rpRules || { anti_robbery: false, anti_deification: false, anti_repeat: false, de_user_centric: false, story_panels: false, person_mode: 'auto' };
         state.roleMediaExt = json.data.roleMediaExt || null;
         state.roleRegexScripts = json.data.roleRegexScripts || [];
+        state.advConfig = json.data.advConfig || {};
+        state.uiStates = json.data.uiStates || {};
+        state.effectiveUiTemplates = json.data.effectiveUiTemplates || [];
+        state.messageUiSnapshots = json.data.messageUiSnapshots || {};
+        state.dwLoreSnapshot = json.data.dwLoreSnapshot || null;
+        syncStyleFilterUI();
+        renderActiveUiStateCards();
+        if (window.AiChatHtmlCard && typeof AiChatHtmlCard.pushHostSnapshotAll === 'function') {
+          setTimeout(function () { AiChatHtmlCard.pushHostSnapshotAll(); }, 80);
+        }
         state.hasMoreMessages = !!json.data.hasMore;
         state.greetingCount = Number(json.data.greetingCount) || 0;
         state.greetingIndex = 0;
@@ -1660,12 +1678,12 @@
       if (m.imagePrompt) {
         var caption = document.createElement('div');
         caption.style.cssText = 'font-size:12px;color:var(--text-muted);margin-top:6px;';
-        caption.textContent = ' ' + m.imagePrompt;
+        caption.textContent = m.imagePrompt;
         content.appendChild(caption);
       }
     } else if (m.isImage && m.status === 'generating') {
       content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);"><div class="ac-loading"></div>正在生成场景图片…</div>';
-    } else if (m.role === 'assistant' && m.status !== 'error' && m.status !== 'stopped' && displayBodyText) {
+    } else if (m.role === 'assistant' && m.status !== 'error' && displayBodyText) {
       if (window.AiChatRenderer && typeof AiChatRenderer.renderMarkdownContent === 'function') {
         var cacheKey = !streaming && m.id
           ? (m.id + ':' + displayBodyText.length + ':' + (state.regexScripts ? state.regexScripts.length : 0) + ':' + (state.roleRegexScripts ? state.roleRegexScripts.length : 0))
@@ -1674,11 +1692,22 @@
         if (cachedHtml) {
           content.innerHTML = cachedHtml;
         } else {
+          var msgIdx = state.messages.indexOf(m);
+          var depthFromEnd = msgIdx >= 0 ? Math.max(0, state.messages.length - 1 - msgIdx) : 0;
+          var dwReceipt = null;
+          if (state.dwLoreSnapshot) {
+            if (state.dwLoreSnapshot.changesByMsgId && m.id && state.dwLoreSnapshot.changesByMsgId[String(m.id)]) {
+              dwReceipt = state.dwLoreSnapshot.changesByMsgId[String(m.id)];
+            } else if (state.dwLoreSnapshot.changesByMsgIndex && msgIdx >= 0 && state.dwLoreSnapshot.changesByMsgIndex[msgIdx]) {
+              dwReceipt = state.dwLoreSnapshot.changesByMsgIndex[msgIdx];
+            }
+          }
           AiChatRenderer.renderMarkdownContent(content, displayBodyText, {
             streaming: !!streaming,
-            applyRegex: streaming ? null : applyDisplayRegex,
+            applyRegex: streaming ? null : function (t) { return applyDisplayRegex(t, depthFromEnd); },
             stripStatus: true,
-            rpFormat: !streaming
+            rpFormat: !streaming,
+            dwLoreReceipt: dwReceipt
           });
           if (cacheKey && AiChatRenderer.setCachedRender && !content.querySelector('.ac-html-card-wrap')) {
             AiChatRenderer.setCachedRender(cacheKey, content.innerHTML);
@@ -1708,6 +1737,14 @@
     if (m.status === 'error') content.classList.add('error');
     if (m.status === 'stopped') content.classList.add('stopped');
     body.appendChild(content);
+
+    // 去 AI 味 / 文风检测与高亮折叠条
+    if (!streaming && m.role === 'assistant' && m.status === 'done' && displayBodyText &&
+        (!state.advConfig || state.advConfig.style_filter_enabled !== 0) &&
+        window.AiChatRP && typeof AiChatRP.buildStyleFilterBar === 'function') {
+      var sfBar = AiChatRP.buildStyleFilterBar(displayBodyText, (state.advConfig && state.advConfig.style_filter_custom_words) || '');
+      if (sfBar) body.appendChild(sfBar);
+    }
 
     // 底部独立操作条（仅非流式态渲染，保持版面干净利落；最新 AI 消息/多开场白自带原生内联 Swipe）
     if (!streaming && !m.isImage) {
@@ -1814,14 +1851,17 @@
     try { return input.replace(re, String(script.replace_string == null ? '' : script.replace_string)); } catch (e) { return input; }
   }
 
-  // 对正文应用所有启用的 display/both 脚本（合并全局正则 + 当前角色卡专属正则）
-  function applyDisplayRegex(text) {
+  // 对正文应用所有启用的 display/both 脚本（合并全局正则 + 当前角色卡专属正则，支持 depthFromEnd 深度过滤）
+  function applyDisplayRegex(text, depthFromEnd) {
     var scripts = (state.regexScripts || []).concat(state.roleRegexScripts || []);
     var out = String(text == null ? '' : text);
+    var depth = Number.isFinite(Number(depthFromEnd)) ? Number(depthFromEnd) : 0;
     scripts.forEach(function (s) {
       if (!s || !s.enabled) return;
       var p = String(s.placement || 'display');
       if (p !== 'display' && p !== 'both') return;
+      if (s.min_depth != null && depth < Number(s.min_depth)) return;
+      if (s.max_depth != null && depth > Number(s.max_depth)) return;
       out = regexApplyOne(out, s);
     });
     return out;
@@ -1962,8 +2002,9 @@
         var ttsBtn = document.createElement('button');
         ttsBtn.type = 'button';
         ttsBtn.className = 'ac-tts-btn';
-        ttsBtn.textContent = '';
+        ttsBtn.innerHTML = ICON_TTS_PLAY;
         ttsBtn.title = '朗读消息';
+        ttsBtn.setAttribute('aria-label', '朗读消息');
         ttsBtn.dataset.msgId = m.id;
         ttsBtn.addEventListener('click', function (e) {
           e.stopPropagation();
@@ -2170,12 +2211,16 @@
         var swipe = document.createElement('span');
         swipe.className = 'ac-msg-swipe';
         var prev = document.createElement('button');
-        prev.textContent = '';
+        prev.textContent = '‹';
+        prev.title = '上一条备选';
+        prev.setAttribute('aria-label', '上一条备选');
         var count = document.createElement('span');
         count.className = 'ac-swipe-count';
         count.textContent = (activeIdx + 1) + '/' + alts.length;
         var next = document.createElement('button');
-        next.textContent = '';
+        next.textContent = '›';
+        next.title = '下一条备选';
+        next.setAttribute('aria-label', '下一条备选');
         var regen = document.createElement('button');
         regen.textContent = '＋';
         regen.title = '生成新备选';
@@ -2388,18 +2433,30 @@
         if (Array.isArray(data.toolTrace) && data.toolTrace.length) {
           currentMsg.toolTrace = data.toolTrace;
         }
+        if (data.dwLoreSnapshot) {
+          state.dwLoreSnapshot = data.dwLoreSnapshot;
+          if (window.AiChatHtmlCard && typeof AiChatHtmlCard.pushHostSnapshotAll === 'function') {
+            AiChatHtmlCard.pushHostSnapshotAll();
+          }
+        }
         if (data.uiStates) {
           state.uiStates = data.uiStates;
-          if (window.AiChatUiCards) {
-            AiChatUiCards.renderCardsContainer(document.getElementById('acUiStateCards'), state.uiStates, state.uiTemplates, function (actText) {
-              if (els.acInput) { els.acInput.value = actText; els.acInput.focus(); }
-            });
-          }
+          renderActiveUiStateCards();
         }
         if (Array.isArray(data.illustAnchors) && data.illustAnchors.length && state.currentConv) {
           triggerAutoIllustrations(state.currentConv.id, data.id, data.illustAnchors);
         }
         renderQuota();
+      } else if (event === 'ui_state_analyzing') {
+        showToast('正在使用副模型分析剧情状态卡…', 'info');
+      } else if (event === 'ui_state_update') {
+        if (data.uiStates) {
+          state.uiStates = data.uiStates;
+          renderActiveUiStateCards();
+          showToast('状态卡变量已更新', 'success');
+        } else if (data.error) {
+          showToast('变量分析失败：' + data.error, 'warning');
+        }
       } else if (event === 'error') {
         if (!currentMsg) return;
         stopRenderTimer();
@@ -2408,10 +2465,14 @@
         if (data.messageId) currentMsg.id = data.messageId;
       } else if (event === 'done') {
         noReply = !!data.noReply;
+        if (data.dwLoreSnapshot) state.dwLoreSnapshot = data.dwLoreSnapshot;
         stopRenderTimer();
         flushRender();
         finishReasoning();
         if (currentMsg) currentMsg.status = currentMsg.status === 'error' ? 'error' : (data.aborted ? 'stopped' : 'done');
+        if (window.AiChatHtmlCard && typeof AiChatHtmlCard.pushHostSnapshotAll === 'function') {
+          setTimeout(function () { AiChatHtmlCard.pushHostSnapshotAll(); }, 100);
+        }
       }
     }, controller.signal)
       .catch(function (err) {
@@ -2551,7 +2612,7 @@
         var img = document.createElement('img');
         img.src = role.avatar;
         img.alt = '';
-        img.onerror = function () { chip.textContent = ' ' + role.name; };
+        img.onerror = function () { chip.textContent = role.name; };
         chip.appendChild(img);
       }
       chip.appendChild(document.createTextNode(role.name));
@@ -2559,8 +2620,9 @@
       var muteBtn = document.createElement('button');
       muteBtn.type = 'button';
       muteBtn.className = 'ac-group-mute-btn';
-      muteBtn.textContent = isMuted ? '' : '';
+      muteBtn.innerHTML = isMuted ? ICON_MUTE : ICON_TTS_PLAY;
       muteBtn.title = isMuted ? '取消静音' : '静音该成员（自然/轮流模式跳过）';
+      muteBtn.setAttribute('aria-label', muteBtn.title);
       muteBtn.addEventListener('click', function (e) {
         e.stopPropagation();
         var nextMuted = mutedList.slice();
@@ -2808,10 +2870,10 @@
         var img = document.createElement('img');
         img.src = r.avatar;
         img.alt = r.name;
-        img.onerror = function () { this.style.display = 'none'; this.parentNode.textContent = ''; };
+        img.onerror = function () { this.style.display = 'none'; this.parentNode.textContent = (r.name || '角').charAt(0).toUpperCase(); };
         avatar.appendChild(img);
       } else {
-        avatar.textContent = r.is_official ? '' : '';
+        avatar.textContent = (r.name || '角').charAt(0).toUpperCase();
       }
       var h = document.createElement('h3');
       h.textContent = r.name;
@@ -2844,7 +2906,7 @@
       if (r.book_count) {
         var bk = document.createElement('span');
         bk.className = 'ac-role-tag ac-role-tag-greeting';
-        bk.textContent = ' ' + (r.book_name || '世界书') + ' ×' + r.book_count;
+        bk.textContent = (r.book_name || '世界书') + ' ×' + r.book_count;
         bk.title = '该角色卡内嵌世界书，新建会话时会弹窗让你勾选注入';
         foot.appendChild(bk);
       }
@@ -2862,7 +2924,7 @@
           var shareBtn = document.createElement('button');
           shareBtn.type = 'button';
           shareBtn.className = 'ac-role-tag';
-          shareBtn.textContent = r.is_shared ? '' : '';
+          shareBtn.textContent = r.is_shared ? '已分享' : '分享';
           shareBtn.title = r.is_shared ? '复制分享链接 / 取消分享' : '分享到角色卡广场';
           shareBtn.addEventListener('click', function (e) { e.stopPropagation(); openRoleShare(r); });
           actions.appendChild(shareBtn);
@@ -2871,7 +2933,7 @@
           var expBtn = document.createElement('button');
           expBtn.type = 'button';
           expBtn.className = 'ac-role-tag';
-          expBtn.textContent = '';
+          expBtn.textContent = '导出';
           expBtn.title = '导出角色卡（chara_card_v2 JSON）';
           expBtn.addEventListener('click', function (e) { e.stopPropagation(); exportRole(r); });
           actions.appendChild(expBtn);
@@ -3531,51 +3593,16 @@
   function exportChatHistory() {
     if (!canExport) { showToast('无导出权限，请先申请 AI聊天导出 权限', 'error'); return; }
     if (!state.currentConv) { showToast('请先选择一个会话', 'error'); return; }
-    if (!state.messages.length) { showToast('该会话没有消息', 'error'); return; }
-
-    var conv = state.currentConv;
-    var role = null;
-    if (conv.role_id) {
-      role = state.roles.filter(function (r) { return r.id === conv.role_id; })[0] || null;
+    // 直接走服务端权威导出（完整拉取未分页加载的历史与全部分支）
+    if (window.AiChatRP && typeof AiChatRP.exportConversation === 'function') {
+      AiChatRP.exportConversation(state.currentConv.id, 'json');
+    } else {
+      window.location.href = '/ai-chat/api/conversations/' + encodeURIComponent(state.currentConv.id) + '/export?format=json';
     }
-
-    var chatData = {
-      chat_export: true,
-      export_date: new Date().toISOString(),
-      title: conv.title || '新对话',
-      character: role ? {
-        name: role.name,
-        description: role.description || '',
-        personality: role.personality || '',
-        scenario: role.scenario || '',
-        first_mes: role.greeting || '',
-        mes_example: role.examples || '',
-        system_prompt: role.system_prompt || '',
-        avatar: role.avatar || ''
-      } : null,
-      messages: state.messages.map(function (m) {
-        return {
-          role: m.role,
-          content: m.content || '',
-          created_at: m.created_at || null,
-          model: m.model || null
-        };
-      })
-    };
-
-    var blob = new Blob([JSON.stringify(chatData, null, 2)], { type: 'application/json' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = (conv.title || 'chat') + '_' + Date.now() + '.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('聊天记录已导出', 'success');
+    showToast('正在导出完整会话 JSON…', 'success');
   }
 
-  // 聊天记录导入
+  // 聊天记录导入（统一交由服务端权威解析：支持 RP-Hub 多分支/单分支 .jsonl、SillyTavern .jsonl 与本站 .json）
   if (els.acChatImport) {
     els.acChatImport.addEventListener('click', function () {
       if (els.acChatFileInput) els.acChatFileInput.click();
@@ -3586,50 +3613,31 @@
       var file = els.acChatFileInput.files && els.acChatFileInput.files[0];
       if (!file) return;
       els.acChatFileInput.value = '';
+      if (file.size > 20 * 1024 * 1024) {
+        showToast('剧情文件不能超过 20MB', 'error');
+        return;
+      }
       var reader = new FileReader();
       reader.onload = function (e) {
-        var text = e.target.result;
-        var data = null;
-        try { data = JSON.parse(text); } catch (ex) { data = null; }
-        if (data && data.chat_export && Array.isArray(data.messages)) {
-          postChatImport(data);
+        var text = String((e && e.target && e.target.result) || '');
+        if (!text.trim()) {
+          showToast('文件内容为空', 'error');
           return;
         }
-        // SillyTavern 聊天记录：JSONL（每行一条 mes/is_user）或对象数组
-        var lines = Array.isArray(data) ? data : String(text).split(/\r?\n/);
-        var msgs = [];
-        var charName = '';
-        lines.forEach(function (ln) {
-          var obj = ln;
-          if (typeof ln === 'string') {
-            if (!ln.trim()) return;
-            try { obj = JSON.parse(ln); } catch (ex2) { return; }
-          }
-          if (!obj || typeof obj !== 'object') return;
-          var content = String(obj.mes || obj.content || '').trim();
-          if (!content) return;
-          if (!charName && obj.character_name) charName = String(obj.character_name);
-          msgs.push({ role: obj.is_user ? 'user' : (obj.is_system ? 'system' : 'assistant'), content: content });
-        });
-        if (!msgs.length) {
-          showToast('无效的聊天记录文件（支持本站 JSON 与 SillyTavern JSONL）', 'error');
-          return;
-        }
-        postChatImport({
-          chat_export: true,
-          title: file.name.replace(/\.(jsonl|json)$/i, ''),
-          character: charName ? { name: charName } : null,
-          messages: msgs
-        });
+        postChatImport({ raw_text: text, filename: file.name });
       };
       reader.readAsText(file, 'UTF-8');
     });
   }
 
   function postChatImport(data) {
-    api('/ai-chat/api/conversations/import', data).then(function (json) {
+    api('/ai-chat/api/conversations/import', data, 60000).then(function (json) {
       if (json.success && json.data) {
-        showToast('聊天记录已导入（' + data.messages.length + ' 条消息）', 'success');
+        var meta = json.meta || {};
+        var msgText = meta.branchCount > 1
+          ? ('已导入 ' + meta.branchCount + ' 个分支，共 ' + meta.messageCount + ' 条剧情消息')
+          : ('聊天记录已导入（' + (meta.messageCount || 0) + ' 条消息）');
+        showToast(msgText, 'success');
         loadBootstrap({ autoSelect: false }).then(function () {
           var newConv = state.conversations.filter(function (c) { return c.id === json.data.id; })[0];
           if (newConv) selectConversation(newConv.id);
@@ -4292,9 +4300,30 @@
     lines.push('逐轮总结：已完成 <b>' + d.summariesDone + '</b> · 失败 <b>' + (d.summariesFailed || 0) + '</b> · 待补 <b>' + d.summariesMissing + '</b>');
     var vecLine = '向量坐标：已完成 <b>' + d.vectorsDone + '</b> · 过期 <b>' + (d.vectorsStale || 0) + '</b> · 待补 <b>' + d.vectorsMissing + '</b>';
     lines.push(vecLine);
-    lines.push('二次压缩：已完成 <b>' + d.groupsDone + '</b> / 预计 <b>' + d.groupsExpected + '</b> 组');
+    lines.push('二次压缩：已完成 <b>' + d.groupsDone + '</b> / 预计 <b>' + d.groupsExpected + '</b> 组' + (d.rawChars ? (' · 压缩率 <b>' + (d.compressionRatio || 0) + '%</b>（' + d.rawChars + ' → ' + ((d.compressedChars || 0) + Math.max(0, d.rawChars - (d.compressedChars || 0) * 2)) + ' 字符参考）') : ''));
     lines.push('向量模型：' + (d.hasEmbeddings ? escapeHtml(d.embModel || '已配置') : '<span style="color:#e0a800;">未配置</span>'));
+    if (Array.isArray(d.rounds) && d.rounds.length) {
+      var failedRounds = d.rounds.filter(function (r) { return r.status === 'failed'; });
+      if (failedRounds.length) {
+        lines.push('失败轮次：' + failedRounds.slice(0, 8).map(function (r) {
+          return '<button type="button" class="ac-btn ac-btn-sm ac-mem-retry-btn" data-retry-round="' + r.roundIndex + '" style="margin:2px 4px 2px 0;">重试第 ' + r.roundIndex + ' 轮</button>';
+        }).join(''));
+      }
+    }
     els.acBackfillStatus.innerHTML = lines.join('<br>');
+    els.acBackfillStatus.querySelectorAll('.ac-mem-retry-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!state.currentConv) return;
+        var rnd = btn.getAttribute('data-retry-round');
+        btn.disabled = true;
+        api('/ai-chat/api/memory/round/' + encodeURIComponent(rnd) + '/retry', { conversation_id: state.currentConv.id })
+          .then(function () {
+            showToast('第 ' + rnd + ' 轮记忆重试成功', 'success');
+            openMemoryBackfill();
+          })
+          .catch(function (err) { btn.disabled = false; showToast(err.message || '重试失败', 'error'); });
+      });
+    });
 
     // 向量模型未配置 / 更换后需重新补录的提示
     var warn = '';
@@ -5551,8 +5580,9 @@
     var btn = document.querySelector('.ac-tts-btn[data-msg-id="' + msgId + '"]');
     if (btn) {
       btn.classList.toggle('speaking', speaking);
-      btn.textContent = speaking ? '' : '';
+      btn.innerHTML = speaking ? ICON_TTS_STOP : ICON_TTS_PLAY;
       btn.title = speaking ? '停止朗读' : '朗读消息';
+      btn.setAttribute('aria-label', btn.title);
     }
   }
 
@@ -5585,7 +5615,7 @@
       }
       toggleTtsEnabled();
       els.acTtsToggle.classList.toggle('active', tts.enabled);
-      els.acTtsToggle.innerHTML = tts.enabled ? ' <span>朗读中</span>' : ' <span>朗读</span>';
+      els.acTtsToggle.textContent = tts.enabled ? '朗读中（点击关闭）' : '启用朗读按钮';
       // 重新渲染消息以显示/隐藏 TTS 按钮
       if (state.messages.length) {
         renderMessages();
@@ -5595,7 +5625,7 @@
     // 恢复 TTS 按钮状态
     if (tts.enabled) {
       els.acTtsToggle.classList.add('active');
-      els.acTtsToggle.innerHTML = ' <span>朗读中</span>';
+      els.acTtsToggle.textContent = '朗读中（点击关闭）';
     }
   }
 
@@ -6363,10 +6393,20 @@
       }
     });
   }
+  if (els.acExportJsonl) els.acExportJsonl.addEventListener('click', function () {
+    if (!canExport) { showToast('无导出权限，请先申请 AI聊天导出 权限', 'error'); return; }
+    if (window.AiChatRP && state.currentConv) AiChatRP.exportConversation(state.currentConv.id, 'jsonl');
+  });
+  if (els.acExportStJsonl) els.acExportStJsonl.addEventListener('click', function () {
+    if (!canExport) { showToast('无导出权限，请先申请 AI聊天导出 权限', 'error'); return; }
+    if (window.AiChatRP && state.currentConv) AiChatRP.exportConversation(state.currentConv.id, 'st_jsonl');
+  });
   if (els.acExportMd) els.acExportMd.addEventListener('click', function () {
+    if (!canExport) { showToast('无导出权限，请先申请 AI聊天导出 权限', 'error'); return; }
     if (window.AiChatRP && state.currentConv) AiChatRP.exportConversation(state.currentConv.id, 'md');
   });
   if (els.acExportTxt) els.acExportTxt.addEventListener('click', function () {
+    if (!canExport) { showToast('无导出权限，请先申请 AI聊天导出 权限', 'error'); return; }
     if (window.AiChatRP && state.currentConv) AiChatRP.exportConversation(state.currentConv.id, 'txt');
   });
   if (window.AiChatRP && typeof AiChatRP.init === 'function') {
@@ -7223,12 +7263,11 @@
         if (si) setTimeout(function () { si.focus(); }, 100);
       });
     }
-    if (el('acOpenSlotsFromPanel')) el('acOpenSlotsFromPanel').addEventListener('click', function () { showModal('acMyModelsModal'); });
-    if (el('acOpenUiTplFromPanel')) {
-      el('acOpenUiTplFromPanel').addEventListener('click', function () {
-        showToast('动态 UI 状态卡模板已在会话高级设置与工坊内生效', 'info');
-      });
-    }
+    if (el('acOpenSlotsFromPanel')) el('acOpenSlotsFromPanel').addEventListener('click', openSlotsToolsModal);
+    if (el('acOpenUiTplFromPanel')) el('acOpenUiTplFromPanel').addEventListener('click', openUiTplModal);
+    if (el('acOpenCardInspectBtn')) el('acOpenCardInspectBtn').addEventListener('click', openCardInspectModal);
+    if (el('acOpenBatchIoBtn')) el('acOpenBatchIoBtn').addEventListener('click', function () { showModal('acBatchIoModal'); });
+    bindRpParityEvents();
     if (el('acOpenAutoIllustFromPanel')) {
       el('acOpenAutoIllustFromPanel').addEventListener('click', function () {
         if (!state.currentConv) { showToast('请先打开会话', 'warning'); return; }
@@ -7577,7 +7616,7 @@
             det.hidden = false;
             var html = '<strong>' + escH(p.name) + ' — Prompt 块明细</strong>';
             (p.prompts || []).forEach(function (it) {
-              html += '<div class="ac-cw-sim-item"><span>' + (it.enabled ? '' : '') + ' ' + escH(it.name || it.identifier) + '</span><span>' + escH(it.role || 'system') + ' · ' + ((it.content || '').length) + '字</span></div>';
+              html += '<div class="ac-cw-sim-item"><span>' + (it.enabled ? '● ' : '○ ') + escH(it.name || it.identifier) + '</span><span>' + escH(it.role || 'system') + ' · ' + ((it.content || '').length) + '字</span></div>';
             });
             det.innerHTML = html;
           });
@@ -7821,6 +7860,445 @@
   })();
 
   bindPhaseABExtras();
+
+  // ============ RP-Hub 全功能对齐：虚拟宿主桥、双模式变量分析、五槽位工具、卡内资源、批量导出演示 ============
+
+  var currentVarEditKey = '';
+
+  function rpApiGet(url) {
+    return csrfFetch(url, { method: 'GET' });
+  }
+
+  function syncStyleFilterUI() {
+    var adv = state.advConfig || {};
+    var chk = document.getElementById('acStyleFilterToggle');
+    var custom = document.getElementById('acStyleFilterCustom');
+    if (chk) chk.checked = adv.style_filter_enabled !== 0;
+    if (custom) custom.value = adv.style_filter_custom_words || '';
+  }
+
+  function renderActiveUiStateCards() {
+    var box = document.getElementById('acUiStateCards');
+    if (!box || !window.AiChatUiCards) return;
+    var templates = (state.effectiveUiTemplates && state.effectiveUiTemplates.length)
+      ? state.effectiveUiTemplates
+      : (state.uiTemplates || []);
+    // 若角色卡自带启用模板且尚未初始化 state.uiStates，用其 default_vars_json 渲染以便开局即见星舆地球仪等面板
+    var statesToShow = Object.assign({}, state.uiStates || {});
+    templates.forEach(function (t) {
+      if (t && t.source === 'card' && t.enabled !== 0 && !statesToShow[t.template_key]) {
+        try { statesToShow[t.template_key] = JSON.parse(t.default_vars_json || '{}'); } catch (e) { statesToShow[t.template_key] = {}; }
+      }
+    });
+    if (!Object.keys(statesToShow).length) {
+      box.innerHTML = '';
+      box.hidden = true;
+      return;
+    }
+    AiChatUiCards.renderCardsContainer(box, statesToShow, templates, function (actText) {
+      if (window.AiChatHtmlCard && typeof AiChatHtmlCard.setPendingInteraction === 'function') {
+        AiChatHtmlCard.setPendingInteraction(actText, '状态卡');
+        showToast('已挂起行动指令，点发送生效', 'info');
+      } else {
+        var inp = document.getElementById('acInput');
+        if (inp) { inp.value = actText; inp.focus(); }
+      }
+    }, {
+      chatIndex: state.messages.length ? state.messages.length - 1 : -1,
+      onReanalyze: function () { triggerReanalyzeLatestMessage(); },
+      onEditJson: function (k, vars) { openVarEditModal(k, vars); }
+    });
+  }
+
+  function buildVirtualHostSnapshot(meta) {
+    if (!state.currentConv) return null;
+    var roleObj = state.currentConv.role_id
+      ? state.roles.filter(function (r) { return r.id === state.currentConv.role_id; })[0]
+      : null;
+    var wi = [];
+    // 1. 角色卡世界书映射为 scope:'character'（保留 comment 供卡内校验如 S01｜常驻｜造物主的席位）
+    (state.roleWorldBook || []).forEach(function (e) {
+      if (!e) return;
+      wi.push({
+        scope: 'character',
+        comment: String(e.comment || e.name || e.key || ''),
+        keys: String(e.key || '').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean),
+        content: e.content || '',
+        constant: !!e.constant,
+        enabled: e.enabled !== 0
+      });
+    });
+    // 2. 权威分支 <dw_lore> 条目（前缀 [创世纪::本局::分类] 名称）
+    if (state.dwLoreSnapshot && Array.isArray(state.dwLoreSnapshot.entries)) {
+      state.dwLoreSnapshot.entries.forEach(function (de) {
+        if (!de) return;
+        wi.push({
+          scope: 'character',
+          comment: de.comment || ('[创世纪::本局::' + de.category + '] ' + de.name),
+          keys: Array.isArray(de.keys) ? de.keys : [],
+          content: de.content || '',
+          constant: !!de.constant,
+          enabled: true
+        });
+      });
+    }
+    // 3. 会话/全局世界书映射为 scope:'global'
+    (state.worldBook || []).forEach(function (e) {
+      if (!e) return;
+      wi.push({
+        scope: 'global',
+        comment: String(e.comment || e.key || ''),
+        keys: String(e.key || '').split(/[,，]/).map(function (s) { return s.trim(); }).filter(Boolean),
+        content: e.content || '',
+        constant: !!e.constant,
+        enabled: e.enabled !== 0
+      });
+    });
+    return {
+      currentCharacter: roleObj
+        ? { id: roleObj.id, name: roleObj.name }
+        : (state.currentConv.role_id
+          ? { id: state.currentConv.role_id, name: state.currentConv.title || ('Role #' + state.currentConv.role_id) }
+          : null),
+      worldInfo: wi,
+      chatHistory: (state.messages || []).map(function (m) {
+        return { id: m.id, role: m.role, content: m.content || '' };
+      }),
+      isGenerating: !!state.streaming,
+      storyBranchSwitching: false,
+      chatIndex: (meta && Number.isFinite(Number(meta.chatIndex))) ? Number(meta.chatIndex) : -1
+    };
+  }
+
+  function installVirtualHostBridge() {
+    if (!window.AiChatHtmlCard || typeof AiChatHtmlCard.setHostSnapshotProvider !== 'function') return;
+    AiChatHtmlCard.setHostSnapshotProvider(buildVirtualHostSnapshot);
+    AiChatHtmlCard.setWorldBookSyncHandler(function (entries) {
+      if (!state.currentConv || !Array.isArray(entries)) return;
+      api('/ai-chat/api/conversations/' + state.currentConv.id + '/dw-lore/sync', { entries: entries })
+        .catch(function () { /* 静默容错 */ });
+    });
+  }
+
+  function triggerReanalyzeLatestMessage() {
+    if (!state.currentConv) { showToast('请先打开会话', 'warning'); return; }
+    var lastAsst = null;
+    for (var i = state.messages.length - 1; i >= 0; i--) {
+      if (state.messages[i] && state.messages[i].role === 'assistant' && state.messages[i].id) {
+        lastAsst = state.messages[i];
+        break;
+      }
+    }
+    if (!lastAsst) { showToast('当前没有可分析的助手回复', 'warning'); return; }
+    showToast('正在重新分析状态卡变量…', 'info');
+    api('/ai-chat/api/messages/' + lastAsst.id + '/ui-analyze', { force_llm: true })
+      .then(function (j) {
+        if (j && j.data && j.data.uiStates) {
+          state.uiStates = j.data.uiStates;
+          renderActiveUiStateCards();
+          showToast('状态卡已重新分析并更新', 'success');
+        } else {
+          showToast((j && j.error) || '未提取到新变更', 'warning');
+        }
+      })
+      .catch(function (err) { showToast(err.message || '变量分析失败', 'error'); });
+  }
+
+  function openVarEditModal(tplKey, vars) {
+    currentVarEditKey = tplKey || '';
+    var titleEl = document.getElementById('acVarEditTitle');
+    var ta = document.getElementById('acVarEditTextarea');
+    if (titleEl) titleEl.textContent = '编辑状态变量：' + currentVarEditKey;
+    if (ta) ta.value = JSON.stringify(vars || {}, null, 2);
+    showModal('acVarEditModal');
+  }
+
+  function openUiTplModal() {
+    if (!state.currentConv) { showToast('请先打开会话', 'warning'); return; }
+    var adv = state.advConfig || {};
+    var g = function (id) { return document.getElementById(id); };
+    if (g('acUiTplEnabled')) g('acUiTplEnabled').checked = !!adv.ui_template_enabled;
+    if (g('acUiInjectContext')) g('acUiInjectContext').checked = adv.ui_inject_context !== 0;
+    if (g('acUiAnalysisMode')) g('acUiAnalysisMode').value = adv.ui_analysis_mode || 'main';
+    if (g('acUiAnalysisDepth')) g('acUiAnalysisDepth').value = adv.ui_analysis_depth || 4;
+    if (g('acUiAnalysisModelKey')) g('acUiAnalysisModelKey').value = adv.ui_analysis_model_key || '';
+    var logsEl = g('acUiTplLogs');
+    if (logsEl) logsEl.hidden = true;
+    var rid = state.currentConv.role_id || 0;
+    rpApiGet('/ai-chat/api/ui-templates?role_id=' + encodeURIComponent(rid)).then(function (j) {
+      var list = (j && j.data) || [];
+      state.effectiveUiTemplates = list;
+      var box = g('acUiTplList');
+      if (!box) return;
+      var selectedIds = Array.isArray(adv.ui_template_ids) ? adv.ui_template_ids : [];
+      box.innerHTML = list.map(function (t) {
+        var checked = selectedIds.indexOf(t.template_key) !== -1 || (t.source === 'card' && !selectedIds.length);
+        var srcLabel = t.source === 'card' ? '卡内' : (t.is_builtin ? '内置' : '自定义');
+        return '<label class="ac-list-row" style="cursor:pointer;"><span><input type="checkbox" class="ac-uitpl-chk" value="' + escapeHtml(t.template_key) + '"' + (checked ? ' checked' : '') + '> <b>' + escapeHtml(t.name) + '</b> <span class="ac-badge-sm">' + srcLabel + '</span></span><span style="font-size:11px;opacity:.7;">' + escapeHtml(t.template_key) + '</span></label>';
+      }).join('') || '<div style="opacity:.7;">暂无可用模板</div>';
+    }).catch(function (err) { showToast(err.message, 'error'); });
+    showModal('acUiTplModal');
+  }
+
+  function openSlotsToolsModal() {
+    var g = function (id) { return document.getElementById(id); };
+    var adv = state.advConfig || {};
+    rpApiGet('/ai-chat/api/model-slots').then(function (j) {
+      var s = (j && j.data) || {};
+      if (g('acSlotChat')) g('acSlotChat').value = s.chat_model || '';
+      if (g('acSlotSummary')) g('acSlotSummary').value = s.summary_model || '';
+      if (g('acSlotWorkshop')) g('acSlotWorkshop').value = s.workshop_model || '';
+      if (g('acSlotUiTemplate')) g('acSlotUiTemplate').value = s.ui_template_model || '';
+      if (g('acSlotEmbModel')) g('acSlotEmbModel').value = s.embedding_model || '';
+      if (g('acSlotTavilyKey')) g('acSlotTavilyKey').value = '';
+      if (g('acSlotTavilyStatus')) g('acSlotTavilyStatus').textContent = s.has_tavily_key ? 'Tavily 个人密钥已加密配置' : '未配置个人 Tavily 密钥（若平台已开启将回退平台密钥）';
+    }).catch(function () { /* ignore */ });
+    if (g('acToolsMode')) g('acToolsMode').value = adv.tools_mode || 'off';
+    var enTools = Array.isArray(adv.enabled_tools) ? adv.enabled_tools : ['search_chat_history', 'random_draw', 'web_search', 'read_webpage'];
+    document.querySelectorAll('.ac-tool-chk').forEach(function (chk) {
+      chk.checked = enTools.indexOf(chk.value) !== -1;
+    });
+    if (g('acReplyToolCompat')) g('acReplyToolCompat').checked = !!adv.reply_tool_compat;
+    if (g('acObfuscateInput')) g('acObfuscateInput').checked = !!adv.obfuscate_input;
+    showModal('acSlotsToolsModal');
+  }
+
+  function openCardInspectModal() {
+    var bodyEl = document.getElementById('acCardInspectBody');
+    if (!bodyEl) return;
+    if (!state.currentConv || !state.currentConv.role_id) {
+      bodyEl.textContent = '当前会话未绑定角色卡。';
+      showModal('acCardInspectModal');
+      return;
+    }
+    var ext = state.roleMediaExt || {};
+    var rxs = Array.isArray(ext.card_regex_scripts) ? ext.card_regex_scripts : [];
+    var tpls = Array.isArray(ext.card_ui_templates) ? ext.card_ui_templates : [];
+    var html = '<h4>卡内正则脚本（' + rxs.length + ' 条）</h4><div class="ac-list-box" style="margin-bottom:12px;">';
+    html += rxs.length ? rxs.map(function (r) {
+      return '<div class="ac-list-row"><span><b>' + escapeHtml(r.name) + '</b></span><span class="ac-badge-sm">' + escapeHtml(r.placement || 'display') + ' · ' + (r.enabled ? '启用' : '停用') + '</span></div>';
+    }).join('') : '<div style="opacity:.7;">无卡内正则脚本</div>';
+    html += '</div><h4>卡内 UI 模板（' + tpls.length + ' 套）</h4><div class="ac-list-box">';
+    html += tpls.length ? tpls.map(function (t) {
+      return '<div class="ac-list-row"><span><b>' + escapeHtml(t.name) + '</b> <span style="font-size:11px;opacity:.7;">(' + escapeHtml(t.template_key) + ')</span></span><span class="ac-badge-sm">' + Math.round((t.html_template || '').length / 1024) + ' KB · ' + (t.enabled === 0 ? '停用' : '启用') + '</span></div>';
+    }).join('') : '<div style="opacity:.7;">无卡内 UI 模板</div>';
+    html += '</div>';
+    bodyEl.innerHTML = html;
+    showModal('acCardInspectModal');
+  }
+
+  function bindRpParityEvents() {
+    var g = function (id) { return document.getElementById(id); };
+    installVirtualHostBridge();
+
+    // 1. UI 状态卡与双模式变量分析保存
+    if (g('acUiTplSaveBtn')) {
+      g('acUiTplSaveBtn').addEventListener('click', function () {
+        if (!state.currentConv) return;
+        var ids = Array.from(document.querySelectorAll('.ac-uitpl-chk:checked')).map(function (c) { return c.value; });
+        var patch = {
+          ui_template_enabled: g('acUiTplEnabled') && g('acUiTplEnabled').checked ? 1 : 0,
+          ui_inject_context: g('acUiInjectContext') && g('acUiInjectContext').checked ? 1 : 0,
+          ui_analysis_mode: g('acUiAnalysisMode') ? g('acUiAnalysisMode').value : 'main',
+          ui_analysis_depth: g('acUiAnalysisDepth') ? parseInt(g('acUiAnalysisDepth').value, 10) || 4 : 4,
+          ui_analysis_model_key: g('acUiAnalysisModelKey') ? g('acUiAnalysisModelKey').value.trim() : '',
+          ui_template_ids: ids
+        };
+        api('/ai-chat/api/conversations/' + state.currentConv.id + '/advanced-config', patch)
+          .then(function (j) {
+            state.advConfig = (j && j.data) || Object.assign({}, state.advConfig, patch);
+            showToast('UI 状态卡与变量分析配置已保存', 'success');
+            renderActiveUiStateCards();
+          })
+          .catch(function (err) { showToast(err.message, 'error'); });
+      });
+    }
+    if (g('acUiTplAnalyzeNowBtn')) g('acUiTplAnalyzeNowBtn').addEventListener('click', triggerReanalyzeLatestMessage);
+    if (g('acUiTplRefreshLogsBtn')) {
+      g('acUiTplRefreshLogsBtn').addEventListener('click', function () {
+        if (!state.currentConv) return;
+        rpApiGet('/ai-chat/api/conversations/' + state.currentConv.id + '/ui-snapshots').then(function (j) {
+          var logs = (j && j.data && j.data.logs) || [];
+          var elLogs = g('acUiTplLogs');
+          if (!elLogs) return;
+          elLogs.hidden = false;
+          elLogs.innerHTML = logs.length ? logs.map(function (l) {
+            return '<div class="ac-list-row"><span>[' + escapeHtml(l.mode) + '] ' + escapeHtml(l.template_key) + ' · ' + escapeHtml(l.status) + '</span><span style="font-size:11px;opacity:.72;">' + escapeHtml(l.summary || l.error_reason || '') + '</span></div>';
+          }).join('') : '暂无变更日志';
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      });
+    }
+
+    // 2. 变量 JSON 编辑器
+    if (g('acVarEditSaveBtn')) {
+      g('acVarEditSaveBtn').addEventListener('click', function () {
+        if (!state.currentConv || !currentVarEditKey) return;
+        var parsed;
+        try { parsed = JSON.parse(g('acVarEditTextarea').value || '{}'); }
+        catch (e) { showToast('JSON 格式有误：' + e.message, 'error'); return; }
+        csrfFetch('/ai-chat/api/conversations/' + state.currentConv.id + '/ui-state', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ template_key: currentVarEditKey, vars: parsed })
+        }).then(function (j) {
+          if (!j || !j.success) throw new Error((j && j.error) || '保存失败');
+          state.uiStates = j.data.uiStates;
+          renderActiveUiStateCards();
+          hideModal('acVarEditModal');
+          showToast('状态变量已更新', 'success');
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      });
+    }
+    if (g('acVarEditResetBtn')) {
+      g('acVarEditResetBtn').addEventListener('click', function () {
+        if (!state.currentConv || !currentVarEditKey) return;
+        csrfFetch('/ai-chat/api/conversations/' + state.currentConv.id + '/ui-state', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ template_key: currentVarEditKey, reset: true })
+        }).then(function (j) {
+          if (!j || !j.success) throw new Error((j && j.error) || '重置失败');
+          state.uiStates = j.data.uiStates;
+          renderActiveUiStateCards();
+          hideModal('acVarEditModal');
+          showToast('已恢复默认状态', 'success');
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      });
+    }
+
+    // 3. 五槽位模型 + 主动工具 + 抗截断保存
+    if (g('acSlotsToolsSaveBtn')) {
+      g('acSlotsToolsSaveBtn').addEventListener('click', function () {
+        var slotsPayload = {
+          chat_model: g('acSlotChat') ? g('acSlotChat').value.trim() : '',
+          summary_model: g('acSlotSummary') ? g('acSlotSummary').value.trim() : '',
+          workshop_model: g('acSlotWorkshop') ? g('acSlotWorkshop').value.trim() : '',
+          ui_template_model: g('acSlotUiTemplate') ? g('acSlotUiTemplate').value.trim() : '',
+          embedding_model: g('acSlotEmbModel') ? g('acSlotEmbModel').value.trim() : ''
+        };
+        if (g('acSlotTavilyKey') && g('acSlotTavilyKey').value.trim()) {
+          slotsPayload.tavily_api_key = g('acSlotTavilyKey').value.trim();
+        }
+        var p1 = api('/ai-chat/api/model-slots', slotsPayload);
+        var p2 = Promise.resolve();
+        if (state.currentConv) {
+          var toolsPatch = {
+            tools_mode: g('acToolsMode') ? g('acToolsMode').value : 'off',
+            enabled_tools: Array.from(document.querySelectorAll('.ac-tool-chk:checked')).map(function (c) { return c.value; }),
+            reply_tool_compat: g('acReplyToolCompat') && g('acReplyToolCompat').checked ? 1 : 0,
+            obfuscate_input: g('acObfuscateInput') && g('acObfuscateInput').checked ? 1 : 0
+          };
+          p2 = api('/ai-chat/api/conversations/' + state.currentConv.id + '/advanced-config', toolsPatch)
+            .then(function (j) { state.advConfig = (j && j.data) || state.advConfig; });
+        }
+        Promise.all([p1, p2]).then(function () {
+          showToast('模型槽位、主动工具与抗截断设置已保存', 'success');
+          hideModal('acSlotsToolsModal');
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      });
+    }
+    if (g('acOpenMyModelsFromSlotsBtn')) {
+      g('acOpenMyModelsFromSlotsBtn').addEventListener('click', function () {
+        hideModal('acSlotsToolsModal');
+        showModal('acMyModelsModal');
+      });
+    }
+
+    // 4. 文风检测开关 & 自定义禁用词
+    var saveStyleFilter = function () {
+      if (!state.currentConv) return;
+      var patch = {
+        style_filter_enabled: g('acStyleFilterToggle') && g('acStyleFilterToggle').checked ? 1 : 0,
+        style_filter_custom_words: g('acStyleFilterCustom') ? g('acStyleFilterCustom').value.trim() : ''
+      };
+      api('/ai-chat/api/conversations/' + state.currentConv.id + '/advanced-config', patch)
+        .then(function (j) { state.advConfig = (j && j.data) || Object.assign({}, state.advConfig, patch); renderMessages(); })
+        .catch(function (err) { showToast(err.message, 'error'); });
+    };
+    if (g('acStyleFilterToggle')) g('acStyleFilterToggle').addEventListener('change', saveStyleFilter);
+    if (g('acStyleFilterCustom')) g('acStyleFilterCustom').addEventListener('change', saveStyleFilter);
+
+    // 5. 角色封面沉浸背景模式
+    if (g('acImmersiveBgToggle')) {
+      var savedImm = false;
+      try { savedImm = localStorage.getItem('ac_immersive_bg') === '1'; } catch (e) { /* ignore */ }
+      g('acImmersiveBgToggle').checked = savedImm;
+      document.body.classList.toggle('ac-immersive-bg', savedImm);
+      if (savedImm && state.visualPrefs) { state.visualPrefs.bg_mode = 'role'; applyChatBackground(); }
+      g('acImmersiveBgToggle').addEventListener('change', function () {
+        var on = g('acImmersiveBgToggle').checked;
+        try { localStorage.setItem('ac_immersive_bg', on ? '1' : '0'); } catch (e) { /* ignore */ }
+        document.body.classList.toggle('ac-immersive-bg', on);
+        if (!state.visualPrefs) state.visualPrefs = {};
+        state.visualPrefs.bg_mode = on ? 'role' : 'none';
+        applyChatBackground();
+      });
+    }
+
+    // 6. 配置批量导入/导出中心 & 角色卡多格式导出
+    if (g('acBatchExportBtn')) {
+      g('acBatchExportBtn').addEventListener('click', function () {
+        var type = g('acBatchIoType') ? g('acBatchIoType').value : 'presets';
+        var body = { type: type };
+        if (type === 'worldbook') {
+          if (!state.currentConv) { showToast('导出世界书请先打开会话', 'warning'); return; }
+          body.conversation_id = state.currentConv.id;
+        }
+        fetch('/ai-chat/api/batch-export', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': getCsrfToken(),
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: JSON.stringify(body)
+        }).then(function (r) {
+          if (!r.ok) return r.json().then(function (d) { throw new Error(d.error || '导出失败'); });
+          return r.blob();
+        }).then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'ai-' + type + '-pack.json';
+          a.click();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          showToast('导出成功', 'success');
+        }).catch(function (err) { showToast(err.message, 'error'); });
+      });
+    }
+    if (g('acBatchImportBtn') && g('acBatchImportFile')) {
+      g('acBatchImportBtn').addEventListener('click', function () { g('acBatchImportFile').click(); });
+      g('acBatchImportFile').addEventListener('change', function () {
+        var f = g('acBatchImportFile').files && g('acBatchImportFile').files[0];
+        if (!f) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var json = JSON.parse(String(reader.result || '{}'));
+            var type = json.type || (g('acBatchIoType') ? g('acBatchIoType').value : 'presets');
+            var items = Array.isArray(json.items) ? json.items : (Array.isArray(json) ? json : []);
+            var body = { type: type, items: items };
+            if (type === 'worldbook' && state.currentConv) body.conversation_id = state.currentConv.id;
+            api('/ai-chat/api/batch-import', body).then(function (j) {
+              showToast('成功导入 ' + ((j && j.imported) || 0) + ' 项配置', 'success');
+              g('acBatchImportFile').value = '';
+            }).catch(function (err) { showToast(err.message, 'error'); });
+          } catch (e) {
+            showToast('JSON 解析失败：' + e.message, 'error');
+          }
+        };
+        reader.readAsText(f);
+      });
+    }
+    document.querySelectorAll('[data-card-export-fmt]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var rid = state.currentConv && state.currentConv.role_id;
+        if (!rid) { showToast('请先选择角色开启会话', 'warning'); return; }
+        var fmt = btn.getAttribute('data-card-export-fmt') || 'png';
+        window.location.href = '/ai-chat/api/roles/export?id=' + encodeURIComponent(rid) + '&format=' + encodeURIComponent(fmt);
+      });
+    });
+  }
 
   loadBootstrap().catch(function (err) {
     showToast(err.message, 'error');

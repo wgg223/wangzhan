@@ -87,10 +87,22 @@ async function generateCharacterDraft(db, user, opts = {}) {
     (includeRegex ? ',\n  "regex_scripts": [{"name": "美化动作", "find_regex": "\\\\*([^\\\\*]+)\\\\*", "replace_string": "（$1）", "flags": "g", "placement": "display"}]' : '') +
     '\n}';
 
-  const res = await callChatCompletion(modelInfo, [
-    { role: 'system', content: sysPrompt },
-    { role: 'user', content: `创意概念：\n${concept}` }
-  ], { stream: false, timeout: 90000, genParams: { temperature: 0.75, max_tokens: 3200 } });
+  let res;
+  try {
+    res = await callChatCompletion(modelInfo, [
+      { role: 'system', content: sysPrompt },
+      { role: 'user', content: `创意概念：\n${concept}` }
+    ], { stream: false, timeout: 90000, genParams: { temperature: 0.75, max_tokens: 3200 } });
+  } catch (err) {
+    if (!opts.replyToolCompat) {
+      res = await callChatCompletion(modelInfo, [
+        { role: 'system', content: sysPrompt },
+        { role: 'user', content: `创意概念：\n${concept}` }
+      ], { stream: false, timeout: 90000, replyToolCompat: true, genParams: { temperature: 0.75, max_tokens: 3200 } });
+    } else {
+      throw err;
+    }
+  }
 
   const raw = extractJsonObject(res.content);
   const norm = characterCards.normalizeCard(raw);
@@ -132,10 +144,18 @@ async function generateCharacterDiff(db, user, currentCard, instruction, modelKe
     '请仅修改需要调整的字段，未要求修改的字段保持原值不变。\n' +
     '严格只输出修改后的完整 JSON 对象（字段名与输入一致，不要输出多余说明）。';
 
-  const res = await callChatCompletion(modelInfo, [
-    { role: 'system', content: sysPrompt },
-    { role: 'user', content: `现有角色卡：\n${JSON.stringify(compactOrig)}\n\n修改要求：\n${inst}` }
-  ], { stream: false, timeout: 90000, genParams: { temperature: 0.6, max_tokens: 3200 } });
+  let res;
+  try {
+    res = await callChatCompletion(modelInfo, [
+      { role: 'system', content: sysPrompt },
+      { role: 'user', content: `现有角色卡：\n${JSON.stringify(compactOrig)}\n\n修改要求：\n${inst}` }
+    ], { stream: false, timeout: 90000, genParams: { temperature: 0.6, max_tokens: 3200 } });
+  } catch (err) {
+    res = await callChatCompletion(modelInfo, [
+      { role: 'system', content: sysPrompt },
+      { role: 'user', content: `现有角色卡：\n${JSON.stringify(compactOrig)}\n\n修改要求：\n${inst}` }
+    ], { stream: false, timeout: 90000, replyToolCompat: true, genParams: { temperature: 0.6, max_tokens: 3200 } });
+  }
 
   const updated = extractJsonObject(res.content);
   const diffs = computeCardDiff(compactOrig, updated);

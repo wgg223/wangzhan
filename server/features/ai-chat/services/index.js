@@ -13,7 +13,8 @@ const { buildContextDetailed, getGroupMembers, stripThinkBlocks, getTokenModeCon
 const { expandMacros } = require('./macros');
 const { getConvAdvancedConfig } = require('./advanced-config');
 const { MAX_TOOL_ROUNDS, getActiveToolSchemas, executeToolCall } = require('./tools');
-const { extractUiStateBlocks, mergeAndSaveConvUiState, saveMessageUiSnapshot, logUiTemplateEvent, getPendingUiCorrectionPrompt } = require('./ui-templates');
+const { extractUiStateBlocks, resolveActiveTemplatesForConv, mergeAndSaveConvUiState, saveMessageUiSnapshot, logUiTemplateEvent, getPendingUiCorrectionPrompt, copyUiStatesToBranch, deleteBranchUiStates } = require('./ui-templates');
+const { syncBranchDwLore, copyDwLoreToBranch, deleteBranchDwLore } = require('./dw-lore');
 const { parseIllustAnchors } = require('./auto-illust');
 const {
   resolvePersona,
@@ -261,6 +262,8 @@ function forkConversation(db, conv, msg) {
   db.run('UPDATE ai_conversations SET current_branch_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [branch.id, conv.id]);
   try { copyMemoriesToBranch(db, conv.id, branchId, branch.id, msg.id); } catch (e) { /* 忽略记忆拷贝异常 */ }
   try { copyVarsToBranch(db, conv.id, branchId, branch.id); } catch (e) { /* 忽略变量拷贝异常 */ }
+  try { copyUiStatesToBranch(db, conv.id, branchId, branch.id, msg.id); } catch (e) { /* 忽略 UI 状态拷贝异常 */ }
+  try { copyDwLoreToBranch(db, conv.id, branchId, branch.id); } catch (e) { /* 忽略动态世界书拷贝异常 */ }
   saveDatabase();
   return branch;
 }
@@ -279,6 +282,8 @@ function deleteBranch(db, conv, branchId) {
   if (!branch) return false;
   db.run('DELETE FROM ai_messages WHERE conversation_id = ? AND branch_id = ?', [conv.id, branchId]);
   db.run('DELETE FROM ai_branches WHERE id = ?', [branchId]);
+  try { deleteBranchUiStates(db, conv.id, branchId); } catch (e) { /* ignore */ }
+  try { deleteBranchDwLore(db, conv.id, branchId); } catch (e) { /* ignore */ }
   if ((conv.current_branch_id || 0) === branchId) {
     db.run('UPDATE ai_conversations SET current_branch_id = 0 WHERE id = ?', [conv.id]);
   }
@@ -326,8 +331,8 @@ function isLengthTruncated(reason) {
 function parseAutoContinueMax(raw) {
   if (raw === 0 || String(raw).trim() === '0') return 0;
   const n = parseInt(raw, 10);
-  if (!Number.isFinite(n)) return 5;
-  return Math.min(Math.max(n, 0), 10);
+  if (!Number.isFinite(n)) return 8;
+  return Math.min(Math.max(n, 0), 20);
 }
 
 /**
@@ -373,7 +378,7 @@ function buildContinueMessages(baseMessages, accumulated) {
 /**
  * 调用模型 + 结果落库 + 配额消耗（sendMessage / regenerateMessage / swipeRegenerate 共用）
  * 主动停止：保留半截内容，status=stopped，不计配额；失败：status=error，只计次数
- * 抗截断：length / max_tokens / model_length 时自动跨模型兼容续写（最多 N 次，默认 5，上限 10）
+ * 抗截断：length / max_tokens / model_length 时自动跨模型兼容续写（最多 N 次，默认 8，上限 20）
  */
 async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaCheck) {
   const { stream = true, signal, onDelta, onReasoning, onContinue, onToolEvent, tokenMode } = opts;
@@ -457,7 +462,8 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
           tools: useToolsThisTurn ? activeTools : undefined,
           toolChoice,
           emptyRetryMax: 3,
-          replyToolCompat: Boolean(advConfig.reply_tool_compat)
+          replyToolCompat: Boolean(advConfig.reply_tool_compat),
+          obfuscateInput: Boolean(advConfig.obfuscate_input)
         });
       } catch (stepErr) {
         if (isContinuePass && full.trim() && !(signal && signal.aborted)) {
@@ -582,11 +588,15 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
     throw Object.assign(new Error(reason), { status: 502, messageId: msgId });
   }
 
-  // 提取并持久化动态 UI 状态卡变量更新 + 楼层快照 + 失败日志
+  // 提取并持久化动态 UI 状态卡变量更新 + 楼层快照 + 失败日志（兼容 <ui_state> 与 <ui_template_updates>）
   let uiStates = null;
   let uiUpdatePayload = null;
-  if (advConfig.ui_template_enabled) {
-    const extractedUi = extractUiStateBlocks(full);
+  const activeUiTemplates = advConfig.ui_template_enabled
+    ? resolveActiveTemplatesForConv(db, conv, user.id, advConfig.ui_template_ids)
+    : [];
+  const shouldExtractUi = advConfig.ui_template_enabled && (advConfig.ui_analysis_mode || 'main') === 'main';
+  if (shouldExtractUi) {
+    const extractedUi = extractUiStateBlocks(full, activeUiTemplates);
     full = extractedUi.cleanText;
     if (extractedUi.updates.length) {
       uiStates = mergeAndSaveConvUiState(db, conv.id, conv.current_branch_id || 0, extractedUi.updates);
@@ -597,6 +607,10 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
         try { logUiTemplateEvent(db, conv.id, null, er.template_key, 'main', 'error', '', er.reason); } catch (e) { /* ignore */ }
       });
     }
+  } else if (advConfig.ui_template_enabled && advConfig.ui_analysis_mode === 'sidecar') {
+    // 独立副模型模式下仍剥离正文误输出的状态标签
+    const stripped = extractUiStateBlocks(full, activeUiTemplates);
+    full = stripped.cleanText;
   }
   const illustAnchors = advConfig.auto_illust_enabled ? parseIllustAnchors(full, advConfig.auto_illust_count) : [];
 
@@ -629,6 +643,16 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
       });
     } catch (e) { /* ignore */ }
   }
+  // 同步当前分支 <dw_lore> 动态世界书（权威后端落库）
+  let dwLoreSnapshot = null;
+  try {
+    const branchMsgs = queryAll(db,
+      'SELECT id, role, content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? ORDER BY id ASC',
+      [conv.id, conv.current_branch_id || 0]
+    );
+    dwLoreSnapshot = syncBranchDwLore(db, conv.id, conv.current_branch_id || 0, branchMsgs);
+  } catch (e) { /* ignore */ }
+
   // 记录请求级 Token 与世界书占比审计日志（Phase 4 伴随表，容错不阻塞主流程）
   try {
     db.run(`INSERT INTO ai_usage_logs (user_id, conversation_id, model, prompt_tokens, completion_tokens, cached_tokens, world_book_tokens, latency_ms)
@@ -641,7 +665,8 @@ async function runCompletion(db, user, conv, modelInfo, messages, opts, quotaChe
   return {
     messageId: msgId, content: full, tokens: totalTokens,
     inputTokens, outputTokens, cachedTokens, reasoningTokens, aborted: false, reasoning, finishReason, continuePasses, continueError, genInfo,
-    uiStates, illustAnchors, toolTrace,
+    uiStates, illustAnchors, toolTrace, dwLoreSnapshot,
+    uiNeedsSidecar: Boolean(advConfig.ui_template_enabled && advConfig.ui_analysis_mode === 'sidecar' && !opts.skipSave && msgId),
     model: modelInfo.model_key, quota: checkQuota(db, user).quota
   };
 }
@@ -1462,5 +1487,6 @@ module.exports = {
   forkConversation, switchBranch, deleteBranch,
   sendMessage, regenerateMessage, continueMessage, swipeRegenerateMessage, groupReply,
   extractGenParams, predictReplies, isOwnModel,
-  normalizeFinishReason, isLengthTruncated, dedupeContinueOverlap, buildContinueMessages
+  normalizeFinishReason, isLengthTruncated, dedupeContinueOverlap, buildContinueMessages,
+  parseAutoContinueMax
 };

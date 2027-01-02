@@ -170,3 +170,75 @@ test('worldbook regex keys, per-entry scan_depth, two-stage constant priority, a
   assert.equal(diag.roleCount, 3);
   assert.ok(diag.contextProfile.contextSize > 16000);
 });
+
+test('RP-Hub parity: deep noise cleaning, consecutive role merging (multimodal-safe), protected budget trimming, and large context defaults', () => {
+  // 1) cleanHistoryMessageForContext 同时剥离 think/thinking/cot/[M12]/ui_template_updates/ui_state
+  const dirty = [
+    '<think>内部思考</think>',
+    '<thinking>第二段思考</thinking>',
+    '<cot>推理草稿</cot>',
+    '正式正文[M12]继续推进。[M3]',
+    '<ui_template_updates>{"hp":99}</ui_template_updates>',
+    '<ui_state>{"day":2}</ui_state>',
+    '尾段保留内容'
+  ].join('\n');
+  const cleaned = contextSvc.cleanHistoryMessageForContext(dirty);
+  assert.ok(!cleaned.includes('内部思考') && !cleaned.includes('第二段思考') && !cleaned.includes('推理草稿'));
+  assert.ok(!cleaned.includes('[M12]') && !cleaned.includes('[M3]'));
+  assert.ok(!cleaned.includes('ui_template_updates') && !cleaned.includes('ui_state'));
+  assert.ok(cleaned.includes('正式正文') && cleaned.includes('尾段保留内容'));
+
+  // 2) mergeConsecutiveRoleMessages 合并相邻同角色、保留 _worldInfoEntries、遵守 _preventContextMerge、兼容多模态数组
+  const wiA = { id: 1, name: 'A' };
+  const wiB = { id: 2, name: 'B' };
+  const merged = contextSvc.mergeConsecutiveRoleMessages([
+    { role: 'system', content: 'SYS' },
+    { role: 'user', content: 'U1', _floor: 1, _worldInfoEntries: [wiA] },
+    { role: 'user', content: [{ type: 'text', text: 'U2' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } }], _floor: 2, _worldInfoEntries: [wiB] },
+    { role: 'assistant', content: 'A1', _floor: 3, _preventContextMerge: true },
+    { role: 'assistant', content: 'A2', _floor: 4 }
+  ]);
+  assert.equal(merged.length, 4);
+  assert.equal(merged[1].role, 'user');
+  assert.ok(Array.isArray(merged[1].content));
+  assert.equal(merged[1].content[0].text, 'U1\n\nU2');
+  assert.equal(merged[1].content[1].type, 'image_url');
+  assert.equal(merged[1]._worldInfoEntries.length, 2);
+  assert.equal(merged[2].content, 'A1');
+  assert.equal(merged[3].content, 'A2');
+
+  // 3) trimMessagesToBudget 优先裁剪普通历史，完整保留受保护的开场白与 @Depth 注入消息
+  const longHistory = '这是一段很长的普通对话历史。'.repeat(80);
+  const trimmed = contextSvc.trimMessagesToBudget([
+    { role: 'system', content: 'SYS' },
+    { role: 'assistant', content: 'OPENING_PROTECTED', _protected: true },
+    { role: 'user', content: longHistory },
+    { role: 'assistant', content: longHistory },
+    { role: 'user', content: 'AT_DEPTH_PROTECTED', _protected: true },
+    { role: 'user', content: 'CURRENT_INPUT' }
+  ], 180);
+  assert.ok(trimmed.some(m => m.content === 'OPENING_PROTECTED'), 'protected opening survives');
+  assert.ok(trimmed.some(m => m.content === 'AT_DEPTH_PROTECTED'), 'protected @depth survives');
+  assert.equal(trimmed[0].content, 'SYS');
+  assert.equal(trimmed[trimmed.length - 1].content, 'CURRENT_INPUT');
+
+  // 4) 大模型默认工作窗口充分释放且不产生连续同角色消息（含开场白双保险）
+  const db = createTestDb();
+  db.run("INSERT INTO ai_roles (id, name, system_prompt, greeting, user_id) VALUES (6, 'OpeningRole', 'sys', '欢迎来到起点', 1)");
+  db.run('UPDATE ai_conversations SET role_id = 6 WHERE id = 1');
+  db.run("INSERT INTO ai_messages (conversation_id, branch_id, role, content, status) VALUES (1, 0, 'user', '第一句', 'done')");
+  db.run("INSERT INTO ai_messages (conversation_id, branch_id, role, content, status) VALUES (1, 0, 'user', '第二句连续', 'done')");
+  const conv = queryOne(db, 'SELECT * FROM ai_conversations WHERE id = 1');
+  const detailed = contextSvc.buildContextDetailed(db, conv, '第三句', {
+    modelInfo: { model_key: 'gemini-2.5-pro', provider: 'google', max_tokens: 4096 }
+  });
+  assert.ok(detailed.contextProfile.contextSize >= 200000, 'gemini working window expanded');
+  assert.ok(detailed.messages.some(m => m.role === 'assistant' && String(m.content).includes('欢迎来到起点')), 'opening greeting fallback injected');
+  for (let i = 1; i < detailed.messages.length; i++) {
+    const prevRole = detailed.messages[i - 1].role;
+    const curRole = detailed.messages[i].role;
+    if (prevRole === 'user' || prevRole === 'assistant') {
+      assert.notEqual(curRole, prevRole, 'no consecutive same-role messages after merge');
+    }
+  }
+});

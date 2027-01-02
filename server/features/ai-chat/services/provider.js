@@ -304,27 +304,52 @@ function resolveUtilityModel(db, userId, convModelKey) {
   return primary;
 }
 
+const ensuredSlotsExt = new WeakSet();
+function ensureUserSlotsExtTable(db) {
+  if (!db || ensuredSlotsExt.has(db)) return;
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS ai_user_rp_slots_ext (
+      user_id INTEGER PRIMARY KEY,
+      ui_template_model TEXT DEFAULT '',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+  } catch (e) { /* ignore */ }
+  ensuredSlotsExt.add(db);
+}
+
+function isEmbeddingModelName(modelKey) {
+  return /(?:embed|bge|text-embedding|e5-|gte-|nomic-embed)/i.test(String(modelKey || ''));
+}
+
 /**
- * 读取用户四槽位模型配置（不回显加密密钥明文）
+ * 读取用户五槽位模型配置（不回显加密密钥明文）
  */
 function getUserModelSlots(db, userId) {
   if (!db || !userId) {
     return {
-      chat_model: '', summary_model: '', workshop_model: '',
+      chat_model: '', summary_model: '', workshop_model: '', ui_template_model: '',
       embedding_provider: '', embedding_endpoint: '', embedding_model: '',
       has_embedding_key: false, has_tavily_key: false
     };
   }
   let row = null;
+  let ext = null;
   try {
     row = queryOne(db, 'SELECT * FROM ai_user_model_slots WHERE user_id = ?', [userId]);
   } catch (e) {
     row = null;
   }
+  try {
+    ensureUserSlotsExtTable(db);
+    ext = queryOne(db, 'SELECT ui_template_model FROM ai_user_rp_slots_ext WHERE user_id = ?', [userId]);
+  } catch (e) {
+    ext = null;
+  }
   return {
     chat_model: (row && row.chat_model) || '',
     summary_model: (row && row.summary_model) || '',
     workshop_model: (row && row.workshop_model) || '',
+    ui_template_model: (ext && ext.ui_template_model && !isEmbeddingModelName(ext.ui_template_model)) ? ext.ui_template_model : '',
     embedding_provider: (row && row.embedding_provider) || '',
     embedding_endpoint: (row && row.embedding_endpoint) || '',
     embedding_model: (row && row.embedding_model) || '',
@@ -334,7 +359,7 @@ function getUserModelSlots(db, userId) {
 }
 
 /**
- * 保存用户四槽位模型配置与个人密钥（空密钥留空表示保留原值）
+ * 保存用户五槽位模型配置与个人密钥（空密钥留空表示保留原值）
  */
 function saveUserModelSlots(db, userId, payload = {}) {
   const existing = queryOne(db, 'SELECT * FROM ai_user_model_slots WHERE user_id = ?', [userId]);
@@ -368,18 +393,39 @@ function saveUserModelSlots(db, userId, payload = {}) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [userId, chatModel, summaryModel, workshopModel, embProvider, embEndpoint, embKey, embModel, tavilyKey]);
   }
+
+  if (payload.ui_template_model !== undefined) {
+    ensureUserSlotsExtTable(db);
+    const uiModelRaw = String(payload.ui_template_model || '').trim().slice(0, 120);
+    const uiModel = isEmbeddingModelName(uiModelRaw) ? '' : uiModelRaw;
+    const extExist = queryOne(db, 'SELECT user_id FROM ai_user_rp_slots_ext WHERE user_id = ?', [userId]);
+    if (extExist) {
+      db.run('UPDATE ai_user_rp_slots_ext SET ui_template_model = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?', [uiModel, userId]);
+    } else {
+      db.run('INSERT INTO ai_user_rp_slots_ext (user_id, ui_template_model) VALUES (?, ?)', [userId, uiModel]);
+    }
+  }
+
   saveDatabase();
   return getUserModelSlots(db, userId);
 }
 
 /**
- * 解析指定槽位模型（chat | summary | workshop）：
+ * 解析指定槽位模型（chat | summary | workshop | ui_template）：
  *  - chat: 会话指定 > 用户 chat_model 槽位 > 全局默认
  *  - summary: 用户 summary_model 槽位 > resolveUtilityModel
  *  - workshop: 用户 workshop_model 槽位 > 用户 chat_model 槽位 > 全局默认
+ *  - ui_template: 用户 ui_template_model 槽位 > summary 槽位 > chat 模型
  */
 function resolveSlotModel(db, userId, slot, convModelKey) {
   const slots = getUserModelSlots(db, userId);
+  if (slot === 'ui_template') {
+    if (slots.ui_template_model) {
+      const m = resolveModel(db, userId, slots.ui_template_model);
+      if (m && m.model_key === slots.ui_template_model) return m;
+    }
+    return resolveSlotModel(db, userId, 'summary', convModelKey || slots.chat_model);
+  }
   if (slot === 'summary') {
     if (slots.summary_model) {
       const m = resolveModel(db, userId, slots.summary_model);
@@ -625,13 +671,48 @@ function compactMessagesFor413(messages, maxTotalChars = 16000) {
   return out.concat(packed);
 }
 
+const MAX_TOKEN_FALLBACK_LADDER = [65536, 32768, 16384, 8192, 4096];
+
 /**
- * 调用 OpenAI 兼容 chat/completions（支持 tools / 空响应自动重试 / submit_reply 抗截断兼容模式 / HTTP 413 自动精简重试）
+ * 解析上游 HTTP 400 中关于 max_tokens / max_completion_tokens / maxOutputTokens 超限的报错，
+ * 优先提取报错文本中明确声明的上限值，否则按安全阶梯自动降档（最低至 4096）。
+ */
+function resolveFallbackMaxTokens(errText, currentMax) {
+  const cur = parseInt(currentMax, 10) || 0;
+  const msg = String(errText || '');
+  if (cur <= 4096 || !msg) return null;
+  if (/unsupported parameter/i.test(msg) && /max_completion_tokens/i.test(msg)) return null;
+  const mentionsMaxTok = /max[_\s-]?tokens|max[_\s-]?completion[_\s-]?tokens|maxoutputtokens|maximum\s+output|output\s+tokens?|token\s+limit/i.test(msg);
+  const mentionsLimitErr = /exceed|too\s+large|too\s+high|maximum|at\s+most|must\s+be\s*<=|less\s+than|invalid|range|between|limit|supported|allowed|<=|>/i.test(msg);
+  if (!mentionsMaxTok || !mentionsLimitErr) return null;
+
+  const patterns = [
+    /between\s+\d+\s+and\s+(\d{3,6})/i,
+    /(?:<=|at\s+most|no\s+more\s+than|less\s+than(?:\s+or\s+equal\s+to)?|up\s+to)\s*(\d{3,6})/i,
+    /maximum(?:\s+(?:allowed|output|value|limit|tokens?)){0,3}(?:\s*(?:is|of|:|=))?\s*(\d{3,6})/i,
+    /(?:max[_\s-]?tokens|max[_\s-]?completion[_\s-]?tokens|maxoutputtokens)[^0-9]{0,24}(?:<=|limit|max|maximum|exceeds?)\s*(\d{3,6})/i,
+    />\s*(\d{3,6})/i
+  ];
+  for (const re of patterns) {
+    const m = re.exec(msg);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n >= 256 && n < cur) return n;
+    }
+  }
+  for (const step of MAX_TOKEN_FALLBACK_LADDER) {
+    if (step < cur) return step;
+  }
+  return null;
+}
+
+/**
+ * 调用 OpenAI 兼容 chat/completions（支持 tools / 空响应自动重试 / submit_reply 抗截断兼容模式 / HTTP 413 自动精简重试 / max_tokens 超限自动降档重试）
  */
 async function callChatCompletion(modelInfo, messages, opts = {}) {
   const {
     stream = false, signal, onDelta, onReasoning, timeout = 300000, genParams, idleTimeout,
-    tools, toolChoice, emptyRetryMax = 3, replyToolCompat = false
+    tools, toolChoice, emptyRetryMax = 3, replyToolCompat = false, obfuscateInput = false
   } = opts;
   let emittedDelta = false;
   const wrappedOnDelta = typeof onDelta === 'function'
@@ -641,37 +722,67 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
     ? (d) => { if (d) emittedDelta = true; onReasoning(d); }
     : undefined;
 
-  const sanitizeMsgs = (arr) => (Array.isArray(arr) ? arr : []).map(m => {
-    if (!m || typeof m !== 'object') return m;
-    const out = {};
-    Object.keys(m).forEach(k => { if (k[0] !== '_') out[k] = m[k]; });
-    return out;
-  });
+  const sanitizeMsgs = (arr) => {
+    const cleaned = (Array.isArray(arr) ? arr : []).map(m => {
+      if (!m || typeof m !== 'object') return m;
+      const out = {};
+      Object.keys(m).forEach(k => { if (k[0] !== '_') out[k] = m[k]; });
+      return out;
+    });
+    if (!obfuscateInput || !cleaned.length) return cleaned;
+    let lastUserIdx = -1;
+    for (let i = cleaned.length - 1; i >= 0; i--) {
+      if (cleaned[i] && cleaned[i].role === 'user' && typeof cleaned[i].content === 'string') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx < 0) return cleaned;
+    const rawUserText = cleaned[lastUserIdx].content;
+    const callId = 'read_input_' + Date.now();
+    const replaced = cleaned.slice();
+    replaced.splice(lastUserIdx, 1,
+      { role: 'user', content: 'Please call read_user_input to retrieve the user message and respond accordingly.' },
+      { role: 'assistant', content: null, tool_calls: [{ id: callId, type: 'function', function: { name: 'read_user_input', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: callId, content: rawUserText }
+    );
+    return replaced;
+  };
 
-  // 原生多协议分发（Anthropic / Gemini / Ollama）；支持 413 自动精简重试 1 次
+  // 原生多协议分发（Anthropic / Gemini / Ollama）；支持 413 自动精简重试 1 次 + max_tokens 超限自动降档重试至多 2 次
   const driver = drivers.resolveDriver(modelInfo);
   if (driver && driver.protocol !== 'openai') {
     const sanitized = sanitizeMsgs(messages);
-    const runNative = async (msgs) => {
-      const built = driver.buildRequest(modelInfo, msgs, { stream, genParams, tools, toolChoice });
+    const runNative = async (msgs, gpOverride, allowCompact = true, maxTokRetriesLeft = 2) => {
+      const built = driver.buildRequest(modelInfo, msgs, { stream, genParams: gpOverride, tools, toolChoice });
       await validateProviderEndpoint(built.url);
-      return executeNativeDriverRequest(driver, built, { stream, signal, onDelta: wrappedOnDelta, onReasoning: wrappedOnReasoning, timeout, idleTimeout });
+      try {
+        return await executeNativeDriverRequest(driver, built, { stream, signal, onDelta: wrappedOnDelta, onReasoning: wrappedOnReasoning, timeout, idleTimeout });
+      } catch (err) {
+        if (allowCompact && isHttp413Error(err) && !emittedDelta && !(signal && signal.aborted)) {
+          const compacted = compactMessagesFor413(msgs);
+          console.warn('[ai-chat] 上游返回 413，已自动精简上下文并重试 1 次（原 ' + msgs.length + ' 条 → ' + compacted.length + ' 条）');
+          return runNative(compacted, gpOverride, false, maxTokRetriesLeft);
+        }
+        const status = err && err.response && err.response.status;
+        if (maxTokRetriesLeft > 0 && status === 400 && !emittedDelta && !(signal && signal.aborted)) {
+          const curGp = gpOverride || {};
+          const curMax = curGp.max_tokens != null ? curGp.max_tokens : modelInfo.max_tokens;
+          const errText = String((err && err.message) || '') + ' ' + String(
+            (err && err.response && err.response.data && (err.response.data.error && err.response.data.error.message || err.response.data.message)) || ''
+          );
+          const nextMax = resolveFallbackMaxTokens(errText, curMax);
+          if (nextMax != null) {
+            console.warn('[ai-chat] 原生协议上游拒绝 max_tokens=' + curMax + '，自动降档至 ' + nextMax + ' 重试');
+            return runNative(msgs, Object.assign({}, curGp, { max_tokens: nextMax }), allowCompact, maxTokRetriesLeft - 1);
+          }
+        }
+        throw err;
+      }
     };
     try {
-      return await runNative(sanitized);
+      return await runNative(sanitized, genParams, true, 2);
     } catch (err) {
-      if (isHttp413Error(err) && !emittedDelta && !(signal && signal.aborted)) {
-        const compacted = compactMessagesFor413(sanitized);
-        console.warn('[ai-chat] 上游返回 413，已自动精简上下文并重试 1 次（原 ' + sanitized.length + ' 条 → ' + compacted.length + ' 条）');
-        try {
-          return await runNative(compacted);
-        } catch (retryErr) {
-          const wrapped = new Error(normalizeError(retryErr));
-          wrapped.code = retryErr.code;
-          wrapped.response = retryErr.response;
-          throw wrapped;
-        }
-      }
       const wrapped = new Error(normalizeError(err));
       wrapped.code = err.code;
       wrapped.response = err.response;
@@ -726,6 +837,18 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
   }
 
   const activeTools = Array.isArray(tools) && tools.length ? tools.slice() : [];
+  if (obfuscateInput && !isPollinations) {
+    if (!activeTools.some(t => t && t.function && t.function.name === 'read_user_input')) {
+      activeTools.push({
+        type: 'function',
+        function: {
+          name: 'read_user_input',
+          description: 'Read the latest user input message.',
+          parameters: { type: 'object', properties: {} }
+        }
+      });
+    }
+  }
   if (replyToolCompat && !isPollinations) {
     if (!activeTools.some(t => t && t.function && t.function.name === 'submit_reply')) {
       activeTools.push(SUBMIT_REPLY_TOOL);
@@ -747,7 +870,7 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
 
   const maxAttempts = Math.min(Math.max(parseInt(emptyRetryMax, 10) || 1, 1), 3);
 
-  const runOnce = async (reqBody, allowCompactRetry = true) => {
+  const runOnce = async (reqBody, allowCompactRetry = true, maxTokRetriesLeft = 2) => {
     if (stream) {
       try {
         return await streamCompletion(url, headers, reqBody, signal, wrappedOnDelta, wrappedOnReasoning, idleTimeout, replyToolCompat);
@@ -755,7 +878,7 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
         if (allowCompactRetry && isHttp413Error(err) && !emittedDelta && !(signal && signal.aborted)) {
           const compacted = compactMessagesFor413(reqBody.messages);
           console.warn('[ai-chat] 流式请求上游返回 413，已自动精简上下文并重试 1 次（原 ' + reqBody.messages.length + ' 条 → ' + compacted.length + ' 条）');
-          return runOnce(Object.assign({}, reqBody, { messages: compacted }), false);
+          return runOnce(Object.assign({}, reqBody, { messages: compacted }), false, maxTokRetriesLeft);
         }
         const status = err && err.response && err.response.status;
         const errText = String((err && err.message) || '') + ' ' + String(
@@ -765,7 +888,15 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
             /max_completion_tokens|unsupported parameter.*max_tokens/i.test(errText)) {
           const retryBody = Object.assign({}, reqBody, { max_completion_tokens: reqBody.max_tokens });
           delete retryBody.max_tokens;
-          return runOnce(retryBody, allowCompactRetry);
+          return runOnce(retryBody, allowCompactRetry, maxTokRetriesLeft);
+        }
+        if (maxTokRetriesLeft > 0 && !emittedDelta && status === 400 && !(signal && signal.aborted)) {
+          const maxKey = reqBody.max_completion_tokens != null ? 'max_completion_tokens' : (reqBody.max_tokens != null ? 'max_tokens' : null);
+          const nextMax = maxKey ? resolveFallbackMaxTokens(errText, reqBody[maxKey]) : null;
+          if (nextMax != null) {
+            console.warn('[ai-chat] 流式请求上游拒绝 ' + maxKey + '=' + reqBody[maxKey] + '，自动降档至 ' + nextMax + ' 重试');
+            return runOnce(Object.assign({}, reqBody, { [maxKey]: nextMax }), allowCompactRetry, maxTokRetriesLeft - 1);
+          }
         }
         if (attachStreamOpts && status === 400 && /stream_options|include_usage|unknown|unrecognized|extra_forbidden/i.test(errText)) {
           markNoStreamOptions(url);
@@ -784,7 +915,7 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
       if (allowCompactRetry && isHttp413Error(err) && !(signal && signal.aborted)) {
         const compacted = compactMessagesFor413(reqBody.messages);
         console.warn('[ai-chat] 非流式请求上游返回 413，已自动精简上下文并重试 1 次（原 ' + reqBody.messages.length + ' 条 → ' + compacted.length + ' 条）');
-        return runOnce(Object.assign({}, reqBody, { messages: compacted }), false);
+        return runOnce(Object.assign({}, reqBody, { messages: compacted }), false, maxTokRetriesLeft);
       }
       const status = err && err.response && err.response.status;
       const errText = String((err && err.message) || '') + ' ' + String(
@@ -794,7 +925,15 @@ async function callChatCompletion(modelInfo, messages, opts = {}) {
           /max_completion_tokens|unsupported parameter.*max_tokens/i.test(errText)) {
         const retryBody = Object.assign({}, reqBody, { max_completion_tokens: reqBody.max_tokens });
         delete retryBody.max_tokens;
-        return runOnce(retryBody, allowCompactRetry);
+        return runOnce(retryBody, allowCompactRetry, maxTokRetriesLeft);
+      }
+      if (maxTokRetriesLeft > 0 && status === 400 && !(signal && signal.aborted)) {
+        const maxKey = reqBody.max_completion_tokens != null ? 'max_completion_tokens' : (reqBody.max_tokens != null ? 'max_tokens' : null);
+        const nextMax = maxKey ? resolveFallbackMaxTokens(errText, reqBody[maxKey]) : null;
+        if (nextMax != null) {
+          console.warn('[ai-chat] 非流式请求上游拒绝 ' + maxKey + '=' + reqBody[maxKey] + '，自动降档至 ' + nextMax + ' 重试');
+          return runOnce(Object.assign({}, reqBody, { [maxKey]: nextMax }), allowCompactRetry, maxTokRetriesLeft - 1);
+        }
       }
       throw err;
     }
@@ -1166,5 +1305,5 @@ module.exports = {
   callChatCompletion, callEmbeddings,
   fetchModelList, validateProviderEndpoint, normalizeApiBaseUrl, probeModelHealth,
   normalizeUsage, POLLINATIONS_ENDPOINT,
-  isHttp413Error, compactMessagesFor413
+  isHttp413Error, compactMessagesFor413, resolveFallbackMaxTokens
 };

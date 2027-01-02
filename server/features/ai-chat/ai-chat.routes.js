@@ -17,8 +17,9 @@ const { queryAll, queryOne, saveDatabase } = require('../../core/db/database');
 const { isAuthenticated, hasFrontendPermission, hasPermKey } = require('../../core/security/auth');
 const { getSettings } = require('../../core/utils/settings');
 const { parseIntSafe } = require('../../core/http/request-primitives');
-const { cachedQuery } = require('../../core/utils/common');
+const { cachedQuery, logActivity } = require('../../core/utils/common');
 const aiChatService = require('./services');
+const storyIo = require('./services/story-io');
 const characterCards = require('./services/characters');
 const uiPrefs = require('./services/ui-prefs');
 const rpService = require('./services/rp');
@@ -28,6 +29,7 @@ const { getRoundMemoryDetail } = require('./services/memory');
 const { resolveSlotModel, getUserModelSlots, saveUserModelSlots, normalizeApiBaseUrl, probeModelHealth } = require('./services/provider');
 const advancedConfig = require('./services/advanced-config');
 const uiTemplates = require('./services/ui-templates');
+const dwLore = require('./services/dw-lore');
 const autoIllust = require('./services/auto-illust');
 const roleMedia = require('./services/role-media');
 const contextProfileSvc = require('./services/context-profile');
@@ -38,6 +40,7 @@ const rolesModelsRoutes = require('./routes/roles-models.routes');
 const imagePresetsRoutes = require('./routes/image-presets.routes');
 const workshopTransferRoutes = require('./routes/workshop-transfer.routes');
 const scaleExtensionsRoutes = require('./routes/scale-extensions.routes');
+const rpParityRoutes = require('./routes/rp-parity.routes');
 const router = express.Router();
 
 // AI 聊天页面（独立页面，不使用主站布局）
@@ -151,7 +154,7 @@ router.get('/ai-chat/api/bootstrap', isAuthenticated, hasFrontendPermission('aic
       streamEnabled: String(settings.ai_stream_enabled ?? '1') !== '0',
       reasoningEnabled: String(settings.ai_reasoning_enabled ?? '1') !== '0',
       autoContinue: String(settings.ai_auto_continue ?? '1') !== '0',
-      autoContinueMax: parseIntSafe(settings.ai_auto_continue_max, 5, 0, 10),
+      autoContinueMax: parseIntSafe(settings.ai_auto_continue_max, 8, 0, 20),
       predictEnabled: String(settings.ai_predict_enabled ?? '1') !== '0',
       predictCount: parseIntSafe(settings.ai_predict_count, 3, 1, 5),
       contextSize: parseIntSafe(settings.ai_context_size, 16000, 1024, 1000000),
@@ -462,53 +465,33 @@ router.post('/ai-chat/api/conversations/delete', isAuthenticated, hasFrontendPer
   res.json({ success: true });
 });
 
-// 导入聊天记录（JSON）
+// 导入聊天剧情（支持 RP-Hub 多分支/单分支 .jsonl、SillyTavern .jsonl、本站 .json v1/v2，带限额与事务）
 router.post('/ai-chat/api/conversations/import', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
   const db = req.db;
   const user = req.session.user;
-  const data = req.body;
-  if (!data || !data.chat_export || !Array.isArray(data.messages)) {
-    return res.status(400).json({ error: '无效的聊天记录格式' });
-  }
-  const title = String(data.title || '导入的对话').trim().slice(0, 100);
-  const { estimateTokens } = require('./services/utils');
-
-  // 如果导出包含角色信息，尝试查找或忽略
-  let roleId = null;
-  if (data.character && data.character.name) {
-    const role = queryOne(db, 'SELECT id FROM ai_roles WHERE LOWER(name) = LOWER(?) AND (is_official = 1 OR user_id = ?)',
-      [data.character.name, user.id]);
-    if (role) roleId = role.id;
-  }
-
-  const conv = aiChatService.createConversation(db, user, { title: title, role_id: roleId });
-
-  // 批量插入消息
-  const stmt = db.prepare('INSERT INTO ai_messages (conversation_id, branch_id, role, content, tokens, model, status) VALUES (?, 0, ?, ?, ?, ?, ?)');
-  let msgCount = 0;
   try {
-    data.messages.forEach(function (m) {
-      var role = String(m.role || 'user').trim();
-      if (role !== 'user' && role !== 'assistant' && role !== 'system') role = 'user';
-      var content = String(m.content || '').trim();
-      if (!content) return;
-      content = content.slice(0, 200000);
-      var model = String(m.model || '').slice(0, 100);
-      stmt.run([conv.id, role, content, estimateTokens(content), model, 'done']);
-      msgCount++;
+    const parsed = storyIo.parseStoryImport(req.body, req.body && req.body.filename);
+    const result = storyIo.importStoryToDb(db, user, parsed);
+    try {
+      logActivity(db, {
+        user_id: user.id, username: user.username, action: 'import', target_type: 'ai_conversation',
+        target_id: result.conversation.id, target_title: result.conversation.title,
+        detail: `导入对话剧情（${result.format}，${result.branchCount} 个分支 / ${result.messageCount} 条消息）`,
+        ip: req.ip
+      });
+    } catch (e) { /* ignore audit error */ }
+    res.json({
+      success: true,
+      data: result.conversation,
+      meta: {
+        format: result.format,
+        branchCount: result.branchCount,
+        messageCount: result.messageCount
+      }
     });
-  } finally {
-    if (typeof stmt.free === 'function') stmt.free();
-    else if (typeof stmt.finalize === 'function') stmt.finalize();
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message || '导入聊天记录失败' });
   }
-
-  if (msgCount > 0) {
-    db.run('UPDATE ai_conversations SET message_count = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [msgCount, conv.id]);
-  }
-  saveDatabase();
-
-  const full = queryOne(db, 'SELECT * FROM ai_conversations WHERE id = ?', [conv.id]);
-  res.json({ success: true, data: full });
 });
 
 // 会话消息列表（当前分支 + 分页可选 + 候选数/隐藏态/RP配置 + 世界书时序 + 摘要记忆）
@@ -605,6 +588,11 @@ router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFronte
   const stPresetSvcMsg = require('./services/st-preset');
   conv.sampler_ext = stPresetSvcMsg.getConvSamplerExt(db, conv.id);
   const uiStates = uiTemplates.getConvUiStates(db, conv.id, branchId);
+  const effectiveUiTemplates = uiTemplates.listEffectiveUiTemplates(db, user.id, conv.role_id);
+  const messageUiSnapshots = uiTemplates.getMessageUiSnapshots(db, conv.id, branchId);
+  const allBranchMsgsForLore = queryAll(db, 'SELECT id, role, content FROM ai_messages WHERE conversation_id = ? AND branch_id = ? ORDER BY id ASC', [conv.id, branchId]);
+  let dwLoreSnapshot = null;
+  try { dwLoreSnapshot = dwLore.parseDwLoreBlocks(allBranchMsgsForLore); } catch (e) { dwLoreSnapshot = null; }
   const illustMap = autoIllust.getMessageIllustMap(db, messages.map(m => m.id));
   messages.forEach(m => {
     const ill = illustMap.get(m.id);
@@ -612,7 +600,7 @@ router.get('/ai-chat/api/conversations/:id/messages', isAuthenticated, hasFronte
   });
   const mainBranchMsgCount = msgCountMap.get(0) || 0;
   const mainBranchWordCount = msgCharsMap.get(0) || 0;
-  res.json({ success: true, data: { conversation: conv, messages, branches, mainBranchMsgCount, mainBranchWordCount, worldBook, roleWorldBook, contextProfile, summaries, rpConfig, rpRules, advConfig, uiStates, roleMediaExt, roleRegexScripts, greetingCount, hasMore, totalMessages } });
+  res.json({ success: true, data: { conversation: conv, messages, branches, mainBranchMsgCount, mainBranchWordCount, worldBook, roleWorldBook, contextProfile, summaries, rpConfig, rpRules, advConfig, uiStates, effectiveUiTemplates, messageUiSnapshots, dwLoreSnapshot, roleMediaExt, roleRegexScripts, greetingCount, hasMore, totalMessages } });
 });
 
 // 流式响应公共封装（SSE + 心跳 + 客户端断开中止）
@@ -679,6 +667,7 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
         cachedTokens: r.cachedTokens || 0, reasoningTokens: r.reasoningTokens || 0,
         model: r.model, quota: r.quota, reasoning: r.reasoning, gen_info: r.genInfo,
         uiStates: r.uiStates || null, illustAnchors: r.illustAnchors || [], toolTrace: r.toolTrace || [],
+        dwLoreSnapshot: r.dwLoreSnapshot || null,
         speaker_role_id: sp.id, speaker_name: sp.name
       }) : undefined
     });
@@ -692,10 +681,24 @@ router.post('/ai-chat/api/send', isAuthenticated, hasFrontendPermission('aichat.
         inputTokens: result.inputTokens, outputTokens: result.outputTokens,
         cachedTokens: result.cachedTokens || 0, reasoningTokens: result.reasoningTokens || 0,
         model: result.model, quota: result.quota, reasoning: result.reasoning, gen_info: result.genInfo,
-        uiStates: result.uiStates || null, illustAnchors: result.illustAnchors || [], toolTrace: result.toolTrace || []
+        uiStates: result.uiStates || null, illustAnchors: result.illustAnchors || [], toolTrace: result.toolTrace || [],
+        dwLoreSnapshot: result.dwLoreSnapshot || null
       });
     }
-    sendEvent('done', { aborted: !!result.aborted, userMessages: result.userMessages || [] });
+    if (result.uiNeedsSidecar && result.messageId) {
+      sendEvent('ui_state_analyzing', { messageId: result.messageId });
+      try {
+        const analysis = await uiTemplates.analyzeUiTemplatesSidecar(db, user, conv, result.messageId);
+        if (analysis && analysis.ok) {
+          sendEvent('ui_state_update', { messageId: result.messageId, uiStates: analysis.uiStates, updates: analysis.updates, mode: analysis.mode });
+        } else {
+          sendEvent('ui_state_update', { messageId: result.messageId, error: (analysis && analysis.error) || '变量分析未返回更新' });
+        }
+      } catch (err) {
+        sendEvent('ui_state_update', { messageId: result.messageId, error: err.message || '变量分析失败' });
+      }
+    }
+    sendEvent('done', { aborted: !!result.aborted, userMessages: result.userMessages || [], dwLoreSnapshot: result.dwLoreSnapshot || null });
   });
 });
 
@@ -865,7 +868,7 @@ router.post('/ai-chat/api/conversations/gen-settings', isAuthenticated, hasFront
     clamp(pick('frequency_penalty', 'gen_frequency_penalty'), -2, 2),
     clamp(pick('presence_penalty', 'gen_presence_penalty'), -2, 2),
     maxTokRaw != null && maxTokRaw !== '' && parseInt(maxTokRaw, 10) > 0
-      ? Math.min(Math.max(parseInt(maxTokRaw, 10) || 4096, 256), 65536)
+      ? Math.min(Math.max(parseInt(maxTokRaw, 10) || 4096, 256), 131072)
       : null,
     String(b.author_note || '').slice(0, 2000),
     parseIntSafe(b.author_note_depth, 4, 0, 200),
@@ -1332,9 +1335,10 @@ router.get('/ai-chat/api/conversations/:id/memories/round/:round', isAuthenticat
   res.json({ success: true, data: detail });
 });
 
-// 动态 UI 状态卡模板 CRUD
+// 动态 UI 状态卡模板 CRUD（含当前角色卡内置模板合并）
 router.get('/ai-chat/api/ui-templates', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
-  res.json({ success: true, data: uiTemplates.listUiTemplates(req.db, req.session.user.id) });
+  const roleId = parseInt(req.query.role_id, 10) || 0;
+  res.json({ success: true, data: uiTemplates.listEffectiveUiTemplates(req.db, req.session.user.id, roleId) });
 });
 
 router.post('/ai-chat/api/ui-templates', isAuthenticated, hasFrontendPermission('aichat.use'), csrfCheck, aiChatOpLimiter, (req, res) => {
@@ -1654,5 +1658,6 @@ router.use(rolesModelsRoutes);
 router.use(imagePresetsRoutes);
 router.use(workshopTransferRoutes);
 router.use(scaleExtensionsRoutes);
+router.use(rpParityRoutes);
 
 module.exports = router;

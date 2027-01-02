@@ -2,6 +2,27 @@
 
 > 详细版本历史见 [README.md](./README.md)「近期版本历史」章节。
 
+## v2027.01.02-4 (2027-01-02)
+
+**RP-Hub 全功能对齐、复杂角色卡（如《我就是神》`genesis_atlas_v1`）100% 实机可用、128K 输出上限、`.jsonl` 多分支剧情导入导出与安全加固**
+
+- **角色卡运行时与 `<dw_lore>` 动态世界书权威引擎**：
+  - `server/features/ai-chat/services/role-media.js`：`normalizeCardUiTemplates()` 补读 `initialVariableState`、保留纯中文规则 `schema_json` 与完整 95KB+ HTML。
+  - `server/features/ai-chat/services/ui-templates.js`：模板 HTML 上限提升至 260,000 字符；合并角色卡内置 `card_ui_templates`；支持 `<ui_state>` 与 `<ui_template_updates>` 双协议解析、深度合并、历史楼层快照、分叉隔离与独立副模型分析 `analyzeUiTemplatesSidecar()`。
+  - 新增 `server/features/ai-chat/services/dw-lore.js`（伴生表 `ai_dw_lore_entries`，零 `ALTER TABLE`）：权威解析 `<dw_lore>` 新增 / `update` / `delete` / `aliases` / `ancestor` / `habitat` / `status`，按分支隔离落库并实时注入上下文世界书扫描。
+  - `public/js/ai-chat-html-card.js` & `public/js/ai-chat-ui-cards.js`：实现零 `allow-same-origin` 的通用 RP-Hub 虚拟宿主桥（`window.__acVirtualParent`、`RPHubUtils.parseCot` 返回 `{ main, think }`、`vm.$watch`、`triggerSlash`、`ac-card-worldbook-sync`、`frameToken` 校验）；支持 `{{中文变量}}`/`data-list` 插值、单色 SVG 内置状态卡（清零 Emoji）、工具栏（重分析 / 编辑 JSON / 折叠）与角色卡回退信息。
+  - `public/js/ai-chat-artifacts.js`：扩展安全 SVG DOMPurify 白名单（禁 `script`/`iframe`/`object`/`embed`/`foreignObject`/`on*`）；剥离 Regex 26 遗留嵌套 `gn-wi-frame` 占位并替换为宿主原生折叠回执 `<details class="ac-dw-receipt">`。
+- **双模式变量分析、五槽位模型、主动工具、文风检测与批量导出演示**：
+  - `server/features/ai-chat/services/advanced-config.js`（伴生表 `ai_conv_rp_ext_config`）新增 `ui_analysis_mode`、`ui_analysis_model_key`、`ui_analysis_depth`、`ui_inject_context`、`obfuscate_input`、`style_filter_enabled`、`style_filter_custom_words`。
+  - `server/features/ai-chat/services/provider.js`（伴生表 `ai_user_rp_slots_ext`）新增第 5 槽位 `ui_template_model`（自动过滤向量模型）与 `obfuscateInput`（`read_user_input` 工具封装），并补齐 128K 输出上限与 HTTP 400 自动降档重试；`workshop.js` 补齐工具兼容重试。
+  - 新增 `server/features/ai-chat/routes/rp-parity.routes.js`（保持 `ai-chat.routes.js` 精简）：`ui-analyze`、`ui-state`、`ui-snapshots`、`dw-lore/sync`、单轮记忆 `retry`/`PUT`/`DELETE`、受 `aichat.export` 门控的 `batch-export`/`batch-import`。
+  - `server/features/ai-chat/services/memory.js`：新增单轮记忆重试/编辑/删除及二次压缩率统计（修复伴生表 `ai_memory_branches` 过滤）。
+  - `server/features/ai-chat/services/story-io.js`：新增 RP-Hub `.jsonl` (v1 多分支) / 单分支 `.jsonl` / SillyTavern `.jsonl` 导入导出并修复私有角色隔离与 `aichat.export` 权限校验。
+  - `public/js/ai-chat-rp.js` & `public/js/ai-chat.js` & `views/frontend/ai-chat.ejs` & `public/css/ai-chat.css`：补齐 AI 套话文风检测高亮、5 大弹窗（`acUiTplModal`、`acVarEditModal`、`acSlotsToolsModal`、`acCardInspectModal`、`acBatchIoModal`）、角色封面沉浸背景模式、Markdown CJK 加粗修复与 14 处空白图标修复、`.ac-uicard-dock` 自适应高度防挤压；更新 `acBust` 缓存版本至 `v=20270102e`。
+- **实机浏览器验证与质量门禁**：
+  - 使用临时超管账户实机验证通过（Role 127 `创世成就 · 第一次繁衍` SVG、`新增世界书 | 1 项 · 点开查看` 原生折叠回执、`生命图鉴 1 档`、`本局世界书 1 条 · 已连接`、`补记本局` 挂起且保留草稿、文风检测命中 4 处、5 大弹窗与零 `allow-same-origin`），临时账户与测试数据已彻底清理。
+  - 新增 `tests/rp-full-parity.test.js`、`tests/ai-chat-story-io.test.js`；**`npm test` 182/182 通过、ESLint 0 Errors、EJS 108/108 编译通过、前端 JS 37/37 语法通过**。
+
 ## v2027.01.02-3 (2027-01-02)
 
 **界面与交互精修：零外部依赖 Monochrome 线性 SVG 图标体系、遗留渐变弹窗现代化、前导空格 UI 文案清理与权限申请页体验升级**

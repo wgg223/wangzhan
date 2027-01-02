@@ -9,7 +9,7 @@
   <%
   function acBust(p) {
     var u = typeof cdn !== 'undefined' ? cdn.getUrl(p) : p;
-    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20261227a';
+    return u + (u.indexOf('?') !== -1 ? '&' : '?') + 'v=20270102e';
   }
   %>
   <link rel="stylesheet" href="<%= acBust('/css/ai-chat.css') %>">
@@ -477,7 +477,7 @@
           <div class="ac-slider-group"><label>Top K <span id="acGenTopKVal">0</span></label><input type="range" id="acGenTopK" min="0" max="100" step="1" value="0"><small>0 = 不限制</small></div>
           <div class="ac-slider-group"><label>Freq Penalty <span id="acGenFreqVal">0</span></label><input type="range" id="acGenFreq" min="-2" max="2" step="0.1" value="0"></div>
           <div class="ac-slider-group"><label>Pres Penalty <span id="acGenPresVal">0</span></label><input type="range" id="acGenPres" min="-2" max="2" step="0.1" value="0"></div>
-          <div class="ac-slider-group"><label>Max Tokens <span id="acGenMaxVal">自动</span></label><input type="range" id="acGenMax" min="0" max="65536" step="256" value="0"><small>0 = 自动跟随模型上限，避免长回复截断</small></div>
+          <div class="ac-slider-group"><label>Max Tokens <span id="acGenMaxVal">自动</span></label><input type="range" id="acGenMax" min="0" max="131072" step="256" value="0"><small>0 = 自动跟随模型上限，避免长回复截断</small></div>
           <div class="ac-panel-subhead">扩展采样参数</div>
           <div class="ac-slider-group"><label>Min P <span id="acGenMinPVal">0</span></label><input type="range" id="acGenMinP" min="0" max="1" step="0.01" value="0"></div>
           <div class="ac-slider-group"><label>Top A <span id="acGenTopAVal">0</span></label><input type="range" id="acGenTopA" min="0" max="1" step="0.01" value="0"></div>
@@ -668,19 +668,26 @@
             <button type="button" class="ac-btn ac-btn-sm" id="acToggleBatchBtn">多选批量编辑消息</button>
             <button type="button" class="ac-btn ac-btn-sm" id="acOpenDataMgrBtn">数据查重清理与导出</button>
             <button type="button" class="ac-btn ac-btn-sm" id="acOpenUsageAuditFromPanel">Token 与世界书审计</button>
-            <button type="button" class="ac-btn ac-btn-sm" id="acOpenUiTplFromPanel">动态 UI 状态卡模板</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acOpenUiTplFromPanel">UI 状态卡与变量分析</button>
             <button type="button" class="ac-btn ac-btn-sm" id="acOpenAutoIllustFromPanel">段间自动插图设置</button>
-            <button type="button" class="ac-btn ac-btn-sm" id="acOpenSlotsFromPanel">四槽位与主动工具</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acOpenSlotsFromPanel">五槽位模型与主动工具</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acOpenCardInspectBtn">卡内正则与 UI 模板</button>
+            <button type="button" class="ac-btn ac-btn-sm" id="acOpenBatchIoBtn">配置批量导入/导出</button>
           </div>
+          <label class="ac-field ac-check" style="margin-top:8px;"><input type="checkbox" id="acStyleFilterToggle" checked> 启用文风检测（去 AI 味高亮）</label>
+          <input type="text" id="acStyleFilterCustom" class="ac-model-input" style="width:100%;margin-top:4px;" placeholder="自定义禁用套话（逗号分隔）">
+          <label class="ac-field ac-check" style="margin-top:8px;"><input type="checkbox" id="acImmersiveBgToggle"> 角色封面沉浸背景</label>
         </div>
         <div class="ac-panel-section">
           <h4>导入与导出</h4>
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            <button class="ac-btn ac-btn-sm" id="acChatExport" <%= canExport ? '' : 'style="display:none"' %>>导出 JSON</button>
-            <button class="ac-btn ac-btn-sm" id="acExportMd">导出 MD 剧本</button>
-            <button class="ac-btn ac-btn-sm" id="acExportTxt">导出 TXT</button>
-            <button class="ac-btn ac-btn-sm" id="acChatImport">导入对话</button>
-            <input type="file" id="acChatFileInput" accept=".json,.jsonl" hidden>
+            <button class="ac-btn ac-btn-sm" id="acExportJsonl" <%= canExport ? '' : 'style="display:none"' %> title="导出全部分支（兼容 RP-Hub v1 格式）">导出 RP-Hub (.jsonl)</button>
+            <button class="ac-btn ac-btn-sm" id="acExportStJsonl" <%= canExport ? '' : 'style="display:none"' %> title="导出当前分支（兼容 SillyTavern JSONL）">导出 ST (.jsonl)</button>
+            <button class="ac-btn ac-btn-sm" id="acChatExport" <%= canExport ? '' : 'style="display:none"' %> title="导出完整会话 JSON（含全部分支与角色信息）">导出 JSON</button>
+            <button class="ac-btn ac-btn-sm" id="acExportMd" <%= canExport ? '' : 'style="display:none"' %>>导出 MD 剧本</button>
+            <button class="ac-btn ac-btn-sm" id="acExportTxt" <%= canExport ? '' : 'style="display:none"' %>>导出 TXT</button>
+            <button class="ac-btn ac-btn-sm" id="acChatImport" title="支持 RP-Hub 多分支/单分支 .jsonl、SillyTavern .jsonl 与本站 .json">导入对话</button>
+            <input type="file" id="acChatFileInput" accept=".json,.jsonl,.ndjson" hidden>
             <button class="ac-btn ac-btn-sm" id="acRoleImport">导入角色</button>
             <button class="ac-btn ac-btn-sm" id="acRoleExport" <%= canExport ? '' : 'style="display:none"' %>>导出角色</button>
             <button class="ac-btn ac-btn-sm" id="acRoleImportUrl">URL 抓取</button>
@@ -742,7 +749,7 @@
         <input type="password" class="ac-model-input ac-model-input-wide" id="acmApiKey" placeholder="API Key" maxlength="300" autocomplete="new-password">
         <div class="ac-model-profile-grid">
           <input type="number" class="ac-model-input" id="acmContextWindow" min="0" max="2000000" step="1000" placeholder="上下文上限（留空自动）">
-          <input type="number" class="ac-model-input" id="acmMaxOutput" min="0" max="128000" step="256" placeholder="最大输出上限（留空自动）">
+          <input type="number" class="ac-model-input" id="acmMaxOutput" min="0" max="131072" step="256" placeholder="最大输出上限（留空自动）">
           <select class="ac-model-input" id="acmReasoningEffort">
             <option value="">默认思考强度</option>
             <option value="low">low</option>
@@ -1224,6 +1231,148 @@
         <button type="button" class="ac-btn ac-btn-xs" data-gal-src="chat_image">聊天生图</button>
       </div>
       <div id="acGalleryGrid" class="ac-gallery-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 弹窗：UI 状态卡与双模式变量分析 -->
+<div class="ac-modal-overlay" id="acUiTplModal" hidden>
+  <div class="ac-modal ac-modal-lg">
+    <div class="ac-modal-head">
+      <h2>UI 状态卡与变量分析</h2>
+      <button class="ac-modal-close" data-ac-close="acUiTplModal">×</button>
+    </div>
+    <div class="ac-modal-body">
+      <div class="ac-wb-grid">
+        <label class="ac-field ac-check"><input type="checkbox" id="acUiTplEnabled"> 启用动态 UI 状态卡</label>
+        <label class="ac-field ac-check"><input type="checkbox" id="acUiInjectContext" checked> 将当前状态回注主模型上下文</label>
+        <label class="ac-field">分析模式
+          <select id="acUiAnalysisMode" class="ac-model-input">
+            <option value="main">主模型随文更新（省一次调用）</option>
+            <option value="sidecar">独立副模型分析（更稳定）</option>
+          </select>
+        </label>
+        <label class="ac-field">分析上下文轮数（1-20）
+          <input type="number" id="acUiAnalysisDepth" class="ac-model-input" min="1" max="20" value="4">
+        </label>
+        <label class="ac-field ac-wb-span2">独立分析模型（留空使用「变量分析」槽位或总结模型）
+          <input type="text" id="acUiAnalysisModelKey" class="ac-model-input" placeholder="如 gemini-2.5-flash / deepseek-chat">
+        </label>
+      </div>
+      <h4 style="margin:12px 0 6px;">可用模板（含内置、自定义与当前角色卡内置模板）</h4>
+      <div id="acUiTplList" class="ac-list-box">加载中…</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acUiTplSaveBtn">保存配置</button>
+        <button type="button" class="ac-btn ac-btn-sm" id="acUiTplAnalyzeNowBtn">重新分析最新回复</button>
+        <button type="button" class="ac-btn ac-btn-sm" id="acUiTplRefreshLogsBtn">查看变更日志</button>
+      </div>
+      <div id="acUiTplLogs" class="ac-dm-stats" style="margin-top:10px;max-height:180px;overflow:auto;" hidden></div>
+    </div>
+  </div>
+</div>
+
+<!-- 弹窗：变量 JSON 编辑器 -->
+<div class="ac-modal-overlay" id="acVarEditModal" hidden>
+  <div class="ac-modal">
+    <div class="ac-modal-head">
+      <h2 id="acVarEditTitle">编辑状态变量 JSON</h2>
+      <button class="ac-modal-close" data-ac-close="acVarEditModal">×</button>
+    </div>
+    <div class="ac-modal-body">
+      <textarea id="acVarEditTextarea" rows="12" class="ac-model-input" style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acVarEditSaveBtn">保存覆写</button>
+        <button type="button" class="ac-btn ac-btn-sm" id="acVarEditResetBtn">恢复默认</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 弹窗：五槽位模型、主动工具与抗截断 -->
+<div class="ac-modal-overlay" id="acSlotsToolsModal" hidden>
+  <div class="ac-modal ac-modal-lg">
+    <div class="ac-modal-head">
+      <h2>五槽位模型、主动工具与抗截断</h2>
+      <button class="ac-modal-close" data-ac-close="acSlotsToolsModal">×</button>
+    </div>
+    <div class="ac-modal-body">
+      <h4>模型槽位分配</h4>
+      <div class="ac-wb-grid">
+        <label class="ac-field">主对话模型<input id="acSlotChat" class="ac-model-input" placeholder="留空跟随会话"></label>
+        <label class="ac-field">记忆总结模型<input id="acSlotSummary" class="ac-model-input" placeholder="留空自动降级"></label>
+        <label class="ac-field">角色工坊模型<input id="acSlotWorkshop" class="ac-model-input" placeholder="留空跟随主对话"></label>
+        <label class="ac-field">变量分析模型<input id="acSlotUiTemplate" class="ac-model-input" placeholder="副模型分析专用（排除向量模型）"></label>
+        <label class="ac-field">向量模型（Embedding）<input id="acSlotEmbModel" class="ac-model-input" placeholder="如 text-embedding-3-small"></label>
+        <label class="ac-field">Tavily 联网搜索 Key<input type="password" id="acSlotTavilyKey" class="ac-model-input" placeholder="加密保存，留空保留原值"></label>
+      </div>
+      <div id="acSlotTavilyStatus" style="font-size:12px;opacity:.72;margin:4px 0 10px;"></div>
+      <h4>主动工具调用（Active Tools）</h4>
+      <div class="ac-wb-grid">
+        <label class="ac-field">调用模式
+          <select id="acToolsMode" class="ac-model-input">
+            <option value="off">关闭</option>
+            <option value="auto">自适应（推荐）</option>
+            <option value="required">强制调用一次</option>
+          </select>
+        </label>
+        <div class="ac-field" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+          <label class="ac-check"><input type="checkbox" class="ac-tool-chk" value="search_chat_history" checked> 关键词历史检索</label>
+          <label class="ac-check"><input type="checkbox" class="ac-tool-chk" value="random_draw" checked> 随机抽签</label>
+          <label class="ac-check"><input type="checkbox" class="ac-tool-chk" value="web_search" checked> Tavily 搜索</label>
+          <label class="ac-check"><input type="checkbox" class="ac-tool-chk" value="read_webpage" checked> 网页读取</label>
+        </div>
+      </div>
+      <h4 style="margin-top:12px;">抗截断与工具兼容模式</h4>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <label class="ac-check"><input type="checkbox" id="acReplyToolCompat"> 启用 submit_reply 工具提交兼容模式（防 Gemini 误截断）</label>
+        <label class="ac-check"><input type="checkbox" id="acObfuscateInput"> 启用 read_user_input 输入封装（防上游过滤误判）</label>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:14px;">
+        <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acSlotsToolsSaveBtn">保存全部设置</button>
+        <button type="button" class="ac-btn ac-btn-sm" id="acOpenMyModelsFromSlotsBtn">管理自有 API 密钥</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 弹窗：卡内正则与卡内 UI 模板查看 -->
+<div class="ac-modal-overlay" id="acCardInspectModal" hidden>
+  <div class="ac-modal ac-modal-lg">
+    <div class="ac-modal-head">
+      <h2>卡内正则与 UI 模板</h2>
+      <button class="ac-modal-close" data-ac-close="acCardInspectModal">×</button>
+    </div>
+    <div class="ac-modal-body" id="acCardInspectBody">请选择包含角色卡的会话后查看。</div>
+  </div>
+</div>
+
+<!-- 弹窗：配置批量导入/导出中心 -->
+<div class="ac-modal-overlay" id="acBatchIoModal" hidden>
+  <div class="ac-modal">
+    <div class="ac-modal-head">
+      <h2>配置批量导入与导出</h2>
+      <button class="ac-modal-close" data-ac-close="acBatchIoModal">×</button>
+    </div>
+    <div class="ac-modal-body">
+      <label class="ac-field">配置类型
+        <select id="acBatchIoType" class="ac-model-input">
+          <option value="presets">预设（Presets）</option>
+          <option value="regex">正则脚本（Regex）</option>
+          <option value="worldbook">当前会话世界书（WorldBook）</option>
+          <option value="uitemplates">自定义 UI 模板（UI Templates）</option>
+        </select>
+      </label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <button type="button" class="ac-btn ac-btn-primary ac-btn-sm" id="acBatchExportBtn" <%= canExport ? '' : 'hidden' %>>导出为 JSON</button>
+        <button type="button" class="ac-btn ac-btn-sm" id="acBatchImportBtn">从 JSON 导入</button>
+        <input type="file" id="acBatchImportFile" accept=".json" hidden>
+      </div>
+      <h4 style="margin:14px 0 6px;">导出当前角色卡</h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="ac-btn ac-btn-sm" data-card-export-fmt="png" <%= canExport ? '' : 'hidden' %>>PNG 角色卡</button>
+        <button type="button" class="ac-btn ac-btn-sm" data-card-export-fmt="json" <%= canExport ? '' : 'hidden' %>>JSON 角色卡</button>
+        <button type="button" class="ac-btn ac-btn-sm" data-card-export-fmt="charx" <%= canExport ? '' : 'hidden' %>>CHARX 角色卡</button>
+      </div>
     </div>
   </div>
 </div>

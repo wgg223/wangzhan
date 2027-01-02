@@ -29,6 +29,7 @@ const {
 const worldBookAuto = require('./world-book');
 const { getConvAdvancedConfig } = require('./advanced-config');
 const { buildUiTemplateSystemInstruction } = require('./ui-templates');
+const { getBranchDwLoreEntries } = require('./dw-lore');
 const { buildAutoIllustInstruction } = require('./auto-illust');
 
 const HISTORY_TOKEN_WINDOW = 3000;
@@ -142,19 +143,37 @@ function getTokenModeConfig(mode, settings) {
 
 function stripThinkBlocks(text) {
   const s = String(text == null ? '' : text);
-  if (s.toLowerCase().indexOf('<think>') === -1) return s;
+  if (!/<(?:think|thinking|cot)\b/i.test(s)) return s;
   return s
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<think>[\s\S]*$/i, '')
+    .replace(/<(think|thinking|cot)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(think|thinking|cot)\b[^>]*>[\s\S]*$/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 /**
- * 压缩单条消息：先剥离 <think> 思考块；maxTokens === 0 表示不截断
+ * 历史消息进入上下文前的深度噪声清洗（对标 RP-Hub cleanSourceContent）：
+ *  1. 剥离 <think> / <thinking> / <cot> 思考块（含未闭合尾块）
+ *  2. 剥离旧楼层残余的 [M12] 记忆引用标记（除非显式保留 keepMemoryCitations）
+ *  3. 剥离残留的 <ui_template_updates> / <ui_state> / <ui_template_state_context> 隐藏状态块
  */
-function compressMessage(content, maxTokens = MSG_TOKEN_LIMIT) {
-  const text = stripThinkBlocks(content);
+function cleanHistoryMessageForContext(content, opts = {}) {
+  let text = stripThinkBlocks(content);
+  if (opts.keepMemoryCitations !== true && /\[M\d{1,6}\]/.test(text)) {
+    text = text.replace(/\[M\d{1,6}\]/g, '');
+  }
+  if (opts.stripUiBlocks !== false && /<ui_(?:template_updates|state|template_state_context)\b/i.test(text)) {
+    text = text
+      .replace(/<ui_(?:template_updates|state|template_state_context)\b[^>]*>[\s\S]*?(?:<\/ui_(?:template_updates|state|template_state_context)\s*>|$)/gi, '');
+  }
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * 压缩单条消息：先深度清洗历史噪声；maxTokens === 0 表示不截断
+ */
+function compressMessage(content, maxTokens = MSG_TOKEN_LIMIT, opts = {}) {
+  const text = cleanHistoryMessageForContext(content, opts);
   if (maxTokens === 0) return text;
   const limit = Math.max(80, parseInt(maxTokens, 10) || MSG_TOKEN_LIMIT);
   const tokens = estimateTokens(text);
@@ -761,6 +780,72 @@ function estimateMessageTokens(content) {
   return estimateTokens(content);
 }
 
+/**
+ * 安全合并相邻同角色（user/assistant）消息：
+ *  - 跳过 system 与带有 _preventContextMerge / _isPrefill 标记的消息
+ *  - 兼容多模态数组 content（完整保留所有 image_url part）
+ *  - 合并保留 _worldInfoEntries、最小有效 _floor 与 _protected 锚点标记
+ */
+function mergeConsecutiveRoleMessages(messages, opts = {}) {
+  const includeSystem = opts.includeSystem !== false;
+  const floorMode = opts.floorMode === 'max' ? 'max' : 'min';
+  const mergeContent = (a, b) => {
+    const aArr = Array.isArray(a);
+    const bArr = Array.isArray(b);
+    if (!aArr && !bArr) {
+      const sa = String(a == null ? '' : a);
+      const sb = String(b == null ? '' : b);
+      if (!sa) return sb;
+      if (!sb) return sa;
+      return sa + '\n\n' + sb;
+    }
+    const partsA = aArr ? a.map(p => (p && typeof p === 'object' ? Object.assign({}, p) : { type: 'text', text: String(p || '') })) : (String(a || '') ? [{ type: 'text', text: String(a) }] : []);
+    const partsB = bArr ? b.map(p => (p && typeof p === 'object' ? Object.assign({}, p) : { type: 'text', text: String(p || '') })) : (String(b || '') ? [{ type: 'text', text: String(b) }] : []);
+    if (partsA.length && partsB.length && partsA[partsA.length - 1].type === 'text' && partsB[0].type === 'text') {
+      const prevText = String(partsA[partsA.length - 1].text || '');
+      const nextText = String(partsB[0].text || '');
+      partsA[partsA.length - 1].text = prevText && nextText ? (prevText + '\n\n' + nextText) : (prevText || nextText);
+      return partsA.concat(partsB.slice(1));
+    }
+    return partsA.concat(partsB);
+  };
+  const out = [];
+  (Array.isArray(messages) ? messages : []).forEach(raw => {
+    if (!raw || typeof raw !== 'object') return;
+    if (!includeSystem && raw.role === 'system') return;
+    const msg = Object.assign({}, raw);
+    if (Array.isArray(raw._worldInfoEntries)) msg._worldInfoEntries = raw._worldInfoEntries.slice();
+    const prev = out[out.length - 1];
+    const canMerge = prev &&
+      prev.role === msg.role &&
+      (msg.role === 'user' || msg.role === 'assistant') &&
+      prev._preventContextMerge !== true &&
+      msg._preventContextMerge !== true &&
+      prev._isPrefill !== true &&
+      msg._isPrefill !== true;
+    if (canMerge) {
+      prev.content = mergeContent(prev.content, msg.content);
+      if (Number.isFinite(msg._floor)) {
+        prev._floor = Number.isFinite(prev._floor)
+          ? (floorMode === 'max' ? Math.max(prev._floor, msg._floor) : Math.min(prev._floor, msg._floor))
+          : msg._floor;
+      }
+      if (msg._protected) prev._protected = true;
+      if (prev._worldInfoEntries || msg._worldInfoEntries) {
+        prev._worldInfoEntries = (prev._worldInfoEntries || []).concat(msg._worldInfoEntries || []);
+      }
+      return;
+    }
+    out.push(msg);
+  });
+  return out;
+}
+
+/**
+ * 锚点保护的两轮预算裁剪（始终保护下标 0 的 system 消息与最后一条当前消息）：
+ *  - 第 1 轮：优先从最早的非保护普通历史楼层（!m._protected）开始裁剪
+ *  - 第 2 轮：若极端超限仍超过预算，再从旧到新裁剪除 0 与末尾外的其余消息
+ */
 function trimMessagesToBudget(messages, budgetTokens) {
   if (!budgetTokens || budgetTokens <= 0) return messages;
   let total = messages.reduce((s, m) => s + estimateMessageTokens(m.content), 0);
@@ -768,8 +853,17 @@ function trimMessagesToBudget(messages, budgetTokens) {
   const out = messages.slice();
   let i = 1;
   while (total > budgetTokens && i < out.length - 1) {
+    if (out[i] && out[i]._protected) {
+      i++;
+      continue;
+    }
     total -= estimateMessageTokens(out[i].content);
     out.splice(i, 1);
+  }
+  let j = 1;
+  while (total > budgetTokens && j < out.length - 1) {
+    total -= estimateMessageTokens(out[j].content);
+    out.splice(j, 1);
   }
   return out;
 }
@@ -779,6 +873,9 @@ function stripInternalMessageFields(messages) {
     const clean = Object.assign({}, m);
     delete clean._worldInfoEntries;
     delete clean._floor;
+    delete clean._protected;
+    delete clean._preventContextMerge;
+    delete clean._isMemorySummary;
     return clean;
   });
 }
@@ -815,8 +912,28 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
   };
   const macro = (t) => expandMacros(t, macroCtx);
 
-  // ---- 世界书三层合并 + 两阶段优先级扫描（含向量条目映射） ----
+  // ---- 世界书三层合并 + <dw_lore> 分支动态世界书 + 两阶段优先级扫描 ----
   const prepared = prepareWorldBook(db, conv, settings, { profile, role });
+  try {
+    const dwEntries = getBranchDwLoreEntries(db, conv.id, branchId);
+    if (dwEntries && dwEntries.length) {
+      prepared.entries = prepared.entries.concat(dwEntries.map((de, i) => ({
+        id: de.id || ('dw_' + i),
+        key: de.key || (de.keys || []).join(', '),
+        content: de.content || '',
+        position: de.position || 'after_char',
+        sort_order: 900 + i,
+        order: 900 + i,
+        enabled: 1,
+        constant: de.constant ? 1 : 0,
+        depth: 4,
+        selective: 0,
+        keys_secondary: '',
+        comment: de.comment || de.name || '',
+        scope: 'character'
+      })));
+    }
+  } catch (e) { /* 伴生表未就绪时忽略 */ }
   const vectorMap = new Map();
   if (queryEmbedding && embCfg) {
     try {
@@ -834,9 +951,16 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
   const history = rawHistory.filter(m => !hiddenSet.has(m.id));
   const currentTurn = history.filter(m => m.role === 'user' && !(excludeMsgId && m.id === excludeMsgId)).length;
 
-  const historyForScan = history
-    .filter(m => !(excludeMsgId && m.id === excludeMsgId))
-    .map((m, idx) => Object.assign({}, m, { _floor: idx + 1 }));
+  // 扫描前先深度清洗历史噪声并按同角色合并连续消息，使 scanDepth 精确对应真实对话轮次
+  const historyForScan = mergeConsecutiveRoleMessages(
+    history
+      .filter(m => !(excludeMsgId && m.id === excludeMsgId))
+      .map((m, idx) => Object.assign({}, m, {
+        content: cleanHistoryMessageForContext(m.content),
+        _floor: idx + 1
+      })),
+    { includeSystem: false, floorMode: 'max' }
+  );
 
   const timingMap = getWorldBookTimingMap(db, conv.id);
   const stateMap = getWorldBookStateMap(db, conv.id);
@@ -950,8 +1074,11 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
   if (rpRulesPrompt) systemParts.push(rpRulesPrompt);
 
   const advConfig = getConvAdvancedConfig(db, conv.id);
-  if (advConfig.ui_template_enabled && advConfig.ui_template_ids.length) {
-    const uiInst = buildUiTemplateSystemInstruction(db, conv, conv.user_id, advConfig.ui_template_ids);
+  if (advConfig.ui_template_enabled) {
+    const uiInst = buildUiTemplateSystemInstruction(db, conv, conv.user_id, advConfig.ui_template_ids, {
+      mode: advConfig.ui_analysis_mode || 'main',
+      injectContext: advConfig.ui_inject_context !== 0
+    });
     if (uiInst) systemParts.push(uiInst);
   }
   if (advConfig.auto_illust_enabled && opts.canGenerateImage !== false) {
@@ -1057,13 +1184,26 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
   }
 
   // 把群聊非当前说话人转换为带名 user 发言
-  const normalizedChat = chatSeq.map(m => {
+  const normalizedChat = chatSeq.map((m, idx) => {
+    const isOpening = !isGroup && idx === 0 && m.role === 'assistant';
     if (isGroup && m.role === 'assistant' && m.speaker_role_id && role && m.speaker_role_id !== role.id) {
       const sp = members.find(x => x.id === m.speaker_role_id);
       return { role: 'user', content: (sp ? sp.name : '角色') + ': ' + String(m.content || ''), _floor: m._floor };
     }
-    return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || ''), _floor: m._floor };
+    const item = { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || ''), _floor: m._floor };
+    if (isOpening) item._protected = true;
+    return item;
   });
+
+  // 开场白双保险（借鉴 RP-Hub hasFirstMesInHistory）：历史缺失开场白时在头部补入受保护开场白
+  if (!isGroup && role && role.greeting && role.greeting.trim() && normalizedChat.length > 0 && normalizedChat[0].role !== 'assistant') {
+    normalizedChat.unshift({
+      role: 'assistant',
+      content: macro(role.greeting.trim()),
+      _floor: 0,
+      _protected: true
+    });
+  }
 
   // 本轮用户消息先并入 normalizedChat，确保 @Depth 的倒数计数包含当前最新消息！
   let userMsgRef = null;
@@ -1100,7 +1240,8 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
       msg: {
         role: e.inject_role || profile.atDepthRole || 'user',
         content: formatEntryBlock(e, macro),
-        _worldInfoEntries: [e]
+        _worldInfoEntries: [e],
+        _protected: true
       }
     });
   });
@@ -1109,7 +1250,7 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
     depthItems.push({
       depth: Math.max(0, conv.author_note_depth != null ? parseInt(conv.author_note_depth, 10) || 0 : 4),
       sort_order: 99999,
-      msg: { role: profile.atDepthRole || 'user', content: "[Author's Note: " + authorNote + ']' }
+      msg: { role: profile.atDepthRole || 'user', content: "[Author's Note: " + authorNote + ']', _protected: true }
     });
   }
   // 从大深度到小深度分组，同深度内保持 sort_order 升序；使用索引映射一次性插入，绝不发生下标偏移
@@ -1185,7 +1326,7 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
   // ---- post_history 预设积木 ----
   const postHistoryBlock = joinBlocks('post_history');
   if (postHistoryBlock) {
-    messages.push({ role: 'user', content: postHistoryBlock });
+    messages.push({ role: 'user', content: postHistoryBlock, _protected: true });
   }
 
   // ---- 增强记忆向量召回（附在最新用户消息后，仅本次请求） ----
@@ -1194,12 +1335,15 @@ function buildContextDetailed(db, conv, userMsg, opts = {}) {
     if (memoryOn && vecMode && embCfg && queryEmbedding) {
       const recalled = recallRounds(db, conv.id, queryEmbedding, embCfg.model_key, memSettings.recallMinScore, memSettings.recallMax, branchId);
       const recallBlock = buildRecallBlock(recalled, { citationEnabled: advConfig.memory_citation_enabled !== 0 });
-      if (recallBlock) messages.push({ role: 'user', content: recallBlock });
+      if (recallBlock) messages.push({ role: 'user', content: recallBlock, _protected: true });
     }
   }
 
-  // ---- 全局 token 预算裁剪（遵循模型/预设动态封顶） ----
-  const trimmed = trimMessagesToBudget(messages, profile.contextSize);
+  // ---- 第二阶段连续同角色合并（避免注入后出现连续 user+user / assistant+assistant，保留元数据与锚点） ----
+  const mergedMessages = mergeConsecutiveRoleMessages(messages, { includeSystem: true });
+
+  // ---- 全局 token 预算裁剪（遵循模型/预设动态封顶，优先保留受保护锚点） ----
+  const trimmed = trimMessagesToBudget(mergedMessages, profile.contextSize);
   // ---- prompt 侧正则后处理 ----
   const withRegex = applyPromptRegex(trimmed, getEffectiveRegexScripts(db, conv.user_id, conv.role_id));
   // 保留 _worldInfoEntries 引用给上下文查看器
@@ -1286,9 +1430,15 @@ function inspectWorldBook(db, conv, userMsg, opts = {}) {
   const history = queryAll(db, 'SELECT * FROM ai_messages WHERE conversation_id = ? AND branch_id = ? ORDER BY id ASC',
     [conv.id, branchId]).filter(m => !hiddenSet.has(m.id));
   const currentTurn = history.filter(m => m.role === 'user' && !(opts.excludeMsgId && m.id === opts.excludeMsgId)).length;
-  const recentForScan = history
-    .filter(m => !(opts.excludeMsgId && m.id === opts.excludeMsgId))
-    .map((m, idx) => Object.assign({}, m, { _floor: idx + 1 }));
+  const recentForScan = mergeConsecutiveRoleMessages(
+    history
+      .filter(m => !(opts.excludeMsgId && m.id === opts.excludeMsgId))
+      .map((m, idx) => Object.assign({}, m, {
+        content: cleanHistoryMessageForContext(m.content),
+        _floor: idx + 1
+      })),
+    { includeSystem: false, floorMode: 'max' }
+  );
   const timingMap = getWorldBookTimingMap(db, conv.id);
   const stateMap = getWorldBookStateMap(db, conv.id);
   const scan = scanWorldBook(prepared.entries, userMsg, recentForScan, {
@@ -1352,7 +1502,8 @@ module.exports = {
   getRoleLiveWorldBookEntries, getRoleWbOverrideMap, loadMergedWorldBook, ensureWorldBookExtTables,
   matchWorldBook, scanWorldBook,
   prepareWorldBook, worldBookConfig, inspectWorldBook,
-  trimMessagesToBudget, estimateMessageTokens, stripThinkBlocks, stripInternalMessageFields,
+  trimMessagesToBudget, mergeConsecutiveRoleMessages, cleanHistoryMessageForContext,
+  estimateMessageTokens, stripThinkBlocks, stripInternalMessageFields,
   normalizeTokenMode, getTokenModeConfig, TOKEN_MODES,
   WORLD_POSITIONS, HISTORY_TOKEN_WINDOW
 };

@@ -117,7 +117,7 @@ describe('ai-chat layout unified opacity & anti-overlap', () => {
     assert.match(css, /\.ac-composer-wrap\.ac-layout-floating:has\(#acSlashMenu:not\(\[hidden\]\)/);
     assert.match(css, /\.ac-layout-recovery-btn/);
     assert.match(css, /--ac-dock-safe-top/);
-    assert.match(ejs, /v=20261227a/);
+    assert.match(ejs, /v=20270102e/);
     assert.match(ap, /acuiGlobalOpacityRange/);
   });
 

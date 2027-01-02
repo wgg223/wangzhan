@@ -272,13 +272,20 @@ test('RP HTTP APIs: personas, edit AI msg, single/rewind delete, hide, greeting-
   const left = queryAll(db, 'SELECT content FROM ai_messages WHERE conversation_id = ?', [convId]);
   assert.ok(left.some(r => r.content === 'M3'), 'single delete must keep subsequent messages');
 
-  // 导出 Markdown & TXT 剧本
+  // 导出门控：无 aichat.export 权限必须拒绝（403）
+  const deniedMd = await requestJson('GET', `/ai-chat/api/conversations/${convId}/export?format=md`);
+  assert.equal(deniedMd.status, 403);
+
+  // 授予 aichat.export 后可正常导出 Markdown & TXT 剧本
+  db.run("INSERT OR IGNORE INTO permissions (perm_key, perm_name, description, category) VALUES ('aichat.export', 'AI聊天导出', '导出角色与对话', 'ai')");
+  db.run("INSERT OR IGNORE INTO user_permissions (user_id, perm_key) VALUES (?, 'aichat.export')", [user.id]);
   const md = await requestJson('GET', `/ai-chat/api/conversations/${convId}/export?format=md`);
   assert.equal(md.status, 200);
   assert.match(md.raw, /### 开拓者/);
   const txt = await requestJson('GET', `/ai-chat/api/conversations/${convId}/export?format=txt`);
   assert.equal(txt.status, 200);
   assert.match(txt.raw, /\[开拓者\]/);
+  db.run("DELETE FROM user_permissions WHERE user_id = ? AND perm_key = 'aichat.export'", [user.id]);
 });
 
 test('ai-chat-rp.js loads cleanly and ai-chat.ejs renders all new RP IDs', () => {

@@ -350,8 +350,9 @@ async function runGroupCompression(db, conv, modelInfo, rounds, settings, onProg
 
 function getMemoryStatus(db, conv) {
   const settings = memorySettings();
-  const rounds = getRounds(db, conv.id, conv.current_branch_id || 0);
-  const roundMems = getRoundMemories(db, conv.id);
+  const bId = conv.current_branch_id || 0;
+  const rounds = getRounds(db, conv.id, bId);
+  const roundMems = getRoundMemories(db, conv.id, bId);
   const vecMems = getVectorMemories(db, conv.id);
   const groupMems = getGroupMemories(db, conv.id);
   const embCfg = resolveUserOrGlobalEmbeddings(db, conv.user_id);
@@ -382,6 +383,34 @@ function getMemoryStatus(db, conv) {
   const oldBodyRounds = rounds.filter(r => r.index <= cutoff && r.hasBody);
   const expectedGroups = Math.ceil(oldBodyRounds.length / settings.groupSize);
 
+  // 计算二次压缩率与逐轮状态列表
+  const rawChars = roundMems
+    .filter(m => m.status === 'done')
+    .reduce((sum, m) => sum + String(m.content || '').length, 0);
+  const compressedChars = groupMems.reduce((sum, g) => sum + String(g.content || '').length, 0);
+  const groupedRoundIndexes = new Set();
+  groupMems.forEach(g => {
+    const start = parseInt(g.round_index, 10) || 0;
+    for (let k = start; k < start + settings.groupSize; k++) groupedRoundIndexes.add(k);
+  });
+  const ungroupedChars = roundMems
+    .filter(m => m.status === 'done' && !groupedRoundIndexes.has(m.round_index))
+    .reduce((sum, m) => sum + String(m.content || '').length, 0);
+  const effectiveChars = compressedChars + ungroupedChars;
+  const compressionRatio = rawChars > 0 ? Math.max(0, Math.round((1 - effectiveChars / rawChars) * 100)) : 0;
+
+  const roundList = rounds.slice(-80).map(r => {
+    const m = byIndex[r.index];
+    return {
+      roundIndex: r.index,
+      hasBody: Boolean(r.hasBody),
+      status: !r.hasBody ? 'empty' : (m ? (m.status || 'done') : 'missing'),
+      summaryPreview: m && m.content ? String(m.content).slice(0, 120) : '',
+      isGrouped: groupedRoundIndexes.has(r.index),
+      hasVector: Boolean(vecByIndex[r.index] && vecByIndex[r.index].embedding)
+    };
+  });
+
   return {
     mode: conv.memory_mode || settings.mode,
     keepRecent: settings.keepRecent,
@@ -391,6 +420,10 @@ function getMemoryStatus(db, conv) {
     vectorsDone, vectorsStale, vectorsMissing,
     groupsDone: groupMems.length,
     groupsExpected: expectedGroups,
+    rawChars,
+    compressedChars,
+    compressionRatio,
+    rounds: roundList,
     embModel,
     hasEmbeddings: !!embCfg,
     recallMinScore: settings.recallMinScore,
@@ -585,12 +618,61 @@ async function refreshSummary(db, conv, modelInfo) {
   return summary;
 }
 
+async function retryRoundMemory(db, conv, modelInfo, roundIndex) {
+  const idx = parseInt(roundIndex, 10);
+  if (!idx || idx < 1) throw Object.assign(new Error('无效的轮次编号'), { status: 400 });
+  const rounds = getRounds(db, conv.id, conv.current_branch_id || 0);
+  const target = rounds.find(r => r.index === idx);
+  if (!target) throw Object.assign(new Error('未找到该轮对话'), { status: 404 });
+  if (!target.hasBody) throw Object.assign(new Error('该轮为空回复，无需总结'), { status: 400 });
+  const summary = await summarizeRound(db, conv, modelInfo, target);
+  if (!summary) throw Object.assign(new Error('重试总结失败，请检查总结模型配置'), { status: 502 });
+  return { roundIndex: idx, summary, status: 'done' };
+}
+
+function updateRoundMemory(db, conv, roundIndex, content) {
+  const idx = parseInt(roundIndex, 10);
+  const text = String(content == null ? '' : content).trim().slice(0, 4000);
+  if (!idx || idx < 1) throw Object.assign(new Error('无效的轮次编号'), { status: 400 });
+  if (!text) throw Object.assign(new Error('记忆内容不能为空'), { status: 400 });
+  const bId = conv.current_branch_id || 0;
+  const exist = getRoundMemory(db, conv.id, idx, bId);
+  if (exist) {
+    db.run("UPDATE ai_memories SET content = ?, status = 'done' WHERE id = ?", [text, exist.id]);
+  } else {
+    const rounds = getRounds(db, conv.id, bId);
+    const target = rounds.find(r => r.index === idx) || { index: idx, userInput: '', userMsgId: null, assistantMsgs: [] };
+    upsertRound(db, conv.id, target, text, 'done', bId);
+  }
+  saveDatabase();
+  return { roundIndex: idx, summary: text, status: 'done' };
+}
+
+function deleteRoundMemory(db, conv, roundIndex) {
+  const idx = parseInt(roundIndex, 10);
+  if (!idx || idx < 1) throw Object.assign(new Error('无效的轮次编号'), { status: 400 });
+  const bId = conv.current_branch_id || 0;
+  ensureMemoryBranchTable(db);
+  const targets = queryAll(db, `
+    SELECT m.id FROM ai_memories m
+    LEFT JOIN ai_memory_branches mb ON mb.memory_id = m.id
+    WHERE m.conversation_id = ? AND m.round_index = ? AND m.type IN ('round','vector') AND COALESCE(mb.branch_id, 0) = ?
+  `, [conv.id, idx, bId]);
+  targets.forEach(t => {
+    db.run('DELETE FROM ai_memory_branches WHERE memory_id = ?', [t.id]);
+    db.run('DELETE FROM ai_memories WHERE id = ?', [t.id]);
+  });
+  saveDatabase();
+  return { roundIndex: idx, deleted: targets.length > 0, count: targets.length };
+}
+
 function buildMemoryBlock() { return ''; } // v2：记忆改由上下文楼层替换 + 召回块注入
 function vectorRecall() { return []; }
 function getSummaryMemories(db, convId) { return getRoundMemories(db, convId); }
 
 module.exports = {
   memorySettings, getRounds, getRoundMemory, getRoundMemories, getRoundMemoryDetail, summarizeRound,
+  retryRoundMemory, updateRoundMemory, deleteRoundMemory,
   embedRound, recallRounds, runGroupCompression, getGroupMemories,
   copyMemoriesToBranch, ensureMemoryBranchTable,
   getMemoryStatus, startBackfill, getBackfillProgress, cancelBackfill,

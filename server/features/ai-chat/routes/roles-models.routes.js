@@ -276,7 +276,7 @@ router.post('/ai-chat/api/models', isAuthenticated, hasFrontendPermission('aicha
   const provider = String(req.body.provider || 'openai').trim().slice(0, 50);
   const apiEndpoint = String(req.body.api_endpoint || '').trim().slice(0, 300);
   const apiKey = String(req.body.api_key || '').trim();
-  const maxTokens = Math.min(Math.max(parseInt(req.body.max_tokens, 10) || 4096, 256), 65536);
+  const maxTokens = Math.min(Math.max(parseInt(req.body.max_tokens, 10) || 4096, 256), 131072);
   const temperature = Math.min(Math.max(parseFloat(req.body.temperature) || 0.7, 0), 2);
   const isDefault = req.body.is_default === true || req.body.is_default === 1 || req.body.is_default === '1' ? 1 : 0;
   if (!name || !modelKey) return res.status(400).json({ error: '名称和模型标识不能为空' });

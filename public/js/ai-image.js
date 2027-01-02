@@ -464,7 +464,7 @@
   if (els.seedLockBtn) {
     els.seedLockBtn.addEventListener('click', function () {
       seedLocked = !seedLocked;
-      els.seedLockBtn.textContent = seedLocked ? '' : '';
+      els.seedLockBtn.textContent = seedLocked ? '已锁' : '解锁';
       els.seedLockBtn.classList.toggle('is-locked', seedLocked);
       showToast(seedLocked ? '已锁定种子，下次出图沿用当前 Seed' : '已解锁种子', 'info');
     });

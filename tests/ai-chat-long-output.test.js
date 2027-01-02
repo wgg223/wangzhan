@@ -68,14 +68,16 @@ describe('AI chat long-output anti-truncation suite', () => {
     assert.equal(base.length, 3);
   });
 
-  it('releases 16384 default maxOutputTokens for modern models when DB still holds default 4096', () => {
+  it('releases extended default maxOutputTokens for modern models when DB still holds default 4096', () => {
     const conv = { id: 0, model: 'gemini-2.5-pro' };
     const gemini = contextProfileSvc.resolveContextProfile(null, conv, { model_key: 'gemini-2.5-pro', provider: 'google', max_tokens: 4096 }, {});
     const claude = contextProfileSvc.resolveContextProfile(null, conv, { model_key: 'claude-3.7-sonnet', provider: 'anthropic', max_tokens: 4096 }, {});
     const deepseek = contextProfileSvc.resolveContextProfile(null, conv, { model_key: 'deepseek-reasoner', provider: 'deepseek', max_tokens: 4096 }, {});
-    assert.equal(gemini.maxOutputTokens, 16384);
-    assert.equal(claude.maxOutputTokens, 16384);
-    assert.equal(deepseek.maxOutputTokens, 16384);
+    const gpt41 = contextProfileSvc.resolveContextProfile(null, conv, { model_key: 'gpt-4.1', provider: 'openai', max_tokens: 4096 }, {});
+    assert.equal(gemini.maxOutputTokens, 65536);
+    assert.equal(claude.maxOutputTokens, 64000);
+    assert.equal(deepseek.maxOutputTokens, 32768);
+    assert.equal(gpt41.maxOutputTokens, 32768);
 
     // 显式非 4096 值（如 2048）必须被严格尊重
     const explicit = contextProfileSvc.resolveContextProfile(null, conv, { model_key: 'gemini-2.5-pro', provider: 'google', max_tokens: 2048 }, {});
@@ -138,6 +140,96 @@ describe('AI chat long-output anti-truncation suite', () => {
     assert.match(htmlCardJs, /sandbox['"],\s*['"]allow-scripts allow-forms allow-popups allow-modals['"]/);
     assert.doesNotMatch(htmlCardJs, /setAttribute\(['"]sandbox['"],[^)]*allow-same-origin/);
     assert.match(chatCss, /\.ac-msg-truncated-bar/);
-    assert.match(chatEjs, /id="acGenMax" min="0" max="65536"/);
+    assert.match(chatEjs, /id="acGenMax" min="0" max="131072"/);
+  });
+
+  it('auto-downgrades max_tokens on HTTP 400 limit errors and raises auto-continue bounds', async () => {
+    const resolveFallback = providerSvc.resolveFallbackMaxTokens;
+    assert.equal(typeof resolveFallback, 'function');
+    assert.equal(resolveFallback('max_tokens must be <= 8192', 65536), 8192);
+    assert.equal(resolveFallback('Maximum allowed output tokens is 16384', 65536), 16384);
+    assert.equal(resolveFallback('Invalid max_tokens value, range exceeded', 65536), 32768);
+    assert.equal(resolveFallback('Unsupported parameter: max_tokens is not supported, use max_completion_tokens', 65536), null);
+    assert.equal(resolveFallback('max_tokens too large', 4096), null);
+
+    // parseAutoContinueMax 默认 8、上限 20、0 关闭
+    assert.equal(aiChatSvc.parseAutoContinueMax(undefined), 8);
+    assert.equal(aiChatSvc.parseAutoContinueMax(0), 0);
+    assert.equal(aiChatSvc.parseAutoContinueMax('0'), 0);
+    assert.equal(aiChatSvc.parseAutoContinueMax(15), 15);
+    assert.equal(aiChatSvc.parseAutoContinueMax(99), 20);
+
+    // 端到端模拟：首次请求 65536 被上游 400 拒绝（上限 8192），自动降档重试成功
+    const seenMax = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', chunk => { raw += chunk; });
+      req.on('end', () => {
+        const body = JSON.parse(raw || '{}');
+        seenMax.push(body.max_tokens);
+        if (body.max_tokens > 8192) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'max_tokens must be <= 8192 for this model' } }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: '降档重试成功' }, finish_reason: 'stop' }] }));
+      });
+    });
+    await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve); });
+    const port = server.address().port;
+    const prevAllow = process.env.ALLOW_PRIVATE_AI_ENDPOINTS;
+    process.env.ALLOW_PRIVATE_AI_ENDPOINTS = '1';
+    try {
+      const result = await providerSvc.callChatCompletion(
+        { provider: 'openai', model_key: 'compat-model', api_endpoint: `http://127.0.0.1:${port}/v1`, api_key: 'sk-test', max_tokens: 65536, temperature: 0.7 },
+        [{ role: 'user', content: 'hello' }],
+        { stream: false, emptyRetryMax: 1 }
+      );
+      assert.equal(result.content, '降档重试成功');
+      assert.deepEqual(seenMax, [65536, 8192]);
+    } finally {
+      if (prevAllow === undefined) delete process.env.ALLOW_PRIVATE_AI_ENDPOINTS;
+      else process.env.ALLOW_PRIVATE_AI_ENDPOINTS = prevAllow;
+      server.close();
+    }
+  });
+
+  it('normalizes CJK/trailing-space bold markdown, formats HTML card text nodes, and removes empty button assignments', () => {
+    const vm = require('node:vm');
+    const artifactsJs = fs.readFileSync(path.join(root, 'public', 'js', 'ai-chat-artifacts.js'), 'utf8');
+    const chatJs = fs.readFileSync(path.join(root, 'public', 'js', 'ai-chat.js'), 'utf8');
+
+    assert.match(artifactsJs, /function normalizeCjkMarkdownBold/);
+    assert.match(artifactsJs, /function formatInlineMarkdownInDom/);
+    assert.match(artifactsJs, /formatInlineMarkdownInDom\(el\);/);
+    assert.match(chatJs, /m\.role === 'assistant' && m\.status !== 'error' && displayBodyText/);
+
+    const sandbox = {
+      window: {},
+      document: { addEventListener: () => {} },
+      console
+    };
+    sandbox.global = sandbox.window;
+    vm.runInNewContext(artifactsJs, sandbox);
+    const norm = sandbox.window.AiChatRenderer.normalizeCjkMarkdownBold;
+    assert.equal(typeof norm, 'function');
+
+    assert.equal(norm('靠**热胀冷缩**的本能'), '靠<strong>热胀冷缩</strong>的本能');
+    assert.equal(norm('**第二阶段：肢体的“分化”与“抓爪” **'), '<strong>第二阶段：肢体的“分化”与“抓爪”</strong>');
+    assert.equal(norm('开始**“分化”**。'), '开始<strong>“分化”</strong>。');
+    assert.equal(norm('像是**冰钉**般'), '像是<strong>冰钉</strong>般');
+    // 代码块和行内代码必须保持原样
+    assert.equal(norm('`**保持原样**`'), '`**保持原样**`');
+    assert.equal(norm('```md\n**代码块内**\n```'), '```md\n**代码块内**\n```');
+    // 转义防 XSS
+    assert.equal(norm('**<img src=x onerror=alert(1)>加粗**'), '<strong>&lt;img src=x onerror=alert(1)&gt;加粗</strong>');
+
+    // 验证全站 public/js/ 不再存在 ? '' : '' 空图标死分支
+    const jsDir = path.join(root, 'public', 'js');
+    for (const file of fs.readdirSync(jsDir).filter(f => f.endsWith('.js'))) {
+      const code = fs.readFileSync(path.join(jsDir, file), 'utf8');
+      assert.doesNotMatch(code, /\?\s*''\s*:\s*''|\?\s*""\s*:\s*""/, `empty ternary found in public/js/${file}`);
+    }
   });
 });

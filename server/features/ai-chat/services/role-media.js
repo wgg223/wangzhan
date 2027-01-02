@@ -214,11 +214,15 @@ function normalizeCardUiTemplates(raw) {
     const name = txt(t.name || ('卡内面板 ' + (idx + 1)), 80);
     if (!name && !htmlTemplate) return;
     const rawKey = txt(t.template_key || t.id || ('card_ui_' + (idx + 1)), 48).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const rawSchema = t.schema_json != null ? t.schema_json : t.variableSchema;
+    const rawSchema = t.schema_json != null ? t.schema_json : (t.variableSchema != null ? t.variableSchema : (t.schema != null ? t.schema : (t.rules != null ? t.rules : t.prompt)));
     const schemaStr = typeof rawSchema === 'string'
       ? rawSchema.slice(0, 64000)
       : JSON.stringify(rawSchema || {}).slice(0, 64000);
-    const defaultVars = t.default_vars_json != null ? t.default_vars_json : (t.variableState || t.initialVariables);
+    const defaultVars = t.default_vars_json != null
+      ? t.default_vars_json
+      : (t.initialVariableState != null
+        ? t.initialVariableState
+        : (t.variableState != null ? t.variableState : t.initialVariables));
     const defaultVarsStr = typeof defaultVars === 'string'
       ? defaultVars.slice(0, 500000)
       : JSON.stringify(defaultVars || {}).slice(0, 500000);
@@ -230,6 +234,7 @@ function normalizeCardUiTemplates(raw) {
       schema_json: schemaStr,
       default_vars_json: defaultVarsStr,
       html_template: htmlTemplate,
+      enabled: t.enabled === false || t.enabled === 0 ? 0 : 1,
       scope: 'character'
     });
   });

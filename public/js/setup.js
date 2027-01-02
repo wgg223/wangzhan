@@ -92,9 +92,8 @@
 
   function showAlert(message, type) {
     if (!elements.alert || !elements.alertMessage) return;
-    var icon = type === 'error' ? '' : '';
     elements.alert.className = 'alert alert-' + type;
-    elements.alertMessage.innerHTML = icon + ' ' + escapeHtml(message);
+    elements.alertMessage.textContent = message;
     elements.alert.style.display = 'flex';
   }
 

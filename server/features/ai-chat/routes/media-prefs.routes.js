@@ -10,10 +10,12 @@ const appRoot = require('../../../core/infra/app-root');
 const { queryAll, queryOne } = require('../../../core/db/database');
 const { isAuthenticated, hasFrontendPermission } = require('../../../core/security/auth');
 const { getSettings } = require('../../../core/utils/settings');
+const { logActivity } = require('../../../core/utils/common');
 const aiChatService = require('../services');
 const rpService = require('../services/rp');
 const roleMedia = require('../services/role-media');
-const { aiChatOpLimiter, aiChatRoleLimiter, csrfCheck, visibleRole } = require('./shared');
+const storyIo = require('../services/story-io');
+const { aiChatOpLimiter, aiChatRoleLimiter, csrfCheck, visibleRole, canExportRoleCards } = require('./shared');
 const router = express.Router();
 
 // ============ 玩家人设（User Personas）与会话 RP 扩展配置 ============
@@ -252,45 +254,27 @@ router.post('/ai-chat/api/conversations/rp-config', isAuthenticated, hasFrontend
   res.json({ success: true, data: cfg });
 });
 
-// 导出会话为 Markdown 剧本 / 纯文本 / JSON
-router.get('/ai-chat/api/conversations/:id/export', isAuthenticated, hasFrontendPermission('aichat.use'), (req, res) => {
+// 导出会话为 RP-Hub .jsonl / SillyTavern .jsonl / JSON / Markdown 剧本 / 纯文本
+// 安全门控：强制要求 aichat.export 权限（超管直通），仅查询当前用户可见角色，限流 + 审计日志 + RFC 5987 编码
+router.get('/ai-chat/api/conversations/:id/export', isAuthenticated, hasFrontendPermission('aichat.use'), aiChatOpLimiter, (req, res) => {
   const db = req.db;
   const user = req.session.user;
+  if (!canExportRoleCards(req, res)) {
+    return res.status(403).json({ error: '无导出权限，请先申请「AI聊天导出 (aichat.export)」权限' });
+  }
   const conv = aiChatService.getOwnConversation(db, user, parseInt(req.params.id, 10));
   if (!conv) return res.status(404).json({ error: '会话不存在' });
-  const branchId = conv.current_branch_id || 0;
-  const msgs = queryAll(db, 'SELECT id, role, content, model, speaker_role_id, reasoning, created_at FROM ai_messages WHERE conversation_id = ? AND branch_id = ? AND (is_active = 1 OR is_active IS NULL) ORDER BY id ASC', [conv.id, branchId]);
-  const roleMap = {};
-  queryAll(db, 'SELECT id, name FROM ai_roles').forEach(r => { roleMap[r.id] = r.name; });
-  const persona = rpService.resolvePersona(db, user.id, conv.id);
-  const convRoleName = conv.role_id ? (roleMap[conv.role_id] || 'AI') : 'AI';
   const format = String(req.query.format || 'md').toLowerCase();
-  const safeName = String(conv.title || 'chat').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 60) || 'chat';
-
-  if (format === 'json') {
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}.json"`);
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    return res.send(JSON.stringify({ chat_export: true, title: conv.title, branch_id: branchId, messages: msgs }, null, 2));
-  }
-  if (format === 'txt') {
-    const lines = [`=== ${conv.title || '对话记录'} ===`, ''];
-    msgs.forEach(m => {
-      const who = m.role === 'user' ? persona.name : (roleMap[m.speaker_role_id] || convRoleName);
-      lines.push(`[${who}]`, String(m.content || '').replace(/<status>[\s\S]*?<\/status>/gi, '').trim(), '');
+  const out = storyIo.exportConversationStory(db, user, conv, format);
+  try {
+    logActivity(db, {
+      user_id: user.id, username: user.username, action: 'export', target_type: 'ai_conversation',
+      target_id: conv.id, target_title: conv.title, detail: `导出对话剧情（${format}）`, ip: req.ip
     });
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}.txt"`);
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    return res.send(lines.join('\n'));
-  }
-  const mdLines = [`# ${conv.title || '对话剧本'}`, '', `> 主角人设：${persona.name} ｜ 角色：${convRoleName}`, ''];
-  msgs.forEach(m => {
-    const who = m.role === 'user' ? persona.name : (roleMap[m.speaker_role_id] || convRoleName);
-    const body = String(m.content || '').replace(/<status>[\s\S]*?<\/status>/gi, '').trim();
-    mdLines.push(`### ${who}`, '', body, '');
-  });
-  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}.md"`);
-  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-  return res.send(mdLines.join('\n'));
+  } catch (e) { /* ignore audit error */ }
+  res.setHeader('Content-Disposition', out.disposition);
+  res.setHeader('Content-Type', out.contentType);
+  return res.send(out.body);
 });
 
 

@@ -24,7 +24,7 @@ const BUILTIN_CONTEXT_PRESETS = Object.freeze({
     name: '自适应模型',
     description: '跟随当前模型有效上下文自动缩放历史窗口、世界书预算与截断阈值。',
     budgetMode: 'auto_model',
-    workingCap: 128000,
+    workingCap: 256000,
     ratio: 1.0,
     historyRatio: 0.55,
     worldBudgetPercent: 25,
@@ -54,9 +54,9 @@ const BUILTIN_CONTEXT_PRESETS = Object.freeze({
   balanced: {
     key: 'balanced',
     name: '均衡角色扮演',
-    description: '兼顾设定完整度与成本，默认工作上限 64K，适合日常长线对话。',
+    description: '兼顾设定完整度与成本，默认工作上限 128K，适合日常长线对话。',
     budgetMode: 'auto_model',
-    workingCap: 64000,
+    workingCap: 128000,
     ratio: 1.0,
     historyRatio: 0.55,
     worldBudgetPercent: 25,
@@ -72,7 +72,7 @@ const BUILTIN_CONTEXT_PRESETS = Object.freeze({
     name: '超长沉浸长文',
     description: '充分释放大上下文模型能力，默认不截断历史正文，保留更多完整楼层。',
     budgetMode: 'ratio',
-    workingCap: 200000,
+    workingCap: 500000,
     ratio: 0.85,
     historyRatio: 0.65,
     worldBudgetPercent: 25,
@@ -88,7 +88,7 @@ const BUILTIN_CONTEXT_PRESETS = Object.freeze({
     name: '大世界书专精',
     description: '为几百条世界书的大卡留出 45% 设定预算，放宽单条字数上限且大模型不截断。',
     budgetMode: 'auto_model',
-    workingCap: 128000,
+    workingCap: 256000,
     ratio: 1.0,
     historyRatio: 0.42,
     worldBudgetPercent: 45,
@@ -170,18 +170,19 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
     return {
       family: 'gemini',
       hardLimit: 1000000,
-      workingDefault: 128000,
-      maxOutput: 16384,
+      workingDefault: 256000,
+      maxOutput: 65536,
       supportsSystemInChat: false,
       supportsReasoning: /2\.5|3|thinking/i.test(mk)
     };
   }
   if (/claude-(?:4|3\.7|3\.5|sonnet|opus|haiku)/i.test(mk) || pv.includes('anthropic')) {
+    const isLongClaude = /3\.7|claude-4|sonnet-4|opus-4|haiku-4|thinking/i.test(mk);
     return {
       family: 'claude',
       hardLimit: 200000,
-      workingDefault: 128000,
-      maxOutput: 16384,
+      workingDefault: 160000,
+      maxOutput: isLongClaude ? 64000 : 16384,
       supportsSystemInChat: false,
       supportsReasoning: /3\.7|claude-4|sonnet-4|opus-4|thinking/i.test(mk)
     };
@@ -190,20 +191,21 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
     return {
       family: 'gpt-4.1',
       hardLimit: 1000000,
-      workingDefault: 128000,
-      maxOutput: 16384,
+      workingDefault: 256000,
+      maxOutput: 32768,
       supportsSystemInChat: true,
       supportsReasoning: false
     };
   }
   if (/gpt-(?:5|4o)|(?:\b|[-_])(o1|o3|o4)(?:\b|[-_])/i.test(mk)) {
+    const isLongOpenAi = /gpt-5|(?:\b|[-_])(o1|o3|o4)(?:\b|[-_])/i.test(mk);
     return {
       family: 'openai-modern',
       hardLimit: 128000,
       workingDefault: 96000,
-      maxOutput: 16384,
+      maxOutput: isLongOpenAi ? 65536 : 16384,
       supportsSystemInChat: true,
-      supportsReasoning: /(?:\b|[-_])(o1|o3|o4|gpt-5)/i.test(mk)
+      supportsReasoning: isLongOpenAi
     };
   }
   if (/deepseek/i.test(mk) || pv.includes('deepseek')) {
@@ -211,8 +213,8 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
     return {
       family: 'deepseek',
       hardLimit: is128k ? 128000 : 64000,
-      workingDefault: 64000,
-      maxOutput: 16384,
+      workingDefault: 96000,
+      maxOutput: 32768,
       supportsSystemInChat: false,
       supportsReasoning: /r1|reasoner/i.test(mk)
     };
@@ -221,8 +223,8 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
     return {
       family: 'cn-long',
       hardLimit: 128000,
-      workingDefault: 64000,
-      maxOutput: 16384,
+      workingDefault: 96000,
+      maxOutput: 32768,
       supportsSystemInChat: false,
       supportsReasoning: /qwq|qwen3|thinking|glm-z|k1\.5|k2/i.test(mk)
     };
@@ -232,7 +234,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'local-small',
       hardLimit: 32768,
       workingDefault: 16384,
-      maxOutput: 4096,
+      maxOutput: 8192,
       supportsSystemInChat: true,
       supportsReasoning: false
     };
@@ -242,7 +244,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
       family: 'pollinations',
       hardLimit: 32000,
       workingDefault: Math.min(fb, 16000),
-      maxOutput: 4096,
+      maxOutput: 8192,
       supportsSystemInChat: true,
       supportsReasoning: false
     };
@@ -251,7 +253,7 @@ function inferModelContextSpec(modelKey, provider, fallbackContextSize = 16000) 
     family: 'default',
     hardLimit: fb,
     workingDefault: fb,
-    maxOutput: 4096,
+    maxOutput: 8192,
     supportsSystemInChat: true,
     supportsReasoning: false
   };
@@ -264,7 +266,7 @@ function normalizeContextConfig(raw) {
   if (['auto_model', 'ratio', 'fixed'].includes(src.budget_mode)) out.budget_mode = src.budget_mode;
   if (src.context_window != null && src.context_window !== '') out.context_window = clampInt(src.context_window, 0, 0, 2000000);
   if (src.context_ratio != null && src.context_ratio !== '') out.context_ratio = clampFloat(src.context_ratio, 1, 0.05, 1);
-  if (src.max_output_tokens != null && src.max_output_tokens !== '') out.max_output_tokens = clampInt(src.max_output_tokens, 0, 0, 65536);
+  if (src.max_output_tokens != null && src.max_output_tokens !== '') out.max_output_tokens = clampInt(src.max_output_tokens, 0, 0, 131072);
   if (src.history_budget_percent != null && src.history_budget_percent !== '') out.history_budget_percent = clampInt(src.history_budget_percent, 0, 0, 90);
   if (src.world_budget_percent != null && src.world_budget_percent !== '') out.world_budget_percent = clampInt(src.world_budget_percent, 0, 0, 80);
   if (src.msg_token_limit != null && src.msg_token_limit !== '') out.msg_token_limit = clampInt(src.msg_token_limit, -1, -1, 100000);
@@ -318,7 +320,7 @@ function saveModelProfile(db, modelId, patch = {}) {
   const cur = getModelProfile(db, id) || {};
   const next = {
     context_window: patch.context_window !== undefined ? clampInt(patch.context_window, 0, 0, 2000000) : (cur.context_window || 0),
-    max_output_tokens: patch.max_output_tokens !== undefined ? clampInt(patch.max_output_tokens, 0, 0, 65536) : (cur.max_output_tokens || 0),
+    max_output_tokens: patch.max_output_tokens !== undefined ? clampInt(patch.max_output_tokens, 0, 0, 131072) : (cur.max_output_tokens || 0),
     history_ratio: patch.history_ratio !== undefined ? clampFloat(patch.history_ratio, 0, 0, 0.9) : (cur.history_ratio || 0),
     world_budget_percent: patch.world_budget_percent !== undefined ? clampInt(patch.world_budget_percent, 0, 0, 80) : (cur.world_budget_percent || 0),
     msg_token_limit: patch.msg_token_limit !== undefined ? clampInt(patch.msg_token_limit, -1, -1, 100000) : (cur.msg_token_limit != null ? cur.msg_token_limit : -1),

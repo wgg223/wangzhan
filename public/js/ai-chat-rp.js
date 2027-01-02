@@ -355,7 +355,7 @@
 
   function exportConversation(convId, format) {
     if (!convId) { toast('请先选择会话', 'warning'); return; }
-    var fmt = ['md', 'txt', 'json'].indexOf(format) !== -1 ? format : 'md';
+    var fmt = ['md', 'txt', 'json', 'jsonl', 'st_jsonl'].indexOf(format) !== -1 ? format : 'md';
     global.location.href = '/ai-chat/api/conversations/' + convId + '/export?format=' + fmt;
   }
 
@@ -422,6 +422,82 @@
     });
   }
 
+  // ============ 8. 去 AI 味 / 文风检测与高亮（净室实现） ============
+
+  var DEFAULT_CLICHE_PATTERNS = [
+    '不容置疑', '不易察觉', '难以察觉', '微不可察', '几不可察',
+    '一抹', '弧度', '生理性', '指节泛白', '指节发白', '指尖泛白', '指尖发白',
+    '风箱', '手术刀', '带着一种', '语气很平', '声音很平', '嘴角上扬',
+    '空气仿佛凝固', '时间仿佛静止', '瞳孔骤缩', '倒吸一口凉气'
+  ];
+
+  function analyzeStyleCliches(text, customWordsRaw) {
+    var clean = String(text == null ? '' : text)
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) return { count: 0, hits: [] };
+    var extra = String(customWordsRaw || '')
+      .split(/[,，、;；\n]+/)
+      .map(function (w) { return w.trim(); })
+      .filter(Boolean);
+    var words = DEFAULT_CLICHE_PATTERNS.concat(extra);
+    var seen = {};
+    var unique = words.filter(function (w) { if (seen[w]) return false; seen[w] = true; return w.length >= 2; });
+    var hits = [];
+    unique.forEach(function (word) {
+      var idx = 0;
+      while ((idx = clean.indexOf(word, idx)) !== -1) {
+        var start = Math.max(0, idx - 12);
+        var end = Math.min(clean.length, idx + word.length + 12);
+        hits.push({ word: word, snippet: clean.slice(start, end) });
+        idx += word.length;
+        if (hits.length >= 40) return;
+      }
+    });
+    return { count: hits.length, hits: hits };
+  }
+
+  function buildStyleFilterBar(text, customWordsRaw) {
+    var res = analyzeStyleCliches(text, customWordsRaw);
+    if (!res.count) return null;
+    var details = document.createElement('details');
+    details.className = 'ac-style-filter-bar';
+    var sum = document.createElement('summary');
+    sum.innerHTML = '<svg class="ui-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> 文风检测 · 命中 ' + res.count + ' 处';
+    var body = document.createElement('div');
+    body.className = 'ac-style-filter-body';
+    var list = document.createElement('div');
+    list.className = 'ac-style-filter-hits';
+    res.hits.slice(0, 16).forEach(function (h) {
+      var row = document.createElement('span');
+      row.className = 'ac-style-hit-chip';
+      row.innerHTML = esc(h.snippet).replace(esc(h.word), '<mark>' + esc(h.word) + '</mark>');
+      list.appendChild(row);
+    });
+    var copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'ac-btn ac-btn-sm ac-style-fix-btn';
+    copyBtn.textContent = '复制去味纠偏提示';
+    copyBtn.addEventListener('click', function () {
+      var found = Array.from(new Set(res.hits.map(function (h) { return h.word; }))).slice(0, 12).join('、');
+      var prompt = '请避免以下高频套话并改用更具体自然的动作与细节描写：' + found + '。';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(prompt).then(function () { toast('已复制去味纠偏提示'); });
+      } else {
+        toast(prompt, 'info');
+      }
+    });
+    body.appendChild(list);
+    body.appendChild(copyBtn);
+    details.appendChild(sum);
+    details.appendChild(body);
+    return details;
+  }
+
   global.AiChatRP = {
     init: init,
     stripStatusBlocks: stripStatusBlocks,
@@ -439,6 +515,8 @@
     openPersonaModal: openPersonaModal,
     renderPersonaList: renderPersonaList,
     syncPersonaLabel: syncPersonaLabel,
-    exportConversation: exportConversation
+    exportConversation: exportConversation,
+    analyzeStyleCliches: analyzeStyleCliches,
+    buildStyleFilterBar: buildStyleFilterBar
   };
 })(window);

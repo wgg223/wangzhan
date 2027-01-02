@@ -327,6 +327,122 @@
     });
   }
 
+  // ============ 中文标点 / 尾随空格 Markdown 兼容与纯 HTML 卡片行内语法格式化 ============
+
+  function escapeBasicHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  /**
+   * 温和预处理非代码区域的 Markdown 加粗语法：
+   *  1. 修复成对 ** ... ** 内侧多余首尾空格（如 "**标题 **" -> "**标题**"）
+   *  2. 将紧贴中文字符与中文标点导致 CommonMark flanking 失效的 **...** 转为 <strong>...</strong>
+   * 严格保护 fenced code block（```）与行内代码（`...`）及数学占位符。
+   */
+  function normalizeCjkMarkdownBold(raw) {
+    var src = String(raw == null ? '' : raw);
+    if (!src || src.indexOf('**') === -1) return src;
+    var placeholders = [];
+    // 保护 fenced code block、行内代码、数学占位符
+    var masked = src.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|@@ACMATH_\d+@@)/g, function (m) {
+      var idx = placeholders.length;
+      placeholders.push(m);
+      return '@@ACBOLDMASK_' + idx + '@@';
+    });
+    // 按行处理，禁止跨换行失控匹配
+    var hasCjkOrPunct = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef“”‘’]/;
+    masked = masked.split('\n').map(function (line) {
+      if (line.indexOf('**') === -1) return line;
+      return line.replace(/\*\*([^\n*]+?)\*\*/g, function (full, inner) {
+        var trimmed = inner.trim();
+        if (!trimmed) return full;
+        if (hasCjkOrPunct.test(trimmed)) {
+          return '<strong>' + escapeBasicHtml(trimmed) + '</strong>';
+        }
+        if (trimmed !== inner) {
+          return '**' + trimmed + '**';
+        }
+        return full;
+      });
+    }).join('\n');
+    return masked.replace(/@@ACBOLDMASK_(\d+)@@/g, function (_, idx) {
+      return placeholders[Number(idx)] || '';
+    });
+  }
+
+  /**
+   * 安全遍历纯 HTML + <style> 卡片 DOM 中的文本节点，就地将单行 **...** / ~~...~~ / `...`
+   * 替换为 <strong> / <del> / <code>（全程使用 textContent 与 DOM 节点，零 innerHTML 注入风险）。
+   */
+  function formatInlineMarkdownInDom(rootEl) {
+    if (!rootEl || typeof document === 'undefined' || !document.createTreeWalker) return;
+    var skipTags = {
+      STYLE: 1, SCRIPT: 1, CODE: 1, PRE: 1, TEXTAREA: 1,
+      SVG: 1, MATH: 1, KBD: 1, SAMP: 1, BUTTON: 1
+    };
+    var walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
+    var targets = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      var val = node.nodeValue || '';
+      if (val.indexOf('**') === -1 && val.indexOf('~~') === -1 && val.indexOf('`') === -1) continue;
+      var cur = node.parentNode;
+      var blocked = false;
+      while (cur && cur !== rootEl) {
+        if (cur.nodeType === 1 && skipTags[cur.tagName]) { blocked = true; break; }
+        cur = cur.parentNode;
+      }
+      if (!blocked) targets.push(node);
+    }
+    var inlineRe = /(\*\*([^\n*]+?)\*\*|~~([^\n~]+?)~~|`([^`\n]+)`)/g;
+    targets.forEach(function (textNode) {
+      var val = textNode.nodeValue || '';
+      inlineRe.lastIndex = 0;
+      if (!inlineRe.test(val)) return;
+      inlineRe.lastIndex = 0;
+      var frag = document.createDocumentFragment();
+      var last = 0;
+      var changed = false;
+      var m;
+      while ((m = inlineRe.exec(val)) !== null) {
+        if (m.index > last) frag.appendChild(document.createTextNode(val.slice(last, m.index)));
+        if (m[2] !== undefined) {
+          var bText = m[2].trim();
+          if (bText) {
+            var strong = document.createElement('strong');
+            strong.textContent = bText;
+            frag.appendChild(strong);
+            changed = true;
+          } else {
+            frag.appendChild(document.createTextNode(m[0]));
+          }
+        } else if (m[3] !== undefined) {
+          var dText = m[3].trim();
+          if (dText) {
+            var del = document.createElement('del');
+            del.textContent = dText;
+            frag.appendChild(del);
+            changed = true;
+          } else {
+            frag.appendChild(document.createTextNode(m[0]));
+          }
+        } else if (m[4] !== undefined) {
+          var code = document.createElement('code');
+          code.textContent = m[4];
+          frag.appendChild(code);
+          changed = true;
+        }
+        last = m.index + m[0].length;
+      }
+      if (!changed) return;
+      if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
+      if (textNode.parentNode) textNode.parentNode.replaceChild(frag, textNode);
+    });
+  }
+
   // ============ 主渲染入口 ============
 
   function renderMarkdownContent(el, rawText, opts) {
@@ -347,12 +463,17 @@
       text = options.applyRegex(text);
     }
     // 可执行 HTML 互动卡片：非流式阶段原地挂载严格隔离 sandbox iframe；流式阶段显示优雅构建中占位
-    if (global.AiChatHtmlCard) {
-      if (options.streaming && global.AiChatHtmlCard.hasUnclosedHtmlBlock && global.AiChatHtmlCard.hasUnclosedHtmlBlock(text)) {
-        el.innerHTML = '<div class="ac-html-building"><span class="ac-loading"></span><span>正在构建互动卡片界面…</span></div>';
-        return;
-      }
-      if (!options.streaming && global.AiChatHtmlCard.hasExecutableHtml && global.AiChatHtmlCard.hasExecutableHtml(text)) {
+    if (global.AiChatHtmlCard && options.streaming && global.AiChatHtmlCard.hasUnclosedHtmlBlock && global.AiChatHtmlCard.hasUnclosedHtmlBlock(text)) {
+      el.innerHTML = '<div class="ac-html-building"><span class="ac-loading"></span><span>正在构建互动卡片界面…</span></div>';
+      return;
+    }
+    // 剥离 Regex 26 遗留的嵌套 gn-wi-frame 占位，统一走宿主原生折叠回执条（严禁嵌套高权限沙盒）
+    if (text.indexOf('gn-wi-slot') !== -1 || text.indexOf('gn-wi-frame') !== -1) {
+      text = text.replace(/<div\s+class=["']gn-wi-slot["'][^>]*>[\s\S]*?<\/iframe>\s*<\/div>/gi, '<div class="gn-wi-slot"></div>');
+      text = text.replace(/<iframe\s+class=["']gn-wi-frame["'][^>]*>[\s\S]*?<\/iframe>/gi, '');
+    }
+    if (!options.streaming && global.AiChatHtmlCard) {
+      if (global.AiChatHtmlCard.hasExecutableHtml && global.AiChatHtmlCard.hasExecutableHtml(text)) {
         global.AiChatHtmlCard.renderExecutableHtmlMessage(el, text, {
           renderMdFallback: function (target, segText) {
             renderMarkdownContent(target, segText, Object.assign({}, options, { applyRegex: null }));
@@ -364,15 +485,59 @@
     // 纯 HTML + <style> 排版卡片（无脚本）：跳过 marked.parse 防止破坏结构，安全消毒后保留样式与 data-* 属性
     var trimmedAfterRx = text.trim();
     if (!options.streaming && typeof global.DOMPurify !== 'undefined' &&
-        /^<(?:div|table|section|article|aside|header|footer|style)\b/i.test(trimmedAfterRx) &&
+        (/^(?:<(?:div|table|section|article|aside|header|footer|style)\b)/i.test(trimmedAfterRx) ||
+         trimmedAfterRx.indexOf('gh-achievement') !== -1 ||
+         trimmedAfterRx.indexOf('gn-wi-slot') !== -1) &&
         trimmedAfterRx.indexOf('```') === -1) {
       el.innerHTML = DOMPurify.sanitize(trimmedAfterRx, {
-        ADD_TAGS: ['style', 'details', 'summary', 'svg', 'path', 'g', 'circle', 'rect', 'defs', 'linearGradient', 'stop', 'button'],
-        ADD_ATTR: ['style', 'class', 'id', 'open', 'target', 'rel', 'viewBox', 'fill', 'stroke', 'stroke-width', 'd', 'stroke-linecap', 'stroke-linejoin', 'data-genesis', 'data-k', 'data-m', 'data-slash', 'data-slash-label'],
-        FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
-        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
+        ADD_TAGS: [
+          'style', 'details', 'summary', 'button',
+          'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon',
+          'text', 'tspan', 'defs', 'linearGradient', 'radialGradient', 'stop',
+          'clipPath', 'mask', 'filter', 'feGaussianBlur', 'feColorMatrix', 'feOffset',
+          'feBlend', 'feMerge', 'feMergeNode', 'feDropShadow', 'animate', 'animateTransform',
+          'use', 'symbol', 'title'
+        ],
+        ADD_ATTR: [
+          'style', 'class', 'id', 'open', 'target', 'rel',
+          'viewBox', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
+          'fx', 'fy', 'offset', 'stop-color', 'stop-opacity', 'points', 'transform',
+          'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity',
+          'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset',
+          'opacity', 'font-size', 'font-weight', 'font-family', 'text-anchor', 'dominant-baseline',
+          'dx', 'dy', 'stdDeviation', 'in', 'in2', 'mode', 'result', 'type', 'values',
+          'attributeName', 'from', 'to', 'dur', 'repeatCount', 'begin', 'gradientUnits', 'gradientTransform',
+          'preserveAspectRatio', 'clip-path', 'filter', 'mask', 'href', 'xlink:href',
+          'data-genesis', 'data-k', 'data-m', 'data-list', 'data-slash', 'data-slash-label', 'aria-hidden'
+        ],
+        FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'foreignObject'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onanimationstart'],
         FORCE_BODY: true
       });
+      // 将 Regex 26 的 .gn-wi-slot 占位替换为原生宿主折叠回执条（免嵌套 iframe）
+      el.querySelectorAll('.gn-wi-slot').forEach(function (slot) {
+        var receipt = options.dwLoreReceipt || null;
+        if (!receipt || !receipt.items || !receipt.items.length) {
+          slot.remove();
+          return;
+        }
+        var d = document.createElement('details');
+        d.className = 'ac-dw-receipt';
+        var s = document.createElement('summary');
+        s.textContent = '新增世界书  |  ' + receipt.count + ' 项 · 点开查看';
+        var body = document.createElement('div');
+        body.className = 'ac-dw-receipt-list';
+        receipt.items.forEach(function (it) {
+          var row = document.createElement('div');
+          row.className = 'ac-dw-receipt-item';
+          row.textContent = it.label || (it.cat + ' · ' + it.name);
+          body.appendChild(row);
+        });
+        d.appendChild(s);
+        d.appendChild(body);
+        slot.replaceWith(d);
+      });
+      formatInlineMarkdownInDom(el);
       el.querySelectorAll('[data-slash]').forEach(function (node) {
         node.addEventListener('click', function (ev) {
           ev.preventDefault();
@@ -394,7 +559,7 @@
     }
     try {
       var math = protectMath(text);
-      var parsed = marked.parse(math.text, { breaks: true, gfm: true });
+      var parsed = marked.parse(normalizeCjkMarkdownBold(math.text), { breaks: true, gfm: true });
       el.innerHTML = DOMPurify.sanitize(parsed, { ADD_ATTR: ['target', 'rel'] });
       el.classList.add('markdown');
       if (math.tokens.length) {
@@ -691,6 +856,8 @@
 
   global.AiChatRenderer = {
     splitThinkTags: splitThinkTags,
+    normalizeCjkMarkdownBold: normalizeCjkMarkdownBold,
+    formatInlineMarkdownInDom: formatInlineMarkdownInDom,
     renderMarkdownContent: renderMarkdownContent,
     decorateMemoryCitations: decorateMemoryCitations,
     decorateIllustAnchors: decorateIllustAnchors,
